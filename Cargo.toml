@@ -2,7 +2,13 @@
 name = "linkcraft"
 version = "0.2.0"
 edition = "2021"
-description = "A native flowchart editor for local draw.io documents"
+description = "A native, cross-platform diagram and flowchart editor for draw.io and Visio workflows"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jayll1303/linkcraft"
+homepage = "https://getartcraft.com/"
+readme = "README.md"
+keywords = ["diagram", "flowchart", "visio", "drawio", "egui"]
+categories = ["graphics", "visualization"]
 publish = false
 
 [dependencies]
