@@ -1,0 +1,1302 @@
+use crate::{drawio, export, model::*, vsdx};
+use eframe::egui::{pos2, vec2, Pos2, Rect};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, Write},
+    path::Path,
+};
+
+// ---------------------------------------------------------------------------
+// Minimal zero-dependency RFC 8259 JSON parser & encoder
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(BTreeMap<String, Json>),
+}
+
+impl Json {
+    fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(m) => m.get(key),
+            _ => None,
+        }
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            Json::Num(n) if n.is_finite() => Some(*n),
+            _ => None,
+        }
+    }
+    fn as_u64(&self) -> Option<u64> {
+        self.as_f64()
+            .filter(|n| *n >= 0.0 && n.fract() == 0.0)
+            .map(|n| n as u64)
+    }
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Json::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+    fn as_arr(&self) -> Option<&[Json]> {
+        match self {
+            Json::Arr(a) => Some(a.as_slice()),
+            _ => None,
+        }
+    }
+    pub fn stringify(&self) -> String {
+        let mut out = String::new();
+        self.write_to(&mut out);
+        out
+    }
+    fn write_to(&self, out: &mut String) {
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Num(n) => {
+                if n.is_finite() {
+                    if n.fract() == 0.0 && n.abs() < 1e15 {
+                        out.push_str(&format!("{}", *n as i64));
+                    } else {
+                        out.push_str(&format!("{n}"));
+                    }
+                } else {
+                    out.push_str("null");
+                }
+            }
+            Json::Str(s) => {
+                out.push('"');
+                for ch in s.chars() {
+                    match ch {
+                        '"' => out.push_str("\\\""),
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        '\r' => out.push_str("\\r"),
+                        '\t' => out.push_str("\\t"),
+                        c if (c as u32) < 0x20 => {
+                            out.push_str(&format!("\\u{:04x}", c as u32));
+                        }
+                        c => out.push(c),
+                    }
+                }
+                out.push('"');
+            }
+            Json::Arr(a) => {
+                out.push('[');
+                for (i, v) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    v.write_to(out);
+                }
+                out.push(']');
+            }
+            Json::Obj(m) => {
+                out.push('{');
+                for (i, (k, v)) in m.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    Json::Str(k.clone()).write_to(out);
+                    out.push(':');
+                    v.write_to(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+fn obj(pairs: impl IntoIterator<Item = (&'static str, Json)>) -> Json {
+    let mut m = BTreeMap::new();
+    for (k, v) in pairs {
+        m.insert(k.to_owned(), v);
+    }
+    Json::Obj(m)
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(s: &'a str) -> Self {
+        Self {
+            bytes: s.as_bytes(),
+            pos: 0,
+        }
+    }
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            self.pos += 1;
+        }
+    }
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+    fn parse_val(&mut self, depth: usize) -> Result<Json, String> {
+        if depth > 64 {
+            return Err("JSON nesting too deep".into());
+        }
+        match self.peek() {
+            Some(b'n') => self.expect_lit(b"null", Json::Null),
+            Some(b't') => self.expect_lit(b"true", Json::Bool(true)),
+            Some(b'f') => self.expect_lit(b"false", Json::Bool(false)),
+            Some(b'"') => self.parse_str().map(Json::Str),
+            Some(b'[') => self.parse_arr(depth + 1),
+            Some(b'{') => self.parse_obj(depth + 1),
+            Some(b'-' | b'0'..=b'9') => self.parse_num(),
+            Some(c) => Err(format!(
+                "Unexpected character '{}' at {}",
+                c as char, self.pos
+            )),
+            None => Err("Unexpected end of JSON".into()),
+        }
+    }
+    fn expect_lit(&mut self, lit: &[u8], val: Json) -> Result<Json, String> {
+        if self.bytes[self.pos..].starts_with(lit) {
+            self.pos += lit.len();
+            Ok(val)
+        } else {
+            Err(format!("Invalid literal at {}", self.pos))
+        }
+    }
+    fn parse_str(&mut self) -> Result<String, String> {
+        self.pos += 1; // skip '"'
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
+                return Ok(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self
+                    .bytes
+                    .get(self.pos)
+                    .ok_or("Unterminated escape sequence")?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{0008}'),
+                    b'f' => out.push('\u{000C}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        if self.pos + 4 > self.bytes.len() {
+                            return Err("Invalid \\u escape".into());
+                        }
+                        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                            .map_err(|_| "Invalid UTF-8 in \\u escape")?;
+                        let code = u32::from_str_radix(hex, 16)
+                            .map_err(|_| "Invalid hex in \\u escape")?;
+                        self.pos += 4;
+                        if (0xD800..=0xDBFF).contains(&code)
+                            && self.bytes[self.pos..].starts_with(b"\\u")
+                            && self.pos + 6 <= self.bytes.len()
+                        {
+                            let lo_hex =
+                                std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
+                                    .map_err(|_| "Invalid UTF-8 in surrogate")?;
+                            if let Ok(lo) = u32::from_str_radix(lo_hex, 16) {
+                                if (0xDC00..=0xDFFF).contains(&lo) {
+                                    self.pos += 6;
+                                    let combined =
+                                        0x10000 + (((code - 0xD800) << 10) | (lo - 0xDC00));
+                                    if let Some(c) = char::from_u32(combined) {
+                                        out.push(c);
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                    }
+                    _ => return Err(format!("Unknown escape \\{}", esc as char)),
+                }
+            } else {
+                let s = std::str::from_utf8(&self.bytes[self.pos..])
+                    .map_err(|_| "Invalid UTF-8 in string")?;
+                let ch = s.chars().next().ok_or("Unterminated string")?;
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+        }
+        Err("Unterminated string".into())
+    }
+    fn parse_num(&mut self) -> Result<Json, String> {
+        let start = self.pos;
+        if self.bytes.get(self.pos) == Some(&b'-') {
+            self.pos += 1;
+        }
+        while self.bytes.get(self.pos).is_some_and(|b| b.is_ascii_digit()) {
+            self.pos += 1;
+        }
+        if self.bytes.get(self.pos) == Some(&b'.') {
+            self.pos += 1;
+            while self.bytes.get(self.pos).is_some_and(|b| b.is_ascii_digit()) {
+                self.pos += 1;
+            }
+        }
+        if self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|b| matches!(b, b'e' | b'E'))
+        {
+            self.pos += 1;
+            if self
+                .bytes
+                .get(self.pos)
+                .is_some_and(|b| matches!(b, b'+' | b'-'))
+            {
+                self.pos += 1;
+            }
+            while self.bytes.get(self.pos).is_some_and(|b| b.is_ascii_digit()) {
+                self.pos += 1;
+            }
+        }
+        let s = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "Invalid number")?;
+        s.parse::<f64>()
+            .map(Json::Num)
+            .map_err(|_| format!("Invalid number '{s}'"))
+    }
+    fn parse_arr(&mut self, depth: usize) -> Result<Json, String> {
+        self.pos += 1; // skip '['
+        let mut items = Vec::new();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(Json::Arr(items));
+        }
+        loop {
+            items.push(self.parse_val(depth)?);
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(Json::Arr(items));
+                }
+                _ => return Err(format!("Expected ',' or ']' at {}", self.pos)),
+            }
+        }
+    }
+    fn parse_obj(&mut self, depth: usize) -> Result<Json, String> {
+        self.pos += 1; // skip '{'
+        let mut map = BTreeMap::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(Json::Obj(map));
+        }
+        loop {
+            if self.peek() != Some(b'"') {
+                return Err(format!("Expected string key at {}", self.pos));
+            }
+            let key = self.parse_str()?;
+            if self.peek() != Some(b':') {
+                return Err(format!("Expected ':' at {}", self.pos));
+            }
+            self.pos += 1;
+            let val = self.parse_val(depth)?;
+            map.insert(key, val);
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(Json::Obj(map));
+                }
+                _ => return Err(format!("Expected ',' or '}}' at {}", self.pos)),
+            }
+        }
+    }
+}
+
+pub fn parse_json(s: &str) -> Result<Json, String> {
+    let mut p = Parser::new(s);
+    let v = p.parse_val(0)?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() {
+        return Err(format!("Trailing characters at {}", p.pos));
+    }
+    Ok(v)
+}
+
+// ---------------------------------------------------------------------------
+// Diagram helpers for CLI & MCP tools
+// ---------------------------------------------------------------------------
+
+fn kind_from_str(s: &str) -> Kind {
+    match s.trim().to_lowercase().as_str() {
+        "process" | "rect" | "rectangle" | "box" => Kind::Process,
+        "round" | "rounded" => Kind::Round,
+        "decision" | "diamond" | "rhombus" => Kind::Decision,
+        "terminal" | "terminator" | "start" | "end" => Kind::Terminal,
+        "data" | "io" | "parallelogram" => Kind::Data,
+        "store" | "database" | "db" | "cylinder" => Kind::Store,
+        "ellipse" | "circle" | "oval" => Kind::Ellipse,
+        "triangle" => Kind::Triangle,
+        "hexagon" => Kind::Hexagon,
+        "note" | "comment" | "sticky" => Kind::Note,
+        "step" | "subprocess" => Kind::Step,
+        "text" | "label" => Kind::Text,
+        "container" | "swimlane" | "group" => Kind::Container,
+        "class" | "entity" | "table" | "uml" => Kind::Class,
+        "cloud" => Kind::Cloud,
+        "document" | "doc" => Kind::Document,
+        "actor" | "user" | "person" => Kind::Actor,
+        _ => Kind::Process,
+    }
+}
+
+fn kind_to_key(k: Kind) -> &'static str {
+    match k {
+        Kind::Process => "process",
+        Kind::Round => "round",
+        Kind::Decision => "decision",
+        Kind::Terminal => "terminal",
+        Kind::Data => "data",
+        Kind::Store => "store",
+        Kind::Ellipse => "ellipse",
+        Kind::Triangle => "triangle",
+        Kind::Hexagon => "hexagon",
+        Kind::Note => "note",
+        Kind::Step => "step",
+        Kind::Text => "text",
+        Kind::Container => "container",
+        Kind::Class => "class",
+        Kind::Cloud => "cloud",
+        Kind::Document => "document",
+        Kind::Actor => "actor",
+    }
+}
+
+fn load_any(path: &Path) -> Result<Vec<Sheet>, String> {
+    let is_vsdx = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("vsdx"));
+    let loaded = if is_vsdx {
+        vsdx::load(path)?
+    } else {
+        drawio::load(path)?
+    };
+    Ok(loaded.pages)
+}
+
+fn resolve_page_index(pages: &[Sheet], page_arg: Option<&Json>) -> Result<usize, String> {
+    let Some(arg) = page_arg else {
+        return Ok(0);
+    };
+    if let Some(idx) = arg.as_u64() {
+        let i = idx as usize;
+        if i < pages.len() {
+            return Ok(i);
+        }
+        return Err(format!("Page index {i} out of range (0..{})", pages.len()));
+    }
+    if let Some(name) = arg.as_str() {
+        if let Some(i) = pages.iter().position(|p| p.name.eq_ignore_ascii_case(name)) {
+            return Ok(i);
+        }
+        return Err(format!("Page '{name}' not found"));
+    }
+    Ok(0)
+}
+
+fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
+    let nodes = sheet
+        .nodes
+        .iter()
+        .map(|n| {
+            obj([
+                ("id", Json::Num(n.id as f64)),
+                (
+                    "parent",
+                    n.parent.map_or(Json::Null, |p| Json::Num(p as f64)),
+                ),
+                ("kind", Json::Str(kind_to_key(n.kind).into())),
+                ("text", Json::Str(n.text.clone())),
+                ("x", Json::Num(n.rect.min.x as f64)),
+                ("y", Json::Num(n.rect.min.y as f64)),
+                ("width", Json::Num(n.rect.width() as f64)),
+                ("height", Json::Num(n.rect.height() as f64)),
+                ("fill", Json::Str(format!("#{:06x}", n.fill))),
+                ("stroke", Json::Str(format!("#{:06x}", n.stroke))),
+            ])
+        })
+        .collect();
+    let links = sheet
+        .links
+        .iter()
+        .map(|l| {
+            let wps = l
+                .waypoints
+                .iter()
+                .map(|pt| obj([("x", Json::Num(pt.x as f64)), ("y", Json::Num(pt.y as f64))]))
+                .collect();
+            obj([
+                ("id", Json::Num(l.id as f64)),
+                ("from", Json::Num(l.from as f64)),
+                ("to", Json::Num(l.to as f64)),
+                ("text", Json::Str(l.text.clone())),
+                ("elbow", Json::Bool(l.elbow)),
+                ("start_arrow", Json::Bool(l.start_arrow)),
+                ("arrow", Json::Bool(l.arrow)),
+                ("dashed", Json::Bool(l.dashed)),
+                ("waypoints", Json::Arr(wps)),
+            ])
+        })
+        .collect();
+    obj([
+        ("index", Json::Num(index as f64)),
+        ("name", Json::Str(sheet.name.clone())),
+        ("nodes", Json::Arr(nodes)),
+        ("links", Json::Arr(links)),
+    ])
+}
+
+pub fn inspect_file(path: &Path) -> Result<Json, String> {
+    let pages = load_any(path)?;
+    let arr = pages
+        .iter()
+        .enumerate()
+        .map(|(i, s)| sheet_to_json(s, i))
+        .collect();
+    Ok(obj([
+        ("file", Json::Str(path.display().to_string())),
+        ("page_count", Json::Num(pages.len() as f64)),
+        ("pages", Json::Arr(arr)),
+    ]))
+}
+
+pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<String, String> {
+    let pages = load_any(input)?;
+    let ext = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .ok_or("Output file must have an extension (.svg, .png, or .drawio)")?;
+    if ext == "drawio" || ext == "xml" {
+        let xml = drawio::encode(&pages);
+        drawio::write(output, xml.as_bytes())?;
+        return Ok(format!(
+            "Saved {} page(s) to {}",
+            pages.len(),
+            output.display()
+        ));
+    }
+    let page_idx = match page {
+        None => 0,
+        Some(p) => {
+            if let Ok(i) = p.parse::<usize>() {
+                if i < pages.len() {
+                    i
+                } else {
+                    return Err(format!("Page index {i} out of range"));
+                }
+            } else {
+                pages
+                    .iter()
+                    .position(|s| s.name.eq_ignore_ascii_case(p))
+                    .ok_or_else(|| format!("Page '{p}' not found"))?
+            }
+        }
+    };
+    let sheet = &pages[page_idx];
+    let svg = export::svg(sheet)?;
+    match ext.as_str() {
+        "svg" => {
+            drawio::write(output, svg.as_bytes())?;
+            Ok(format!("Exported SVG to {}", output.display()))
+        }
+        "png" => {
+            let bytes = export::png(&svg)?;
+            drawio::write(output, &bytes)?;
+            Ok(format!("Exported PNG to {}", output.display()))
+        }
+        other => Err(format!(
+            "Unsupported export format '.{other}'. Use .svg, .png, or .drawio."
+        )),
+    }
+}
+
+fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, String> {
+    let mut created = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let kind = item
+            .get("kind")
+            .and_then(Json::as_str)
+            .map(kind_from_str)
+            .unwrap_or(Kind::Process);
+        let color = item
+            .get("color")
+            .and_then(Json::as_u64)
+            .map(|c| (c as usize) % COLORS.len())
+            .unwrap_or(1);
+        let id = item
+            .get("id")
+            .and_then(Json::as_u64)
+            .filter(|id| *id >= 2 && sheet.node(*id).is_none() && sheet.link(*id).is_none())
+            .unwrap_or_else(|| sheet.next());
+        let def_pos = pos2(
+            120.0 + (idx % 4) as f32 * 220.0,
+            100.0 + (idx / 4) as f32 * 140.0,
+        );
+        let cx = item
+            .get("x")
+            .and_then(Json::as_f64)
+            .map(|v| v as f32)
+            .unwrap_or(def_pos.x);
+        let cy = item
+            .get("y")
+            .and_then(Json::as_f64)
+            .map(|v| v as f32)
+            .unwrap_or(def_pos.y);
+        let mut node = Node::new(id, kind, pos2(cx, cy), color);
+        if let Some(w) = item.get("width").and_then(Json::as_f64) {
+            let h = item
+                .get("height")
+                .and_then(Json::as_f64)
+                .map(|v| v as f32)
+                .unwrap_or(node.rect.height());
+            node.rect = Rect::from_center_size(
+                pos2(cx, cy),
+                vec2((w as f32).clamp(40., 5000.), h.clamp(28., 5000.)),
+            );
+        } else if let Some(h) = item.get("height").and_then(Json::as_f64) {
+            node.rect = Rect::from_center_size(
+                pos2(cx, cy),
+                vec2(node.rect.width(), (h as f32).clamp(28., 5000.)),
+            );
+        }
+        if let Some(t) = item.get("text").and_then(Json::as_str) {
+            node.text = t.to_owned();
+        }
+        if let Some(b) = item.get("bold").and_then(Json::as_bool) {
+            node.bold = b;
+        }
+        if let Some(pid) = item.get("parent").and_then(Json::as_u64) {
+            node.parent = Some(pid);
+        }
+        sheet.nodes.push(node);
+        created.push(id);
+    }
+    sheet.ensure_parent_order();
+    Ok(created)
+}
+
+fn append_links_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, String> {
+    let mut created = Vec::with_capacity(items.len());
+    for item in items {
+        let from = item
+            .get("from")
+            .and_then(Json::as_u64)
+            .ok_or("Link missing numeric 'from' node ID")?;
+        let to = item
+            .get("to")
+            .and_then(Json::as_u64)
+            .ok_or("Link missing numeric 'to' node ID")?;
+        if from == to || sheet.node(from).is_none() || sheet.node(to).is_none() {
+            return Err(format!("Invalid link endpoints {from} -> {to}"));
+        }
+        let id = sheet.next();
+        let mut link = Link::new(id, from, to);
+        if let Some(t) = item.get("text").and_then(Json::as_str) {
+            link.text = t.to_owned();
+        }
+        if let Some(v) = item.get("elbow").and_then(Json::as_bool) {
+            link.elbow = v;
+        }
+        if let Some(v) = item.get("start_arrow").and_then(Json::as_bool) {
+            link.start_arrow = v;
+        }
+        if let Some(v) = item.get("arrow").and_then(Json::as_bool) {
+            link.arrow = v;
+        }
+        if let Some(v) = item.get("dashed").and_then(Json::as_bool) {
+            link.dashed = v;
+        }
+        if let Some(wps) = item.get("waypoints").and_then(Json::as_arr) {
+            link.waypoints = wps
+                .iter()
+                .filter_map(|pt| {
+                    let x = pt.get("x").and_then(Json::as_f64)? as f32;
+                    let y = pt.get("y").and_then(Json::as_f64)? as f32;
+                    Some(Pos2::new(x, y))
+                })
+                .collect();
+        }
+        sheet.links.push(link);
+        created.push(id);
+    }
+    Ok(created)
+}
+
+// ---------------------------------------------------------------------------
+// MCP JSON-RPC 2.0 protocol handler
+// ---------------------------------------------------------------------------
+
+fn tools_schema() -> Json {
+    let tool = |name: &'static str, desc: &'static str, props: Json, req: &[&'static str]| {
+        obj([
+            ("name", Json::Str(name.into())),
+            ("description", Json::Str(desc.into())),
+            (
+                "inputSchema",
+                obj([
+                    ("type", Json::Str("object".into())),
+                    ("properties", props),
+                    (
+                        "required",
+                        Json::Arr(req.iter().map(|s| Json::Str((*s).into())).collect()),
+                    ),
+                ]),
+            ),
+        ])
+    };
+    let str_prop = |desc: &'static str| {
+        obj([
+            ("type", Json::Str("string".into())),
+            ("description", Json::Str(desc.into())),
+        ])
+    };
+    let arr_prop = |desc: &'static str| {
+        obj([
+            ("type", Json::Str("array".into())),
+            ("description", Json::Str(desc.into())),
+        ])
+    };
+
+    Json::Arr(vec![
+        tool(
+            "inspect_diagram",
+            "Read a .drawio or .vsdx diagram file and return its pages, shapes, containers, and connectors as JSON.",
+            obj([("path", str_prop("Path to .drawio, .xml, or .vsdx file"))]),
+            &["path"],
+        ),
+        tool(
+            "create_diagram",
+            "Create a new .drawio diagram file from a list of nodes and links.",
+            obj([
+                ("path", str_prop("Output .drawio file path")),
+                ("page_name", str_prop("Optional page name (default: Page 1)")),
+                ("nodes", arr_prop("Array of node objects: {id?, kind, text, x?, y?, width?, height?, color?, parent?}")),
+                ("links", arr_prop("Array of link objects: {from, to, text?, elbow?, start_arrow?, arrow?, dashed?, waypoints?}")),
+            ]),
+            &["path"],
+        ),
+        tool(
+            "add_nodes",
+            "Add one or more shapes to a page of an existing .drawio diagram.",
+            obj([
+                ("path", str_prop("Path to .drawio file")),
+                ("page", str_prop("Optional page name or 0-based index")),
+                ("nodes", arr_prop("Array of node objects to add")),
+            ]),
+            &["path", "nodes"],
+        ),
+        tool(
+            "add_links",
+            "Add one or more connectors between existing nodes in a .drawio diagram.",
+            obj([
+                ("path", str_prop("Path to .drawio file")),
+                ("page", str_prop("Optional page name or 0-based index")),
+                ("links", arr_prop("Array of link objects: {from, to, text?, elbow?, start_arrow?, arrow?, dashed?, waypoints?}")),
+            ]),
+            &["path", "links"],
+        ),
+        tool(
+            "update_node",
+            "Update an existing node's text, position, size, kind, color, or parent container.",
+            obj([
+                ("path", str_prop("Path to .drawio file")),
+                ("page", str_prop("Optional page name or 0-based index")),
+                ("id", obj([("type", Json::Str("integer".into())), ("description", Json::Str("Node ID to update".into()))])),
+                ("text", str_prop("Optional new label")),
+                ("kind", str_prop("Optional new shape kind")),
+                ("x", obj([("type", Json::Str("number".into()))])),
+                ("y", obj([("type", Json::Str("number".into()))])),
+                ("width", obj([("type", Json::Str("number".into()))])),
+                ("height", obj([("type", Json::Str("number".into()))])),
+                ("color", obj([("type", Json::Str("integer".into()))])),
+                ("parent", obj([("type", Json::Str("integer".into()))])),
+            ]),
+            &["path", "id"],
+        ),
+        tool(
+            "group_nodes",
+            "Group 2 or more nodes into a Container shape.",
+            obj([
+                ("path", str_prop("Path to .drawio file")),
+                ("page", str_prop("Optional page name or 0-based index")),
+                ("ids", arr_prop("Array of numeric node IDs to group")),
+                ("label", str_prop("Optional container label (default: Group)")),
+                ("color", obj([("type", Json::Str("integer".into()))])),
+            ]),
+            &["path", "ids"],
+        ),
+        tool(
+            "delete_items",
+            "Delete nodes (including descendants and attached links) or links by ID.",
+            obj([
+                ("path", str_prop("Path to .drawio file")),
+                ("page", str_prop("Optional page name or 0-based index")),
+                ("ids", arr_prop("Array of numeric node/link IDs to remove")),
+            ]),
+            &["path", "ids"],
+        ),
+        tool(
+            "export_diagram",
+            "Export a .drawio or .vsdx diagram page to .svg, .png, or .drawio.",
+            obj([
+                ("input", str_prop("Input .drawio or .vsdx file path")),
+                ("output", str_prop("Output .svg, .png, or .drawio file path")),
+                ("page", str_prop("Optional page name or 0-based index")),
+            ]),
+            &["input", "output"],
+        ),
+    ])
+}
+
+fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
+    match name {
+        "inspect_diagram" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            inspect_file(Path::new(path))
+        }
+        "create_diagram" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let page_name = args
+                .get("page_name")
+                .and_then(Json::as_str)
+                .unwrap_or("Page 1");
+            let mut sheet = Sheet::blank(page_name);
+            let node_ids = match args.get("nodes").and_then(Json::as_arr) {
+                Some(arr) => append_nodes_from_json(&mut sheet, arr)?,
+                None => vec![],
+            };
+            let link_ids = match args.get("links").and_then(Json::as_arr) {
+                Some(arr) => append_links_from_json(&mut sheet, arr)?,
+                None => vec![],
+            };
+            let xml = drawio::encode(&[sheet]);
+            drawio::write(Path::new(path), xml.as_bytes())?;
+            Ok(obj([
+                ("path", Json::Str(path.into())),
+                (
+                    "node_ids",
+                    Json::Arr(node_ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
+                ),
+                (
+                    "link_ids",
+                    Json::Arr(link_ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
+                ),
+            ]))
+        }
+        "add_nodes" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let items = args
+                .get("nodes")
+                .and_then(Json::as_arr)
+                .ok_or("Missing 'nodes' array")?;
+            let mut pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            let ids = append_nodes_from_json(&mut pages[pi], items)?;
+            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            Ok(obj([(
+                "node_ids",
+                Json::Arr(ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
+            )]))
+        }
+        "add_links" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let items = args
+                .get("links")
+                .and_then(Json::as_arr)
+                .ok_or("Missing 'links' array")?;
+            let mut pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            let ids = append_links_from_json(&mut pages[pi], items)?;
+            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            Ok(obj([(
+                "link_ids",
+                Json::Arr(ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
+            )]))
+        }
+        "update_node" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let id = args
+                .get("id")
+                .and_then(Json::as_u64)
+                .ok_or("Missing numeric 'id'")?;
+            let mut pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            let sheet = &mut pages[pi];
+            let node = sheet
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == id)
+                .ok_or_else(|| format!("Node {id} not found"))?;
+            if let Some(t) = args.get("text").and_then(Json::as_str) {
+                node.text = t.to_owned();
+            }
+            if let Some(k) = args.get("kind").and_then(Json::as_str) {
+                node.kind = kind_from_str(k);
+            }
+            if let Some(c) = args.get("color").and_then(Json::as_u64) {
+                let (fill, stroke) = COLORS[(c as usize) % COLORS.len()];
+                node.fill = fill;
+                node.stroke = stroke;
+            }
+            let cx = args
+                .get("x")
+                .and_then(Json::as_f64)
+                .map(|v| v as f32)
+                .unwrap_or(node.rect.center().x);
+            let cy = args
+                .get("y")
+                .and_then(Json::as_f64)
+                .map(|v| v as f32)
+                .unwrap_or(node.rect.center().y);
+            let w = args
+                .get("width")
+                .and_then(Json::as_f64)
+                .map(|v| (v as f32).clamp(40., 5000.))
+                .unwrap_or(node.rect.width());
+            let h = args
+                .get("height")
+                .and_then(Json::as_f64)
+                .map(|v| (v as f32).clamp(28., 5000.))
+                .unwrap_or(node.rect.height());
+            node.rect = Rect::from_center_size(pos2(cx, cy), vec2(w, h));
+            if let Some(p) = args.get("parent") {
+                let pid = p.as_u64();
+                sheet.set_parent(id, pid);
+            }
+            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            Ok(obj([("updated", Json::Num(id as f64))]))
+        }
+        "group_nodes" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let ids: Vec<Id> = args
+                .get("ids")
+                .and_then(Json::as_arr)
+                .ok_or("Missing 'ids' array")?
+                .iter()
+                .filter_map(Json::as_u64)
+                .collect();
+            let color = args
+                .get("color")
+                .and_then(Json::as_u64)
+                .map(|c| (c as usize) % COLORS.len())
+                .unwrap_or(0);
+            let mut pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            let gid = pages[pi]
+                .group_selection(&ids, color)
+                .ok_or("Need at least 2 valid nodes to group")?;
+            if let Some(label) = args.get("label").and_then(Json::as_str) {
+                if let Some(g) = pages[pi].nodes.iter_mut().find(|n| n.id == gid) {
+                    g.text = label.to_owned();
+                }
+            }
+            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            Ok(obj([("group_id", Json::Num(gid as f64))]))
+        }
+        "delete_items" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let ids: Vec<Id> = args
+                .get("ids")
+                .and_then(Json::as_arr)
+                .ok_or("Missing 'ids' array")?
+                .iter()
+                .filter_map(Json::as_u64)
+                .collect();
+            let mut pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            pages[pi].remove(&ids);
+            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            Ok(obj([("deleted", Json::Num(ids.len() as f64))]))
+        }
+        "export_diagram" => {
+            let input = args
+                .get("input")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'input'")?;
+            let output = args
+                .get("output")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'output'")?;
+            let page = args.get("page").and_then(|v| {
+                v.as_str()
+                    .map(|s| s.to_owned())
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            });
+            let msg = export_file(Path::new(input), Path::new(output), page.as_deref())?;
+            Ok(obj([("message", Json::Str(msg))]))
+        }
+        _ => Err(format!("Unknown tool '{name}'")),
+    }
+}
+
+pub fn handle_rpc(line: &str) -> Option<String> {
+    let req = match parse_json(line) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(
+                obj([
+                    ("jsonrpc", Json::Str("2.0".into())),
+                    ("id", Json::Null),
+                    (
+                        "error",
+                        obj([
+                            ("code", Json::Num(-32700.0)),
+                            ("message", Json::Str(format!("Parse error: {e}"))),
+                        ]),
+                    ),
+                ])
+                .stringify(),
+            );
+        }
+    };
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(Json::as_str).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(obj([]));
+
+    // Notifications (no id) do not receive a response.
+    let id = id?;
+
+    let result = match method {
+        "initialize" => Ok(obj([
+            ("protocolVersion", Json::Str("2024-11-05".into())),
+            ("capabilities", obj([("tools", obj([]))])),
+            (
+                "serverInfo",
+                obj([
+                    ("name", Json::Str("linkcraft".into())),
+                    ("version", Json::Str(env!("CARGO_PKG_VERSION").into())),
+                ]),
+            ),
+        ])),
+        "ping" => Ok(obj([])),
+        "tools/list" => Ok(obj([("tools", tools_schema())])),
+        "tools/call" => {
+            let tool_name = params.get("name").and_then(Json::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(obj([]));
+            match call_tool(tool_name, &args) {
+                Ok(data) => Ok(obj([
+                    (
+                        "content",
+                        Json::Arr(vec![obj([
+                            ("type", Json::Str("text".into())),
+                            ("text", Json::Str(data.stringify())),
+                        ])]),
+                    ),
+                    ("isError", Json::Bool(false)),
+                ])),
+                Err(msg) => Ok(obj([
+                    (
+                        "content",
+                        Json::Arr(vec![obj([
+                            ("type", Json::Str("text".into())),
+                            ("text", Json::Str(msg)),
+                        ])]),
+                    ),
+                    ("isError", Json::Bool(true)),
+                ])),
+            }
+        }
+        _ => Err((-32601, format!("Method not found: {method}"))),
+    };
+
+    let resp = match result {
+        Ok(res) => obj([
+            ("jsonrpc", Json::Str("2.0".into())),
+            ("id", id),
+            ("result", res),
+        ]),
+        Err((code, msg)) => obj([
+            ("jsonrpc", Json::Str("2.0".into())),
+            ("id", id),
+            (
+                "error",
+                obj([
+                    ("code", Json::Num(code as f64)),
+                    ("message", Json::Str(msg)),
+                ]),
+            ),
+        ]),
+    };
+    Some(resp.stringify())
+}
+
+pub fn serve_stdio() -> Result<(), String> {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(resp) = handle_rpc(trimmed) {
+            writeln!(out, "{resp}").map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Dispatch CLI subcommands. Returns `Some(exit_code)` if handled, or `None` to launch the GUI.
+pub fn run_cli(args: &[String]) -> Option<i32> {
+    let cmd = args.first().map(String::as_str)?;
+    match cmd {
+        "-h" | "--help" | "help" => {
+            println!(
+                "LinkCraft {} — Native diagram & flowchart editor\n\n\
+                 USAGE:\n  \
+                   linkcraft [file.drawio|file.vsdx]           Open desktop editor\n  \
+                   linkcraft mcp                               Start MCP JSON-RPC server on stdio\n  \
+                   linkcraft inspect <file>                    Print diagram structure as JSON\n  \
+                   linkcraft export <in> <out> [--page <p>]    Export to .svg, .png, or .drawio\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            Some(0)
+        }
+        "-V" | "--version" => {
+            println!("linkcraft {}", env!("CARGO_PKG_VERSION"));
+            Some(0)
+        }
+        "mcp" => match serve_stdio() {
+            Ok(()) => Some(0),
+            Err(e) => {
+                eprintln!("linkcraft mcp error: {e}");
+                Some(1)
+            }
+        },
+        "inspect" => {
+            let Some(path) = args.get(1) else {
+                eprintln!("Usage: linkcraft inspect <file.drawio|file.vsdx>");
+                return Some(2);
+            };
+            match inspect_file(Path::new(path)) {
+                Ok(v) => {
+                    println!("{}", v.stringify());
+                    Some(0)
+                }
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    Some(1)
+                }
+            }
+        }
+        "export" => {
+            let (Some(input), Some(output)) = (args.get(1), args.get(2)) else {
+                eprintln!(
+                    "Usage: linkcraft export <input> <output.svg|png|drawio> [--page <index|name>]"
+                );
+                return Some(2);
+            };
+            let page = args
+                .windows(2)
+                .find(|w| w[0] == "--page")
+                .map(|w| w[1].as_str());
+            match export_file(Path::new(input), Path::new(output), page) {
+                Ok(msg) => {
+                    println!("{msg}");
+                    Some(0)
+                }
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    Some(1)
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_lifecycle_create_inspect_group_and_export() {
+        // Initialize
+        let init_resp =
+            handle_rpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).unwrap();
+        let init = parse_json(&init_resp).unwrap();
+        assert_eq!(
+            init.get("result")
+                .and_then(|r| r.get("serverInfo"))
+                .and_then(|s| s.get("name"))
+                .and_then(Json::as_str),
+            Some("linkcraft")
+        );
+
+        // Notification returns None
+        assert!(handle_rpc(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+
+        // List tools
+        let list_resp = handle_rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
+        let list = parse_json(&list_resp).unwrap();
+        assert!(
+            list.get("result")
+                .and_then(|r| r.get("tools"))
+                .and_then(Json::as_arr)
+                .unwrap()
+                .len()
+                >= 8
+        );
+
+        // Create diagram, group nodes, inspect, and export SVG
+        let dir = tempfile::tempdir().unwrap();
+        let drawio_path = dir.path().join("flow.drawio");
+        let svg_path = dir.path().join("flow.svg");
+        let create_req = obj([
+            ("jsonrpc", Json::Str("2.0".into())),
+            ("id", Json::Num(3.0)),
+            ("method", Json::Str("tools/call".into())),
+            (
+                "params",
+                obj([
+                    ("name", Json::Str("create_diagram".into())),
+                    (
+                        "arguments",
+                        obj([
+                            ("path", Json::Str(drawio_path.display().to_string())),
+                            ("page_name", Json::Str("API Flow".into())),
+                            (
+                                "nodes",
+                                Json::Arr(vec![
+                                    obj([
+                                        ("id", Json::Num(2.0)),
+                                        ("kind", Json::Str("terminal".into())),
+                                        ("text", Json::Str("Request".into())),
+                                        ("x", Json::Num(120.0)),
+                                        ("y", Json::Num(120.0)),
+                                    ]),
+                                    obj([
+                                        ("id", Json::Num(3.0)),
+                                        ("kind", Json::Str("database".into())),
+                                        ("text", Json::Str("Postgres".into())),
+                                        ("x", Json::Num(360.0)),
+                                        ("y", Json::Num(120.0)),
+                                    ]),
+                                ]),
+                            ),
+                            (
+                                "links",
+                                Json::Arr(vec![obj([
+                                    ("from", Json::Num(2.0)),
+                                    ("to", Json::Num(3.0)),
+                                    ("text", Json::Str("SQL".into())),
+                                ])]),
+                            ),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        let create_resp = parse_json(&handle_rpc(&create_req.stringify()).unwrap()).unwrap();
+        assert_eq!(
+            create_resp
+                .get("result")
+                .and_then(|r| r.get("isError"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+        assert!(drawio_path.exists());
+
+        // Group nodes via MCP
+        let group_req = obj([
+            ("jsonrpc", Json::Str("2.0".into())),
+            ("id", Json::Num(4.0)),
+            ("method", Json::Str("tools/call".into())),
+            (
+                "params",
+                obj([
+                    ("name", Json::Str("group_nodes".into())),
+                    (
+                        "arguments",
+                        obj([
+                            ("path", Json::Str(drawio_path.display().to_string())),
+                            ("ids", Json::Arr(vec![Json::Num(2.0), Json::Num(3.0)])),
+                            ("label", Json::Str("Backend".into())),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        let group_resp = parse_json(&handle_rpc(&group_req.stringify()).unwrap()).unwrap();
+        assert_eq!(
+            group_resp
+                .get("result")
+                .and_then(|r| r.get("isError"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+
+        // Inspect via helper
+        let inspected = inspect_file(&drawio_path).unwrap();
+        let nodes = inspected.get("pages").and_then(Json::as_arr).unwrap()[0]
+            .get("nodes")
+            .and_then(Json::as_arr)
+            .unwrap();
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(
+            nodes[0].get("kind").and_then(Json::as_str),
+            Some("container")
+        );
+        assert_eq!(nodes[0].get("text").and_then(Json::as_str), Some("Backend"));
+
+        // Export SVG via CLI
+        let code = run_cli(&[
+            "export".into(),
+            drawio_path.display().to_string(),
+            svg_path.display().to_string(),
+        ]);
+        assert_eq!(code, Some(0));
+        let svg = std::fs::read_to_string(&svg_path).unwrap();
+        assert!(svg.contains("Postgres") && svg.contains("Backend"));
+    }
+}

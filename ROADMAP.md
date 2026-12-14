@@ -35,7 +35,7 @@ This document tracks the technical positioning of LinkCraft and its phased plan 
 - [x] **Smart alignment & distribution guides**: Live edge/center snap guides and equal-spacing dimension indicators while dragging shapes (bypass with `Alt`).
 
 ### Phase 3 — CLI, MCP Server & Multi-Format Export
-- [ ] **CLI & MCP Server (`linkcraft mcp`)**: Allow AI agents (Claude, Antigravity, Codex) to create, inspect, and edit `.drawio` diagrams programmatically.
+- [x] **CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`) plus `linkcraft inspect` / `linkcraft export` CLI subcommands.
 - [ ] **Embedded OFL fonts & PDF export**: Remove OS font dependency for headless PNG/PDF rendering.
 - [ ] Clipboard interoperability (copy/paste across pages and SVG/PNG clipboard copy).
 
