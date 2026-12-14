@@ -31,8 +31,13 @@ pub enum Kind {
     Note,
     Step,
     Text,
+    Container,
+    Class,
+    Cloud,
+    Document,
+    Actor,
 }
-pub const KINDS: [Kind; 12] = [
+pub const KINDS: [Kind; 17] = [
     Kind::Process,
     Kind::Round,
     Kind::Decision,
@@ -45,6 +50,11 @@ pub const KINDS: [Kind; 12] = [
     Kind::Note,
     Kind::Step,
     Kind::Text,
+    Kind::Container,
+    Kind::Class,
+    Kind::Cloud,
+    Kind::Document,
+    Kind::Actor,
 ];
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -61,6 +71,11 @@ impl Kind {
             Self::Note => "Note",
             Self::Step => "Subprocess",
             Self::Text => "Text",
+            Self::Container => "Container",
+            Self::Class => "Class / Entity",
+            Self::Cloud => "Cloud",
+            Self::Document => "Document",
+            Self::Actor => "Actor",
         }
     }
     pub fn size(self) -> Vec2 {
@@ -70,6 +85,11 @@ impl Kind {
             Self::Store => vec2(136., 84.),
             Self::Triangle => vec2(128., 96.),
             Self::Text => vec2(144., 44.),
+            Self::Container => vec2(260., 160.),
+            Self::Class => vec2(180., 112.),
+            Self::Cloud => vec2(168., 96.),
+            Self::Document => vec2(156., 84.),
+            Self::Actor => vec2(96., 116.),
             _ => vec2(156., 68.),
         }
     }
@@ -113,8 +133,33 @@ impl Kind {
                     q(0.5 + 0.5 * t.cos(), 0.86 + 0.14 * t.sin())
                 }))
                 .collect(),
-            Self::Round | Self::Terminal => {
-                let a = self.radius(r);
+            Self::Cloud => vec![
+                q(0.18, 0.22),
+                q(0.38, 0.04),
+                q(0.64, 0.04),
+                q(0.84, 0.22),
+                q(0.98, 0.48),
+                q(0.98, 0.72),
+                q(0.86, 0.94),
+                q(0.14, 0.94),
+                q(0.02, 0.72),
+                q(0.02, 0.48),
+            ],
+            Self::Document => vec![
+                q(0., 0.),
+                q(1., 0.),
+                q(1., 0.82),
+                q(0.75, 0.94),
+                q(0.42, 1.),
+                q(0.16, 0.96),
+                q(0., 0.88),
+            ],
+            Self::Round | Self::Terminal | Self::Actor => {
+                let a = if self == Self::Actor {
+                    r.height().min(r.width()) * 0.14
+                } else {
+                    self.radius(r)
+                };
                 let mut pts = vec![];
                 for (i, ctr) in [
                     r.right_bottom() + vec2(-a, -a),
@@ -150,6 +195,25 @@ impl Kind {
                 vec![q(0.08, 0.), q(0.08, 1.)],
                 vec![q(0.92, 0.), q(0.92, 1.)],
             ],
+            Self::Container => vec![vec![q(0., 0.22), q(1., 0.22)]],
+            Self::Class => vec![
+                vec![q(0., 0.28), q(1., 0.28)],
+                vec![q(0., 0.64), q(1., 0.64)],
+            ],
+            Self::Actor => {
+                let head: Vec<Pos2> = (0..=16)
+                    .map(|i| {
+                        let t = i as f32 * std::f32::consts::TAU / 16.;
+                        q(0.5 + 0.13 * t.cos(), 0.22 + 0.11 * t.sin())
+                    })
+                    .collect();
+                vec![
+                    head,
+                    vec![q(0.5, 0.33), q(0.5, 0.56)],
+                    vec![q(0.28, 0.42), q(0.72, 0.42)],
+                    vec![q(0.32, 0.72), q(0.5, 0.56), q(0.68, 0.72)],
+                ]
+            }
             _ => vec![],
         }
     }
@@ -158,6 +222,9 @@ impl Kind {
             + match self {
                 Self::Store => vec2(0., r.height() * 0.075),
                 Self::Triangle => vec2(-r.width() * 0.15, 0.),
+                Self::Container => vec2(0., -r.height() * 0.39),
+                Self::Class => vec2(0., -r.height() * 0.36),
+                Self::Actor => vec2(0., r.height() * 0.35),
                 _ => Vec2::ZERO,
             }
     }

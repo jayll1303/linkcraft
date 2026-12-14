@@ -51,8 +51,13 @@ pub(super) fn matching_shapes(filter: &str) -> Vec<Kind> {
                 Kind::Data => "data parallelogram",
                 Kind::Store => "storage cylinder",
                 Kind::Ellipse => "circle oval",
-                Kind::Note => "document",
+                Kind::Note => "sticky comment memo",
                 Kind::Step => "predefined process",
+                Kind::Container => "swimlane group frame boundary",
+                Kind::Class => "uml entity table erd struct",
+                Kind::Cloud => "aws azure gcp network internet",
+                Kind::Document => "doc file report page",
+                Kind::Actor => "uml user person stick",
                 _ => "",
             };
             k.name().to_lowercase().contains(filter) || alias.contains(filter)
@@ -339,6 +344,8 @@ impl Editor {
             Kind::Decision => vec2(37., 28.),
             Kind::Store => vec2(30., 29.),
             Kind::Triangle => vec2(33., 27.),
+            Kind::Actor => vec2(26., 32.),
+            Kind::Cloud => vec2(40., 26.),
             _ => vec2(39., 23.),
         } * if quick { 0.72 } else { 1. };
         if k == Kind::Text {

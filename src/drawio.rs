@@ -32,6 +32,11 @@ fn style(k: Kind) -> &'static str {
         Kind::Note => "shape=note;size=18",
         Kind::Step => "shape=process",
         Kind::Text => "text",
+        Kind::Container => "swimlane;startSize=32",
+        Kind::Class => "shape=table;startSize=30",
+        Kind::Cloud => "ellipse;shape=cloud",
+        Kind::Document => "shape=document;boundedLbl=1",
+        Kind::Actor => "shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top",
     }
 }
 pub fn encode(pages: &[Sheet]) -> String {
@@ -96,7 +101,13 @@ fn kind(s: &str) -> Kind {
         "note" => Kind::Note,
         "hexagon" => Kind::Hexagon,
         "parallelogram" => Kind::Data,
+        "swimlane" => Kind::Container,
+        "table" | "umlClass" => Kind::Class,
+        "cloud" => Kind::Cloud,
+        "document" | "mxgraph.flowchart.document" => Kind::Document,
+        "umlActor" | "actor" => Kind::Actor,
         "terminator" | "mxgraph.flowchart.terminator" => Kind::Terminal,
+        _ if val(s, "container") == Some("1") => Kind::Container,
         _ if val(s, "rounded") == Some("1") => {
             if number(val(s, "arcSize"), 0.) >= 50. {
                 Kind::Terminal
