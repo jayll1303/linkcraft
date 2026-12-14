@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/linkcraft-512.png" alt="LinkCraft icon" width="128" height="128">
+</p>
+
 # LinkCraft
 
 **Native, local-first diagram & flowchart editor written in pure Rust (`eframe` / `egui`).**
