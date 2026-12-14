@@ -247,3 +247,23 @@ fn search_and_switch_pages_without_losing_edits() {
     assert_eq!(w.e.book.active, 0);
     assert_eq!(w.e.sheet().nodes.len(), 8);
 }
+
+#[test]
+fn drag_connector_waypoint_and_undo() {
+    let mut w = Window::new(1310., 752.);
+    let link_id = w.e.sheet().links[0].id;
+    let pts = w.e.sheet().links[0].path(w.e.sheet());
+    let mid = w.e.screen(pts[0].lerp(pts[1], 0.5));
+    w.click(mid);
+    assert_eq!(w.e.selected, [link_id]);
+    let target = mid + vec2(0., 60.);
+    w.frame(vec![
+        Event::PointerMoved(mid),
+        button(mid, true),
+        Event::PointerMoved(target),
+        button(target, false),
+    ]);
+    assert_eq!(w.e.sheet().link(link_id).unwrap().waypoints.len(), 1);
+    w.key(Key::Z, true);
+    assert!(w.e.sheet().link(link_id).unwrap().waypoints.is_empty());
+}

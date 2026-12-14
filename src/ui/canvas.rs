@@ -57,6 +57,35 @@ impl Editor {
             None
         }
     }
+    fn active_link(&self) -> Option<&Link> {
+        if self.selected.len() == 1 {
+            self.sheet().link(self.selected[0])
+        } else {
+            None
+        }
+    }
+    fn waypoint_handle(&self, mouse: Pos2) -> Option<(Item, usize, bool)> {
+        if self.tool != Tool::Select {
+            return None;
+        }
+        let link = self.active_link()?;
+        for (i, pt) in link.waypoints.iter().enumerate() {
+            if self.screen(*pt).distance(mouse) < 8. {
+                return Some((link.id, i, false));
+            }
+        }
+        let path = link.path(self.sheet());
+        for (i, seg) in path.windows(2).enumerate() {
+            if seg[0].distance(seg[1]) * self.zoom < 24. {
+                continue;
+            }
+            let mid = seg[0].lerp(seg[1], 0.5);
+            if self.screen(mid).distance(mouse) < 8. {
+                return Some((link.id, i, true));
+            }
+        }
+        None
+    }
     fn hot_port(&self, mouse: Pos2) -> Option<Item> {
         self.sheet()
             .nodes
@@ -171,6 +200,35 @@ impl Editor {
             self.gesture = Gesture::Size(id, r, i);
             return;
         }
+        if let Some((link_id, idx, is_new)) = self.waypoint_handle(mouse) {
+            self.begin();
+            let insert_at = if is_new {
+                let path = self
+                    .sheet()
+                    .link(link_id)
+                    .map(|l| l.path(self.sheet()))
+                    .unwrap_or_default();
+                let mid = path
+                    .get(idx)
+                    .zip(path.get(idx + 1))
+                    .map(|(a, b)| a.lerp(*b, 0.5))
+                    .unwrap_or(at);
+                if let Some(link) = self.sheet_mut().links.iter_mut().find(|l| l.id == link_id) {
+                    if link.waypoints.is_empty() && path.len() > 2 {
+                        link.waypoints = path[1..path.len() - 1].to_vec();
+                    }
+                    let pos = idx.min(link.waypoints.len());
+                    link.waypoints.insert(pos, mid);
+                    pos
+                } else {
+                    idx
+                }
+            } else {
+                idx
+            };
+            self.gesture = Gesture::Waypoint(link_id, insert_at);
+            return;
+        }
         if let Some(id) = self.hot_port(mouse) {
             self.gesture = Gesture::Wire(id);
             self.source = Some(id);
@@ -264,6 +322,18 @@ impl Editor {
                     n.rect = Rect::from_two_pos(fixed, fixed + dif)
                 }
             }
+            Gesture::Waypoint(link_id, idx) => {
+                let target = if snap { snap_pos(at) } else { at };
+                if let Some(link) = self.book.pages[self.book.active]
+                    .links
+                    .iter_mut()
+                    .find(|l| l.id == *link_id)
+                {
+                    if let Some(pt) = link.waypoints.get_mut(*idx) {
+                        *pt = target;
+                    }
+                }
+            }
             Gesture::Wire(from) => {
                 if release {
                     let from = *from;
@@ -350,30 +420,32 @@ impl Editor {
                     }
                 }
             }
-            ctx.set_cursor_icon(if matches!(self.gesture, Gesture::Pan) {
-                CursorIcon::Grabbing
-            } else if self.tool == Tool::Pan || space {
-                CursorIcon::Grab
-            } else if self.tool == Tool::Text {
-                CursorIcon::Text
-            } else if self.arrows().iter().any(|(p, _)| p.distance(m) < 10.) {
-                CursorIcon::PointingHand
-            } else if let Some((_, _, i)) = self.handle(m) {
-                if i % 2 == 0 {
-                    CursorIcon::ResizeNwSe
+            ctx.set_cursor_icon(
+                if matches!(self.gesture, Gesture::Pan | Gesture::Waypoint(_, _)) {
+                    CursorIcon::Grabbing
+                } else if self.tool == Tool::Pan || space || self.waypoint_handle(m).is_some() {
+                    CursorIcon::Grab
+                } else if self.tool == Tool::Text {
+                    CursorIcon::Text
+                } else if self.arrows().iter().any(|(p, _)| p.distance(m) < 10.) {
+                    CursorIcon::PointingHand
+                } else if let Some((_, _, i)) = self.handle(m) {
+                    if i % 2 == 0 {
+                        CursorIcon::ResizeNwSe
+                    } else {
+                        CursorIcon::ResizeNeSw
+                    }
+                } else if self.tool == Tool::Connect
+                    || self.hot_port(m).is_some()
+                    || matches!(self.gesture, Gesture::Wire(_))
+                {
+                    CursorIcon::Crosshair
+                } else if self.node_at(self.world(m)).is_some() {
+                    CursorIcon::Move
                 } else {
-                    CursorIcon::ResizeNeSw
-                }
-            } else if self.tool == Tool::Connect
-                || self.hot_port(m).is_some()
-                || matches!(self.gesture, Gesture::Wire(_))
-            {
-                CursorIcon::Crosshair
-            } else if self.node_at(self.world(m)).is_some() {
-                CursorIcon::Move
-            } else {
-                CursorIcon::Default
-            });
+                    CursorIcon::Default
+                },
+            );
         }
         if let Some(m) = mouse {
             self.drag(m, delta, !down, mods.alt)
@@ -440,6 +512,28 @@ impl Editor {
                 let bounds = Rect::from_center_size(at, galley.size());
                 painter.rect_filled(bounds.expand2(vec2(6., 2.)), 4., rgb(0xf8f9fc));
                 painter.galley(bounds.min, galley, c);
+            }
+            if selected && self.selected.len() == 1 && self.tool == Tool::Select {
+                for seg in path.windows(2) {
+                    if seg[0].distance(seg[1]) * z < 24. {
+                        continue;
+                    }
+                    let mid = self.screen(seg[0].lerp(seg[1], 0.5));
+                    painter.circle(
+                        mid,
+                        3.6,
+                        Color32::from_rgba_unmultiplied(83, 81, 235, 160),
+                        Stroke::new(1., Color32::WHITE),
+                    );
+                }
+                for wp in &edge.waypoints {
+                    painter.circle(
+                        self.screen(*wp),
+                        5.,
+                        Color32::WHITE,
+                        Stroke::new(1.8, rgb(ACC)),
+                    );
+                }
             }
         }
         let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));

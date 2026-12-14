@@ -553,6 +553,9 @@ impl Editor {
                     std::mem::swap(&mut e.start_arrow, &mut e.arrow);
                     e.waypoints.reverse();
                 }
+                if !e.waypoints.is_empty() && wide(ui, "Reset route") {
+                    e.waypoints.clear();
+                }
                 divider(ui);
                 caption(ui, "Line color");
                 if let Some(i) = palette(ui, e.color, true) {

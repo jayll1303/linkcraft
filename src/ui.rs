@@ -28,6 +28,7 @@ enum Gesture {
     Wire(Item),
     Box(Pos2, Vec<Item>),
     Drop(Kind),
+    Waypoint(Item, usize),
 }
 struct Edit {
     id: Item,
