@@ -354,14 +354,17 @@ impl Editor {
                         ("SVG vector", "Ctrl+E"),
                         ("PNG image  2×", "Ctrl+Shift+E"),
                         ("PDF document", ""),
+                        ("Copy SVG", ""),
+                        ("Copy PNG", ""),
                     ],
                 ) {
-                    let fmt = match i {
-                        0 => ExportFormat::Svg,
-                        1 => ExportFormat::Png,
-                        _ => ExportFormat::Pdf,
-                    };
-                    self.export(ctx, fmt)
+                    match i {
+                        0 => self.export(ctx, ExportFormat::Svg),
+                        1 => self.export(ctx, ExportFormat::Png),
+                        2 => self.export(ctx, ExportFormat::Pdf),
+                        3 => self.copy_svg(ctx),
+                        _ => self.copy_png(ctx),
+                    }
                 }
                 if header_button(
                     ui,

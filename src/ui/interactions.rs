@@ -370,3 +370,42 @@ fn smart_guides_snap_alignment_and_equal_spacing() {
     w.frame(vec![button(mid_drag, false)]);
     assert!(w.e.guides.is_empty());
 }
+
+#[test]
+fn cross_page_clipboard_external_xml_paste_and_svg_copy() {
+    let mut w = Window::new(1310., 752.);
+    // Group nodes 2 & 3 on Page 1, then copy and paste onto a new Page 2.
+    w.e.selected = vec![2, 3];
+    w.key(Key::G, true);
+    let gid = w.e.selected[0];
+    let orig_pos = w.e.sheet().node(gid).unwrap().rect.min;
+    w.key(Key::C, true);
+
+    // Add Page 2 and paste there — should paste at exact original coordinates (offset = 0).
+    w.e.add_page();
+    assert_eq!(w.e.book.active, 1);
+    assert!(w.e.sheet().nodes.is_empty());
+    w.key(Key::V, true);
+    assert_eq!(w.e.sheet().nodes.len(), 3);
+    assert_eq!(w.e.sheet().links.len(), 1);
+    let pasted_container =
+        w.e.sheet()
+            .nodes
+            .iter()
+            .find(|n| n.kind == Kind::Container)
+            .unwrap();
+    assert_eq!(pasted_container.rect.min, orig_pos);
+    assert_eq!(w.e.sheet().children(pasted_container.id).len(), 2);
+
+    // Pasting external draw.io XML via Event::Paste imports its shapes.
+    let xml = r#"<mxfile><diagram name="Clip"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="9" parent="1" vertex="1" value="From External" style="ellipse;"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    w.frame(vec![Event::Paste(xml.into())]);
+    assert_eq!(w.e.sheet().nodes.len(), 4);
+    assert_eq!(w.e.sheet().nodes.last().unwrap().text, "From External");
+
+    // Selection-scoped SVG export only includes selected node.
+    let target = w.e.selection_or_page_sheet();
+    let svg = export::svg(&target).unwrap();
+    assert!(svg.contains("From External"));
+    assert!(!svg.contains("Editorial review"));
+}

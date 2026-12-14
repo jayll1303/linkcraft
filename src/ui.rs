@@ -64,6 +64,7 @@ struct Editor {
     before: Option<Book>,
     selected: Vec<Item>,
     clipboard: Sheet,
+    clipboard_page: Option<usize>,
     paste_offset: f32,
     tool: Tool,
     gesture: Gesture,
@@ -113,6 +114,7 @@ impl Editor {
             before: None,
             selected: vec![],
             clipboard: Sheet::blank(""),
+            clipboard_page: None,
             paste_offset: 0.,
             tool: Tool::Select,
             gesture: Gesture::Idle,
@@ -360,30 +362,36 @@ impl Editor {
                 .cloned()
                 .collect(),
         };
+        self.clipboard_page = Some(self.book.active);
         self.paste_offset = 0.;
     }
-    fn paste(&mut self) {
-        if self.clipboard.nodes.is_empty()
+    fn copy_with_ctx(&mut self, ctx: &Context) {
+        self.copy();
+        if !self.clipboard.nodes.is_empty() {
+            ctx.copy_text(drawio::encode(std::slice::from_ref(&self.clipboard)));
+        }
+    }
+    fn paste_sheet(&mut self, source: &Sheet, offset: f32) {
+        if source.nodes.is_empty()
             || self.sheet().nodes.len()
                 + self.sheet().links.len()
-                + self.clipboard.nodes.len()
-                + self.clipboard.links.len()
+                + source.nodes.len()
+                + source.links.len()
                 > 3000
         {
             return;
         }
         self.begin();
         self.selected.clear();
-        self.paste_offset += 30.;
         let mut new_ids = std::collections::HashMap::new();
         let mut next = self.sheet().next();
-        let mut data = self.clipboard.clone();
+        let mut data = source.clone();
         for n in &mut data.nodes {
             new_ids.insert(n.id, next);
             n.id = next;
             self.selected.push(next);
             next += 1;
-            n.rect = n.rect.translate(Vec2::splat(self.paste_offset));
+            n.rect = n.rect.translate(Vec2::splat(offset));
         }
         for n in &mut data.nodes {
             n.parent = n.parent.and_then(|p| new_ids.get(&p).copied());
@@ -394,13 +402,95 @@ impl Editor {
             l.from = new_ids[&l.from];
             l.to = new_ids[&l.to];
             for pt in &mut l.waypoints {
-                *pt += Vec2::splat(self.paste_offset);
+                *pt += Vec2::splat(offset);
             }
         }
         self.sheet_mut().nodes.extend(data.nodes);
         self.sheet_mut().links.extend(data.links);
         self.sheet_mut().ensure_parent_order();
         self.commit();
+    }
+    fn paste(&mut self) {
+        let same_page = self.clipboard_page == Some(self.book.active);
+        let offset = if same_page {
+            self.paste_offset += 30.;
+            self.paste_offset
+        } else {
+            self.clipboard_page = Some(self.book.active);
+            self.paste_offset = 0.;
+            0.
+        };
+        let clip = self.clipboard.clone();
+        self.paste_sheet(&clip, offset);
+    }
+    fn paste_text(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.contains("<mxfile") || trimmed.contains("<mxGraphModel") {
+            if let Ok(loaded) = drawio::decode(trimmed) {
+                if let Some(first) = loaded.pages.first().filter(|p| !p.nodes.is_empty()) {
+                    self.clipboard = first.clone();
+                    self.clipboard_page = None;
+                    self.paste_offset = 0.;
+                    self.paste_sheet(first, 0.);
+                    return;
+                }
+            }
+        }
+        self.paste();
+    }
+    fn selection_or_page_sheet(&self) -> Sheet {
+        let ids = self.sheet().descendants(&self.selected);
+        let nodes: Vec<Node> = self
+            .sheet()
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .cloned()
+            .collect();
+        if nodes.is_empty() {
+            return self.sheet().clone();
+        }
+        let links = self
+            .sheet()
+            .links
+            .iter()
+            .filter(|l| ids.contains(&l.from) && ids.contains(&l.to))
+            .cloned()
+            .collect();
+        Sheet {
+            name: self.sheet().name.clone(),
+            nodes,
+            links,
+        }
+    }
+    fn copy_svg(&mut self, ctx: &Context) {
+        self.finish_edit();
+        let target = self.selection_or_page_sheet();
+        match export::svg(&target) {
+            Ok(svg) => {
+                ctx.copy_text(svg);
+                self.hint(ctx, "SVG copied to clipboard");
+            }
+            Err(e) => self.hint(ctx, &e),
+        }
+    }
+    fn copy_png(&mut self, ctx: &Context) {
+        self.finish_edit();
+        let target = self.selection_or_page_sheet();
+        let bytes = match export::svg(&target).and_then(|s| export::png(&s)) {
+            Ok(b) => b,
+            Err(e) => {
+                self.hint(ctx, &e);
+                return;
+            }
+        };
+        if write_png_clipboard(&bytes) {
+            self.hint(ctx, "PNG copied to clipboard");
+        } else {
+            use base64::{engine::general_purpose::STANDARD, Engine as _};
+            ctx.copy_text(format!("data:image/png;base64,{}", STANDARD.encode(&bytes)));
+            self.hint(ctx, "PNG data URI copied to clipboard");
+        }
     }
     fn allow_discard(&mut self) -> bool {
         self.finish_edit();
@@ -622,14 +712,19 @@ impl Editor {
             } else if key(Key::C)
                 || ctx.input(|i| i.events.iter().any(|v| matches!(v, Event::Copy)))
             {
-                self.copy()
+                self.copy_with_ctx(ctx)
             } else if key(Key::X) || ctx.input(|i| i.events.iter().any(|v| matches!(v, Event::Cut)))
             {
-                self.copy();
+                self.copy_with_ctx(ctx);
                 self.delete()
-            } else if key(Key::V)
-                || ctx.input(|i| i.events.iter().any(|v| matches!(v, Event::Paste(_))))
-            {
+            } else if let Some(pasted) = ctx.input(|i| {
+                i.events.iter().find_map(|v| match v {
+                    Event::Paste(s) => Some(s.clone()),
+                    _ => None,
+                })
+            }) {
+                self.paste_text(&pasted)
+            } else if key(Key::V) {
                 self.paste()
             }
         } else {
@@ -688,6 +783,73 @@ fn stem(p: &Path) -> String {
 }
 fn snap_pos(p: Pos2) -> Pos2 {
     pos2((p.x / 10.).round() * 10., (p.y / 10.).round() * 10.)
+}
+fn write_png_clipboard(png_bytes: &[u8]) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "linux")]
+    {
+        for (bin, args) in [
+            ("wl-copy", &["--type", "image/png"][..]),
+            ("xclip", &["-selection", "clipboard", "-t", "image/png"][..]),
+        ] {
+            if let Ok(mut child) = Command::new(bin)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(png_bytes);
+                }
+                if child.wait().is_ok_and(|s| s.success()) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(mut tmp) = tempfile::Builder::new().suffix(".png").tempfile() else {
+            return false;
+        };
+        if tmp.write_all(png_bytes).is_err() {
+            return false;
+        }
+        let script = format!(
+            "set the clipboard to (read (POSIX file \"{}\") as «class PNGf»)",
+            tmp.path().display()
+        );
+        Command::new("osascript")
+            .args(["-e", &script])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(mut tmp) = tempfile::Builder::new().suffix(".png").tempfile() else {
+            return false;
+        };
+        if tmp.write_all(png_bytes).is_err() {
+            return false;
+        }
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
+             [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{}'))",
+            tmp.path().display()
+        );
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = png_bytes;
+        false
+    }
 }
 
 impl eframe::App for Editor {
