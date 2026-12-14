@@ -785,10 +785,11 @@ fn snap_pos(p: Pos2) -> Pos2 {
     pos2((p.x / 10.).round() * 10., (p.y / 10.).round() * 10.)
 }
 fn write_png_clipboard(png_bytes: &[u8]) -> bool {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    use std::{io::Write, process::Command};
     #[cfg(target_os = "linux")]
     {
+        use std::process::Stdio;
         for (bin, args) in [
             ("wl-copy", &["--type", "image/png"][..]),
             ("xclip", &["-selection", "clipboard", "-t", "image/png"][..]),
