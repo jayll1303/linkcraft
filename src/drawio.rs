@@ -89,28 +89,60 @@ fn number(v: Option<&str>, def: f32) -> f32 {
         .unwrap_or(def)
 }
 fn color(v: Option<&str>, def: u32) -> u32 {
-    v.map(|v| v.trim_start_matches('#'))
+    let raw = v.map(|s| {
+        let s = s.trim();
+        if let Some(inner) = s
+            .strip_prefix("light-dark(")
+            .and_then(|r| r.strip_suffix(')'))
+        {
+            inner.split(',').next().unwrap_or(s).trim()
+        } else {
+            s
+        }
+    });
+    raw.map(|v| v.trim_start_matches('#'))
         .filter(|v| v.len() == 6)
         .and_then(|v| u32::from_str_radix(v, 16).ok())
         .unwrap_or(def)
 }
 fn kind(s: &str) -> Kind {
-    match val(s, "shape").unwrap_or_else(|| s.split(';').next().unwrap_or("")) {
+    let shape = val(s, "shape").unwrap_or_else(|| s.split(';').next().unwrap_or(""));
+    match shape {
         "text" => Kind::Text,
-        "ellipse" => Kind::Ellipse,
-        "rhombus" => Kind::Decision,
+        "ellipse" | "mxgraph.bpmn.event" => Kind::Ellipse,
+        "rhombus" | "mxgraph.bpmn.gateway2" => Kind::Decision,
         "triangle" => Kind::Triangle,
         "cylinder" | "cylinder3" | "database" => Kind::Store,
         "process" => Kind::Step,
         "note" => Kind::Note,
         "hexagon" => Kind::Hexagon,
         "parallelogram" => Kind::Data,
-        "swimlane" => Kind::Container,
+        "swimlane" | "mxgraph.aws4.group" | "mxgraph.gcp2.group" => Kind::Container,
         "table" | "umlClass" => Kind::Class,
         "cloud" => Kind::Cloud,
         "document" | "mxgraph.flowchart.document" => Kind::Document,
         "umlActor" | "actor" => Kind::Actor,
         "terminator" | "mxgraph.flowchart.terminator" => Kind::Terminal,
+        "mxgraph.bpmn.task2" => Kind::Round,
+        _ if shape.starts_with("mxgraph.aws4.")
+            || shape.starts_with("mxgraph.gcp2.")
+            || shape.starts_with("mxgraph.azure.") =>
+        {
+            let icon = val(s, "resIcon").unwrap_or(shape).to_lowercase();
+            if icon.contains("dynamo")
+                || icon.contains("rds")
+                || icon.contains("sql")
+                || icon.contains("database")
+                || icon.contains("s3")
+                || icon.contains("storage")
+            {
+                Kind::Store
+            } else if icon.contains("user") || icon.contains("actor") {
+                Kind::Actor
+            } else {
+                Kind::Round
+            }
+        }
         _ if val(s, "container") == Some("1") => Kind::Container,
         _ if val(s, "rounded") == Some("1") => {
             if number(val(s, "arcSize"), 0.) >= 50. {
@@ -276,6 +308,13 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
     for n in &mut sheet.nodes {
         if n.parent.is_some_and(|pid| !valid.contains(&pid)) {
             n.parent = None;
+        }
+    }
+    let parent_ids: std::collections::HashSet<Id> =
+        sheet.nodes.iter().filter_map(|n| n.parent).collect();
+    for n in &mut sheet.nodes {
+        if parent_ids.contains(&n.id) && matches!(n.kind, Kind::Process | Kind::Round) {
+            n.kind = Kind::Container;
         }
     }
     sheet.ensure_parent_order();
@@ -511,5 +550,33 @@ mod tests {
         let got = decode(&raw).unwrap();
         assert!(!got.imported);
         assert_eq!(got.pages, vec![s]);
+    }
+    #[test]
+    fn imports_drawio_ai_kit_bpmn_cloud_and_light_dark_colors() {
+        let xml = r#"<mxfile><diagram name="Kit"><mxGraphModel><root>
+            <mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="pool" value="Order Flow" style="rounded=0;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="1">
+                <mxGeometry x="20" y="20" width="600" height="240" as="geometry"/>
+            </mxCell>
+            <mxCell id="s1" value="Start" style="shape=mxgraph.bpmn.event;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="pool">
+                <mxGeometry x="40" y="80" width="40" height="40" as="geometry"/>
+            </mxCell>
+            <mxCell id="g1" value="OK?" style="shape=mxgraph.bpmn.gateway2;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="pool">
+                <mxGeometry x="160" y="75" width="50" height="50" as="geometry"/>
+            </mxCell>
+            <mxCell id="db" value="DynamoDB" style="shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;fillColor=#C925D1;strokeColor=#ffffff;" vertex="1" parent="pool">
+                <mxGeometry x="300" y="70" width="60" height="60" as="geometry"/>
+            </mxCell>
+            <mxCell id="e1" value="go" edge="1" source="s1" target="g1" parent="1" style="edgeStyle=orthogonalEdgeStyle;strokeColor=light-dark(#1A1A1A,#E0E0E0);fontColor=light-dark(#1B2733,#CFE0F0);">
+                <mxGeometry relative="1" as="geometry"/>
+            </mxCell>
+        </root></mxGraphModel></diagram></mxfile>"#;
+        let got = decode(xml).unwrap();
+        let p = &got.pages[0];
+        assert_eq!(p.nodes[0].kind, Kind::Container);
+        assert_eq!(p.nodes[1].kind, Kind::Ellipse);
+        assert_eq!(p.nodes[2].kind, Kind::Decision);
+        assert_eq!(p.nodes[3].kind, Kind::Store);
+        assert_eq!(p.links[0].color, 0x1A1A1A);
     }
 }

@@ -195,7 +195,10 @@ impl Kind {
                 vec![q(0.08, 0.), q(0.08, 1.)],
                 vec![q(0.92, 0.), q(0.92, 1.)],
             ],
-            Self::Container => vec![vec![q(0., 0.22), q(1., 0.22)]],
+            Self::Container => {
+                let h = (r.height() * 0.22).min(34.);
+                vec![vec![p(r.min.x, r.min.y + h), p(r.max.x, r.min.y + h)]]
+            }
             Self::Class => vec![
                 vec![q(0., 0.28), q(1., 0.28)],
                 vec![q(0., 0.64), q(1., 0.64)],
@@ -218,15 +221,17 @@ impl Kind {
         }
     }
     pub fn text_center(self, r: Rect) -> Pos2 {
-        r.center()
-            + match self {
-                Self::Store => vec2(0., r.height() * 0.075),
-                Self::Triangle => vec2(-r.width() * 0.15, 0.),
-                Self::Container => vec2(0., -r.height() * 0.39),
-                Self::Class => vec2(0., -r.height() * 0.36),
-                Self::Actor => vec2(0., r.height() * 0.35),
-                _ => Vec2::ZERO,
+        match self {
+            Self::Container => {
+                let h = (r.height() * 0.22).min(34.);
+                p(r.center().x, r.min.y + h * 0.5)
             }
+            Self::Store => r.center() + vec2(0., r.height() * 0.075),
+            Self::Triangle => r.center() + vec2(-r.width() * 0.15, 0.),
+            Self::Class => r.center() + vec2(0., -r.height() * 0.36),
+            Self::Actor => r.center() + vec2(0., r.height() * 0.35),
+            _ => r.center(),
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq)]
