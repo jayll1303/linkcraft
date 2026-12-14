@@ -267,3 +267,106 @@ fn drag_connector_waypoint_and_undo() {
     w.key(Key::Z, true);
     assert!(w.e.sheet().link(link_id).unwrap().waypoints.is_empty());
 }
+
+#[test]
+fn group_drag_moves_children_and_ungroup_restores() {
+    let mut w = Window::new(1310., 752.);
+    w.e.selected = vec![2, 3];
+    w.key(Key::G, true);
+    assert_eq!(w.e.selected.len(), 1);
+    let gid = w.e.selected[0];
+    assert_eq!(w.e.sheet().node(gid).unwrap().kind, Kind::Container);
+    assert_eq!(w.e.sheet().node(2).unwrap().parent, Some(gid));
+    assert_eq!(w.e.sheet().node(3).unwrap().parent, Some(gid));
+
+    let before_2 = w.e.sheet().node(2).unwrap().rect.min;
+    let before_3 = w.e.sheet().node(3).unwrap().rect.min;
+    // Drag from the container's header area.
+    let container_rect = w.e.sheet().node(gid).unwrap().rect;
+    let start =
+        w.e.screen(pos2(container_rect.center().x, container_rect.top() + 12.));
+    let end = start + vec2(0., 60.);
+    w.frame(vec![
+        Event::PointerMoved(start),
+        button(start, true),
+        Event::PointerMoved(end),
+        button(end, false),
+    ]);
+    let after_2 = w.e.sheet().node(2).unwrap().rect.min;
+    let after_3 = w.e.sheet().node(3).unwrap().rect.min;
+    let dy2 = after_2.y - before_2.y;
+    let dy3 = after_3.y - before_3.y;
+    assert!(dy2 > 40., "child 2 should move with container: dy={dy2}");
+    assert!((dy2 - dy3).abs() < 0.01, "children should move together");
+
+    // Ungroup via Ctrl+Shift+G
+    let key_ev = |pressed| Event::Key {
+        key: Key::G,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers {
+            ctrl: true,
+            command: true,
+            shift: true,
+            ..Default::default()
+        },
+    };
+    w.frame(vec![key_ev(true), key_ev(false)]);
+    w.frame(vec![]);
+    assert!(w.e.sheet().node(gid).is_none());
+    assert_eq!(w.e.sheet().node(2).unwrap().parent, None);
+    assert_eq!(w.e.sheet().node(3).unwrap().parent, None);
+}
+
+#[test]
+fn smart_guides_snap_alignment_and_equal_spacing() {
+    let mut w = Window::new(1310., 752.);
+    // Build a clean 3-node scene to test center alignment & horizontal equal spacing.
+    let mut s = Sheet::blank("Guides");
+    s.nodes
+        .push(Node::new(2, Kind::Process, pos2(100., 200.), 1));
+    s.nodes
+        .push(Node::new(3, Kind::Process, pos2(500., 200.), 1));
+    s.nodes
+        .push(Node::new(4, Kind::Process, pos2(296., 203.), 2));
+    w.e.replace(vec![s], "Guides", None);
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+
+    // Drag node 4 slightly so it sits within snap tolerance of exact horizontal midpoint (300, 200).
+    let start = w.e.screen(w.e.sheet().node(4).unwrap().rect.center());
+    let mid_drag = w.e.screen(pos2(298., 201.));
+    w.frame(vec![Event::PointerMoved(start), button(start, true)]);
+    w.frame(vec![Event::PointerMoved(mid_drag)]);
+    // Active drag should snap node 4 to (300, 200) and emit horizontal alignment + equal spacing guides.
+    let c = w.e.sheet().node(4).unwrap().rect.center();
+    assert!(
+        (c.x - 300.).abs() < 0.5,
+        "expected equal-spacing x=300, got {}",
+        c.x
+    );
+    assert!(
+        (c.y - 200.).abs() < 0.5,
+        "expected center-aligned y=200, got {}",
+        c.y
+    );
+    assert!(
+        w.e.guides
+            .iter()
+            .any(|g| matches!(g, Guide::Horizontal { .. })),
+        "expected Horizontal guide, got {:?}",
+        w.e.guides
+    );
+    assert!(
+        w.e.guides
+            .iter()
+            .any(|g| matches!(g, Guide::SpacingH { .. })),
+        "expected SpacingH guide, got {:?}",
+        w.e.guides
+    );
+    // Releasing clears guides.
+    w.frame(vec![button(mid_drag, false)]);
+    assert!(w.e.guides.is_empty());
+}

@@ -530,6 +530,29 @@ impl Editor {
                         *old = n
                     }
                 }
+                let kids = self.sheet().children(id);
+                if node.parent.is_some() || !kids.is_empty() {
+                    divider(ui);
+                    caption(ui, "Group / Container");
+                    if let Some(pid) = node.parent {
+                        let pname = self
+                            .sheet()
+                            .node(pid)
+                            .map(|p| p.text.as_str())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Container");
+                        pair(ui, "Inside", pname);
+                        if wide(ui, "Detach from container") {
+                            self.ungroup();
+                        }
+                    }
+                    if !kids.is_empty() {
+                        pair(ui, "Children", &kids.len().to_string());
+                        if wide(ui, "Ungroup   Ctrl+Shift+G") {
+                            self.ungroup();
+                        }
+                    }
+                }
             } else if let Some(link) = self.sheet().link(id).cloned() {
                 let mut e = link.clone();
                 if action(
@@ -576,6 +599,25 @@ impl Editor {
             }
         } else {
             pair(ui, "Selected", &self.selected.len().to_string());
+            divider(ui);
+            caption(ui, "Group / Container");
+            if self
+                .selected
+                .iter()
+                .filter(|id| self.sheet().node(**id).is_some())
+                .count()
+                >= 2
+                && wide(ui, "Group into container   Ctrl+G")
+            {
+                self.group();
+            }
+            if self.selected.iter().any(|id| {
+                self.sheet().node(*id).is_some_and(|n| n.parent.is_some())
+                    || !self.sheet().children(*id).is_empty()
+            }) && wide(ui, "Ungroup / Detach   Ctrl+Shift+G")
+            {
+                self.ungroup();
+            }
             divider(ui);
             caption(ui, "Align shapes");
             for (axis, name) in [
@@ -748,6 +790,7 @@ impl Editor {
                     ("Move selection", "Arrow keys"),
                     ("Bypass snapping", "Alt + drag"),
                     ("Rename selection", "F2 / double-click"),
+                    ("Group / ungroup", "Ctrl + G / Ctrl + Shift + G"),
                     ("Duplicate", "Ctrl + D"),
                     ("Undo / redo", "Ctrl + Z / Y"),
                     ("Save / save as", "Ctrl + S / Ctrl + Shift + S"),

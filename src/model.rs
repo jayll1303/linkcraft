@@ -232,6 +232,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub id: Id,
+    pub parent: Option<Id>,
     pub kind: Kind,
     pub rect: Rect,
     pub text: String,
@@ -247,6 +248,7 @@ impl Node {
         let (fill, stroke) = COLORS[color];
         Self {
             id,
+            parent: None,
             kind,
             rect: Rect::from_center_size(pos, kind.size()),
             text: kind.name().to_owned(),
@@ -399,9 +401,12 @@ fn segs_intersect(a: Pos2, b: Pos2, c: Pos2, d: Pos2) -> bool {
     let u = cross(ac, ab) / denom;
     (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)
 }
+fn is_enclosing(n: &Node, sheet: &Sheet, from: Id, to: Id) -> bool {
+    sheet.is_ancestor(n.id, from) || sheet.is_ancestor(n.id, to)
+}
 fn path_hits_obstacle(pts: &[Pos2], sheet: &Sheet, from: Id, to: Id) -> bool {
     sheet.nodes.iter().any(|n| {
-        if n.id == from || n.id == to {
+        if n.id == from || n.id == to || is_enclosing(n, sheet, from, to) {
             return false;
         }
         let box_r = n.rect.expand(6.);
@@ -425,7 +430,7 @@ fn route_orthogonal(a: &Node, b: &Node, sheet: &Sheet) -> Option<Vec<Pos2>> {
     let obstacles: Vec<Rect> = sheet
         .nodes
         .iter()
-        .filter(|n| n.id != a.id && n.id != b.id)
+        .filter(|n| n.id != a.id && n.id != b.id && !is_enclosing(n, sheet, a.id, b.id))
         .map(|n| n.rect.expand(8.))
         .collect();
     let pad = 20.;
@@ -677,10 +682,195 @@ impl Sheet {
             .iter()
             .fold(Rect::NOTHING, |r, n| r.union(n.rect))
     }
+    pub fn children(&self, parent: Id) -> Vec<Id> {
+        self.nodes
+            .iter()
+            .filter(|n| n.parent == Some(parent))
+            .map(|n| n.id)
+            .collect()
+    }
+    pub fn descendants(&self, roots: &[Id]) -> Vec<Id> {
+        let mut out = Vec::new();
+        let mut stack: Vec<Id> = roots.to_vec();
+        while let Some(id) = stack.pop() {
+            if out.contains(&id) {
+                continue;
+            }
+            out.push(id);
+            for n in &self.nodes {
+                if n.parent == Some(id) && !out.contains(&n.id) {
+                    stack.push(n.id);
+                }
+            }
+        }
+        out
+    }
+    pub fn is_ancestor(&self, ancestor: Id, mut node: Id) -> bool {
+        for _ in 0..64 {
+            let Some(parent) = self.node(node).and_then(|n| n.parent) else {
+                return false;
+            };
+            if parent == ancestor {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    }
+    pub fn ensure_parent_order(&mut self) {
+        let mut ordered = Vec::with_capacity(self.nodes.len());
+        let mut placed = std::collections::HashSet::with_capacity(self.nodes.len());
+        let mut remaining: Vec<Node> = std::mem::take(&mut self.nodes);
+        let all_ids: std::collections::HashSet<Id> = remaining.iter().map(|n| n.id).collect();
+        while !remaining.is_empty() {
+            let mut next_remaining = Vec::new();
+            let before = ordered.len();
+            for n in remaining {
+                let ready = match n.parent {
+                    Some(pid) if all_ids.contains(&pid) && pid != n.id => placed.contains(&pid),
+                    _ => true,
+                };
+                if ready {
+                    placed.insert(n.id);
+                    ordered.push(n);
+                } else {
+                    next_remaining.push(n);
+                }
+            }
+            if ordered.len() == before {
+                // Break any unexpected cycle safely.
+                ordered.extend(next_remaining);
+                break;
+            }
+            remaining = next_remaining;
+        }
+        self.nodes = ordered;
+    }
+    pub fn set_parent(&mut self, child: Id, parent: Option<Id>) -> bool {
+        if let Some(pid) = parent {
+            if pid == child || self.node(pid).is_none() || self.is_ancestor(child, pid) {
+                return false;
+            }
+        }
+        let Some(n) = self.nodes.iter_mut().find(|n| n.id == child) else {
+            return false;
+        };
+        if n.parent == parent {
+            return false;
+        }
+        n.parent = parent;
+        self.ensure_parent_order();
+        true
+    }
+    pub fn group_selection(&mut self, ids: &[Id], color: usize) -> Option<Id> {
+        let member_ids: Vec<Id> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.node(*id).is_some())
+            .collect();
+        if member_ids.len() < 2 || self.nodes.len() + self.links.len() >= 3000 {
+            return None;
+        }
+        let all_ids = self.descendants(&member_ids);
+        let bounds = self
+            .nodes
+            .iter()
+            .filter(|n| all_ids.contains(&n.id))
+            .fold(Rect::NOTHING, |r, n| r.union(n.rect));
+        if !bounds.is_finite() {
+            return None;
+        }
+        let top_level: Vec<Id> = member_ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.node(id)
+                    .and_then(|n| n.parent)
+                    .is_none_or(|p| !all_ids.contains(&p))
+            })
+            .collect();
+        let common_parent = top_level
+            .first()
+            .and_then(|id| self.node(*id).and_then(|n| n.parent))
+            .filter(|&p| {
+                top_level
+                    .iter()
+                    .all(|id| self.node(*id).and_then(|n| n.parent) == Some(p))
+            });
+
+        let pad_x = 24.;
+        let pad_bottom = 24.;
+        // Leave enough room above the children for Container's 22% header band.
+        let body_h = bounds.height() + pad_bottom + 12.;
+        let total_h = (body_h / 0.78).max(bounds.height() + 68.);
+        let header_h = total_h - bounds.height() - pad_bottom;
+        let rect = Rect::from_min_max(
+            p(bounds.min.x - pad_x, bounds.min.y - header_h),
+            p(bounds.max.x + pad_x, bounds.max.y + pad_bottom),
+        );
+        let group_id = self.next();
+        let mut container = Node::new(group_id, Kind::Container, rect.center(), color);
+        container.rect = rect;
+        container.parent = common_parent;
+        container.text = "Group".into();
+        self.nodes.push(container);
+        for n in &mut self.nodes {
+            if top_level.contains(&n.id) {
+                n.parent = Some(group_id);
+            }
+        }
+        self.ensure_parent_order();
+        Some(group_id)
+    }
+    pub fn ungroup_selection(&mut self, ids: &[Id]) -> Vec<Id> {
+        let mut freed = Vec::new();
+        let mut remove_containers = Vec::new();
+        for &id in ids {
+            let kids = self.children(id);
+            if !kids.is_empty() {
+                let grandparent = self.node(id).and_then(|n| n.parent);
+                for n in &mut self.nodes {
+                    if n.parent == Some(id) {
+                        n.parent = grandparent;
+                    }
+                }
+                freed.extend(kids);
+                if self.node(id).is_some_and(|n| n.kind == Kind::Container) {
+                    remove_containers.push(id);
+                }
+            }
+        }
+        if !remove_containers.is_empty() {
+            self.nodes.retain(|n| !remove_containers.contains(&n.id));
+            self.links.retain(|e| {
+                ![e.id, e.from, e.to]
+                    .iter()
+                    .any(|k| remove_containers.contains(k))
+            });
+            return freed;
+        }
+        if !freed.is_empty() {
+            return freed;
+        }
+        // Otherwise detach selected child nodes from their parent container.
+        for n in &mut self.nodes {
+            if ids.contains(&n.id) && n.parent.is_some() {
+                n.parent = None;
+                freed.push(n.id);
+            }
+        }
+        freed
+    }
     pub fn remove(&mut self, ids: &[Id]) {
-        self.nodes.retain(|n| !ids.contains(&n.id));
+        let all = self.descendants(ids);
+        self.nodes.retain(|n| !all.contains(&n.id));
+        for n in &mut self.nodes {
+            if n.parent.is_some_and(|p| all.contains(&p)) {
+                n.parent = None;
+            }
+        }
         self.links
-            .retain(|e| ![e.id, e.from, e.to].iter().any(|k| ids.contains(k)));
+            .retain(|e| ![e.id, e.from, e.to].iter().any(|k| all.contains(k)));
     }
     pub fn demo() -> Self {
         use Kind::*;
@@ -770,5 +960,37 @@ mod tests {
         assert_eq!(pts.len(), 3);
         assert_eq!(pts[1], p(250., 240.));
         assert_eq!(start_head(&pts).len(), 3);
+    }
+    #[test]
+    fn group_ungroup_and_container_routing() {
+        let mut s = Sheet::blank("Groups");
+        s.nodes.push(Node::new(2, Kind::Process, p(120., 200.), 1));
+        s.nodes.push(Node::new(3, Kind::Process, p(360., 200.), 1));
+        s.links.push(Link::new(4, 2, 3));
+
+        let gid = s.group_selection(&[2, 3], 0).unwrap();
+        assert_eq!(s.node(gid).unwrap().kind, Kind::Container);
+        assert_eq!(s.node(2).unwrap().parent, Some(gid));
+        assert_eq!(s.node(3).unwrap().parent, Some(gid));
+        // Parent must precede its children in draw order.
+        let g_pos = s.nodes.iter().position(|n| n.id == gid).unwrap();
+        let c_pos = s.nodes.iter().position(|n| n.id == 2).unwrap();
+        assert!(g_pos < c_pos);
+        // Connector between siblings inside a container should not detour around the container.
+        let pts = s.links[0].path(&s);
+        assert_eq!(pts.len(), 2);
+
+        // Removing the container removes its descendants too.
+        let mut s_del = s.clone();
+        s_del.remove(&[gid]);
+        assert!(s_del.nodes.is_empty());
+        assert!(s_del.links.is_empty());
+
+        // Ungrouping removes the container and keeps children intact.
+        let freed = s.ungroup_selection(&[gid]);
+        assert_eq!(freed.len(), 2);
+        assert!(s.node(gid).is_none());
+        assert_eq!(s.node(2).unwrap().parent, None);
+        assert_eq!(s.node(3).unwrap().parent, None);
     }
 }

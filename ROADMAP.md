@@ -31,8 +31,8 @@ This document tracks the technical positioning of LinkCraft and its phased plan 
 - [x] **Expanded `.drawio` stencils**: Added `Container` (swimlane), `Class / Entity` (UML/ERD), `Cloud`, `Document`, and `Actor` with full `.drawio` round-trip and search aliases.
 - [x] **Interactive canvas waypoint dragging**: Drag any selected connector segment midpoint to insert bends, drag existing waypoints, and one-click `Reset route` in Formatting pane.
 - [x] **Lean pure-Rust `.vsdx` importer**: Open Microsoft Visio `.vsdx` archives directly in `File > Open` (pages, shapes, colors, labels, glued connectors, arrows) with zero new dependencies.
-- [ ] First-class **Groups & Containers** (`Node::parent: Option<Id>`) with relative child movement.
-- [ ] Smart alignment/distribution guides while dragging shapes.
+- [x] **First-class Groups & Containers** (`Node::parent: Option<Id>`): `Ctrl+G` / `Ctrl+Shift+G` grouping/ungrouping, relative child movement, drag-to-container auto-parenting/detaching, container-aware routing, and `.drawio` relative-coordinate round-trip.
+- [x] **Smart alignment & distribution guides**: Live edge/center snap guides and equal-spacing dimension indicators while dragging shapes (bypass with `Alt`).
 
 ### Phase 3 — CLI, MCP Server & Multi-Format Export
 - [ ] **CLI & MCP Server (`linkcraft mcp`)**: Allow AI agents (Claude, Antigravity, Codex) to create, inspect, and edit `.drawio` diagrams programmatically.

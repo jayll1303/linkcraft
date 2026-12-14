@@ -31,6 +31,13 @@ enum Gesture {
     Drop(Kind),
     Waypoint(Item, usize),
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Guide {
+    Vertical { x: f32, y0: f32, y1: f32 },
+    Horizontal { y: f32, x0: f32, x1: f32 },
+    SpacingH { y: f32, x0: f32, x1: f32, gap: f32 },
+    SpacingV { x: f32, y0: f32, y1: f32, gap: f32 },
+}
 struct Edit {
     id: Item,
     value: String,
@@ -54,6 +61,8 @@ struct Editor {
     paste_offset: f32,
     tool: Tool,
     gesture: Gesture,
+    guides: Vec<Guide>,
+    drop_container: Option<Item>,
     source: Option<Item>,
     edit: Option<Edit>,
     zoom: f32,
@@ -101,6 +110,8 @@ impl Editor {
             paste_offset: 0.,
             tool: Tool::Select,
             gesture: Gesture::Idle,
+            guides: vec![],
+            drop_container: None,
             source: None,
             edit: None,
             zoom: 1.,
@@ -158,6 +169,8 @@ impl Editor {
             self.book = b;
         }
         self.gesture = Gesture::Idle;
+        self.guides.clear();
+        self.drop_container = None;
         self.source = None;
         self.edit = None;
         self.tool = Tool::Select;
@@ -298,8 +311,32 @@ impl Editor {
         self.source = None;
         self.commit();
     }
+    fn group(&mut self) {
+        self.finish_edit();
+        self.begin();
+        let color = self.color;
+        let ids = self.selected.clone();
+        if let Some(gid) = self.sheet_mut().group_selection(&ids, color) {
+            self.selected = vec![gid];
+            self.commit();
+        } else {
+            self.before = None;
+        }
+    }
+    fn ungroup(&mut self) {
+        self.finish_edit();
+        self.begin();
+        let ids = self.selected.clone();
+        let freed = self.sheet_mut().ungroup_selection(&ids);
+        if !freed.is_empty() {
+            self.selected = freed;
+            self.commit();
+        } else {
+            self.before = None;
+        }
+    }
     fn copy(&mut self) {
-        let ids = &self.selected;
+        let ids = self.sheet().descendants(&self.selected);
         self.clipboard = Sheet {
             name: "".into(),
             nodes: self
@@ -342,14 +379,21 @@ impl Editor {
             next += 1;
             n.rect = n.rect.translate(Vec2::splat(self.paste_offset));
         }
+        for n in &mut data.nodes {
+            n.parent = n.parent.and_then(|p| new_ids.get(&p).copied());
+        }
         for l in &mut data.links {
             l.id = next;
             next += 1;
             l.from = new_ids[&l.from];
             l.to = new_ids[&l.to];
+            for pt in &mut l.waypoints {
+                *pt += Vec2::splat(self.paste_offset);
+            }
         }
         self.sheet_mut().nodes.extend(data.nodes);
         self.sheet_mut().links.extend(data.links);
+        self.sheet_mut().ensure_parent_order();
         self.commit();
     }
     fn allow_discard(&mut self) -> bool {
@@ -550,6 +594,12 @@ impl Editor {
                 self.change_tool(Tool::Connect)
             } else if key(Key::B) {
                 self.toggle_bold()
+            } else if key(Key::G) {
+                if shift {
+                    self.ungroup()
+                } else {
+                    self.group()
+                }
             } else if key(Key::F1) {
                 self.collapsed = !self.collapsed
             } else if key(Key::C)
@@ -601,7 +651,7 @@ impl Editor {
             ] {
                 if key(k) && !self.selected.is_empty() {
                     self.begin();
-                    let ids = self.selected.clone();
+                    let ids = self.sheet().descendants(&self.selected);
                     for n in &mut self.sheet_mut().nodes {
                         if ids.contains(&n.id) {
                             n.rect = n.rect.translate(vec2(x, y) * if shift { 10. } else { 1. })

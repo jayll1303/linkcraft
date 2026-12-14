@@ -26,6 +26,367 @@ fn path_hit(e: &Link, s: &Sheet, p: Pos2, r: f32) -> bool {
     pts.windows(2).any(|v| near(p, v[0], v[1], r))
         || (!e.text.is_empty() && midpoint(&pts).distance(p) < 17.)
 }
+fn snap_move_with_guides(
+    raw_d: Vec2,
+    originals: &[(Item, Rect)],
+    nodes: &[Node],
+    tol: f32,
+) -> (Vec2, Vec<Guide>) {
+    let moving_bounds = originals
+        .iter()
+        .fold(Rect::NOTHING, |acc, (_, r)| acc.union(r.translate(raw_d)));
+    if !moving_bounds.is_finite() {
+        return (snap_pos(raw_d.to_pos2()).to_vec2(), vec![]);
+    }
+    let others: Vec<Rect> = nodes
+        .iter()
+        .filter(|n| !originals.iter().any(|(id, _)| *id == n.id))
+        .map(|n| n.rect)
+        .collect();
+
+    // X-axis alignment & equal-spacing candidates
+    let mx = [
+        moving_bounds.left(),
+        moving_bounds.center().x,
+        moving_bounds.right(),
+    ];
+    let mut best_dx: Option<f32> = None;
+    for o in &others {
+        for target in [o.left(), o.center().x, o.right()] {
+            for m in mx {
+                let diff = target - m;
+                if diff.abs() <= tol && best_dx.is_none_or(|b| diff.abs() < b.abs()) {
+                    best_dx = Some(diff);
+                }
+            }
+        }
+    }
+
+    // Horizontal equal-spacing distribution among vertically nearby shapes
+    let mut spacing_h: Option<(f32, Vec<Guide>)> = None;
+    let h_peers: Vec<Rect> = others
+        .iter()
+        .copied()
+        .filter(|o| {
+            o.bottom() >= moving_bounds.top() - 40. && o.top() <= moving_bounds.bottom() + 40.
+        })
+        .collect();
+    let left_n = h_peers
+        .iter()
+        .copied()
+        .filter(|o| o.right() <= moving_bounds.left() + tol)
+        .max_by(|a, b| a.right().total_cmp(&b.right()));
+    let right_n = h_peers
+        .iter()
+        .copied()
+        .filter(|o| o.left() >= moving_bounds.right() - tol)
+        .min_by(|a, b| a.left().total_cmp(&b.left()));
+    if let (Some(l), Some(r)) = (left_n, right_n) {
+        let gap = (r.left() - l.right() - moving_bounds.width()) * 0.5;
+        if gap > 4. {
+            let target_cx = (l.right() + r.left()) * 0.5;
+            let diff = target_cx - moving_bounds.center().x;
+            if diff.abs() <= tol {
+                let y = moving_bounds.center().y;
+                let left_edge = moving_bounds.left() + diff;
+                let right_edge = moving_bounds.right() + diff;
+                spacing_h = Some((
+                    diff,
+                    vec![
+                        Guide::SpacingH {
+                            y,
+                            x0: l.right(),
+                            x1: left_edge,
+                            gap,
+                        },
+                        Guide::SpacingH {
+                            y,
+                            x0: right_edge,
+                            x1: r.left(),
+                            gap,
+                        },
+                    ],
+                ));
+            }
+        }
+    }
+    if spacing_h.is_none() {
+        if let Some(l1) = left_n {
+            if let Some(l2) = h_peers
+                .iter()
+                .copied()
+                .filter(|o| o.right() < l1.left() - 4.)
+                .max_by(|a, b| a.right().total_cmp(&b.right()))
+            {
+                let gap = l1.left() - l2.right();
+                let diff = (l1.right() + gap) - moving_bounds.left();
+                if gap > 4. && diff.abs() <= tol {
+                    let y = moving_bounds.center().y;
+                    spacing_h = Some((
+                        diff,
+                        vec![
+                            Guide::SpacingH {
+                                y,
+                                x0: l2.right(),
+                                x1: l1.left(),
+                                gap,
+                            },
+                            Guide::SpacingH {
+                                y,
+                                x0: l1.right(),
+                                x1: moving_bounds.left() + diff,
+                                gap,
+                            },
+                        ],
+                    ));
+                }
+            }
+        }
+    }
+    if spacing_h.is_none() {
+        if let Some(r1) = right_n {
+            if let Some(r2) = h_peers
+                .iter()
+                .copied()
+                .filter(|o| o.left() > r1.right() + 4.)
+                .min_by(|a, b| a.left().total_cmp(&b.left()))
+            {
+                let gap = r2.left() - r1.right();
+                let diff = (r1.left() - gap) - moving_bounds.right();
+                if gap > 4. && diff.abs() <= tol {
+                    let y = moving_bounds.center().y;
+                    spacing_h = Some((
+                        diff,
+                        vec![
+                            Guide::SpacingH {
+                                y,
+                                x0: moving_bounds.right() + diff,
+                                x1: r1.left(),
+                                gap,
+                            },
+                            Guide::SpacingH {
+                                y,
+                                x0: r1.right(),
+                                x1: r2.left(),
+                                gap,
+                            },
+                        ],
+                    ));
+                }
+            }
+        }
+    }
+
+    // Y-axis alignment & equal-spacing candidates
+    let my = [
+        moving_bounds.top(),
+        moving_bounds.center().y,
+        moving_bounds.bottom(),
+    ];
+    let mut best_dy: Option<f32> = None;
+    for o in &others {
+        for target in [o.top(), o.center().y, o.bottom()] {
+            for m in my {
+                let diff = target - m;
+                if diff.abs() <= tol && best_dy.is_none_or(|b| diff.abs() < b.abs()) {
+                    best_dy = Some(diff);
+                }
+            }
+        }
+    }
+
+    let mut spacing_v: Option<(f32, Vec<Guide>)> = None;
+    let v_peers: Vec<Rect> = others
+        .iter()
+        .copied()
+        .filter(|o| {
+            o.right() >= moving_bounds.left() - 40. && o.left() <= moving_bounds.right() + 40.
+        })
+        .collect();
+    let above_n = v_peers
+        .iter()
+        .copied()
+        .filter(|o| o.bottom() <= moving_bounds.top() + tol)
+        .max_by(|a, b| a.bottom().total_cmp(&b.bottom()));
+    let below_n = v_peers
+        .iter()
+        .copied()
+        .filter(|o| o.top() >= moving_bounds.bottom() - tol)
+        .min_by(|a, b| a.top().total_cmp(&b.top()));
+    if let (Some(t), Some(b)) = (above_n, below_n) {
+        let gap = (b.top() - t.bottom() - moving_bounds.height()) * 0.5;
+        if gap > 4. {
+            let target_cy = (t.bottom() + b.top()) * 0.5;
+            let diff = target_cy - moving_bounds.center().y;
+            if diff.abs() <= tol {
+                let x = moving_bounds.center().x;
+                let top_edge = moving_bounds.top() + diff;
+                let bot_edge = moving_bounds.bottom() + diff;
+                spacing_v = Some((
+                    diff,
+                    vec![
+                        Guide::SpacingV {
+                            x,
+                            y0: t.bottom(),
+                            y1: top_edge,
+                            gap,
+                        },
+                        Guide::SpacingV {
+                            x,
+                            y0: bot_edge,
+                            y1: b.top(),
+                            gap,
+                        },
+                    ],
+                ));
+            }
+        }
+    }
+    if spacing_v.is_none() {
+        if let Some(t1) = above_n {
+            if let Some(t2) = v_peers
+                .iter()
+                .copied()
+                .filter(|o| o.bottom() < t1.top() - 4.)
+                .max_by(|a, b| a.bottom().total_cmp(&b.bottom()))
+            {
+                let gap = t1.top() - t2.bottom();
+                let diff = (t1.bottom() + gap) - moving_bounds.top();
+                if gap > 4. && diff.abs() <= tol {
+                    let x = moving_bounds.center().x;
+                    spacing_v = Some((
+                        diff,
+                        vec![
+                            Guide::SpacingV {
+                                x,
+                                y0: t2.bottom(),
+                                y1: t1.top(),
+                                gap,
+                            },
+                            Guide::SpacingV {
+                                x,
+                                y0: t1.bottom(),
+                                y1: moving_bounds.top() + diff,
+                                gap,
+                            },
+                        ],
+                    ));
+                }
+            }
+        }
+    }
+    if spacing_v.is_none() {
+        if let Some(b1) = below_n {
+            if let Some(b2) = v_peers
+                .iter()
+                .copied()
+                .filter(|o| o.top() > b1.bottom() + 4.)
+                .min_by(|a, b| a.top().total_cmp(&b.top()))
+            {
+                let gap = b2.top() - b1.bottom();
+                let diff = (b1.top() - gap) - moving_bounds.bottom();
+                if gap > 4. && diff.abs() <= tol {
+                    let x = moving_bounds.center().x;
+                    spacing_v = Some((
+                        diff,
+                        vec![
+                            Guide::SpacingV {
+                                x,
+                                y0: moving_bounds.bottom() + diff,
+                                y1: b1.top(),
+                                gap,
+                            },
+                            Guide::SpacingV {
+                                x,
+                                y0: b1.bottom(),
+                                y1: b2.top(),
+                                gap,
+                            },
+                        ],
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut guides = Vec::new();
+    let dx = match (best_dx, &spacing_h) {
+        (Some(a), Some((s, sg))) => {
+            if s.abs() < a.abs() {
+                guides.extend_from_slice(sg);
+                raw_d.x + *s
+            } else {
+                raw_d.x + a
+            }
+        }
+        (Some(a), None) => raw_d.x + a,
+        (None, Some((s, sg))) => {
+            guides.extend_from_slice(sg);
+            raw_d.x + *s
+        }
+        (None, None) => (raw_d.x / 10.).round() * 10.,
+    };
+    let dy = match (best_dy, &spacing_v) {
+        (Some(a), Some((s, sg))) => {
+            if s.abs() < a.abs() {
+                guides.extend_from_slice(sg);
+                raw_d.y + *s
+            } else {
+                raw_d.y + a
+            }
+        }
+        (Some(a), None) => raw_d.y + a,
+        (None, Some((s, sg))) => {
+            guides.extend_from_slice(sg);
+            raw_d.y + *s
+        }
+        (None, None) => (raw_d.y / 10.).round() * 10.,
+    };
+
+    let snapped = vec2(dx, dy);
+    let sb = moving_bounds.translate(snapped - raw_d);
+    let sx = [sb.left(), sb.center().x, sb.right()];
+    let sy = [sb.top(), sb.center().y, sb.bottom()];
+
+    for o in &others {
+        for tx in [o.left(), o.center().x, o.right()] {
+            if sx.iter().any(|x| (*x - tx).abs() < 0.5) {
+                let y0 = sb.top().min(o.top()) - 12.;
+                let y1 = sb.bottom().max(o.bottom()) + 12.;
+                if let Some(Guide::Vertical {
+                    y0: ey0, y1: ey1, ..
+                }) = guides
+                    .iter_mut()
+                    .find(|g| matches!(g, Guide::Vertical { x, .. } if (*x - tx).abs() < 0.5))
+                {
+                    *ey0 = ey0.min(y0);
+                    *ey1 = ey1.max(y1);
+                } else {
+                    guides.push(Guide::Vertical { x: tx, y0, y1 });
+                }
+            }
+        }
+        for ty in [o.top(), o.center().y, o.bottom()] {
+            if sy.iter().any(|y| (*y - ty).abs() < 0.5) {
+                let x0 = sb.left().min(o.left()) - 12.;
+                let x1 = sb.right().max(o.right()) + 12.;
+                if let Some(Guide::Horizontal {
+                    x0: ex0, x1: ex1, ..
+                }) = guides
+                    .iter_mut()
+                    .find(|g| matches!(g, Guide::Horizontal { y, .. } if (*y - ty).abs() < 0.5))
+                {
+                    *ex0 = ex0.min(x0);
+                    *ex1 = ex1.max(x1);
+                } else {
+                    guides.push(Guide::Horizontal { y: ty, x0, x1 });
+                }
+            }
+        }
+    }
+
+    (snapped, guides)
+}
 impl Editor {
     pub(super) fn world(&self, at: Pos2) -> Pos2 {
         ((at - self.last_view.center() - self.pan) / self.zoom).to_pos2()
@@ -246,11 +607,12 @@ impl Editor {
                 }
                 self.selected.push(id)
             }
+            let moving = self.sheet().descendants(&self.selected);
             let orig = self
                 .sheet()
                 .nodes
                 .iter()
-                .filter(|n| self.selected.contains(&n.id))
+                .filter(|n| moving.contains(&n.id))
                 .map(|n| (n.id, n.rect))
                 .collect();
             self.begin();
@@ -273,6 +635,8 @@ impl Editor {
     fn drag(&mut self, mouse: Pos2, delta: Vec2, release: bool, unsnap: bool) {
         let at = self.world(mouse);
         let snap = self.snap && !unsnap;
+        self.guides.clear();
+        self.drop_container = None;
         match &self.gesture {
             Gesture::Idle => return,
             Gesture::Drop(k) => {
@@ -298,13 +662,79 @@ impl Editor {
                 self.selected = ids;
             }
             Gesture::Move(start, originals) => {
-                let mut d = at - *start;
-                if snap {
-                    d = snap_pos(d.to_pos2()).to_vec2()
+                let raw_d = at - *start;
+                let originals = originals.clone();
+                let (d, guides) = if snap {
+                    let tol = (6.0 / self.zoom).clamp(4.0, 10.0);
+                    snap_move_with_guides(raw_d, &originals, &self.sheet().nodes, tol)
+                } else {
+                    (raw_d, vec![])
+                };
+                if !release {
+                    self.guides = guides;
                 }
                 for node in &mut self.book.pages[self.book.active].nodes {
                     if let Some((_, r)) = originals.iter().find(|v| v.0 == node.id) {
                         node.rect = r.translate(d)
+                    }
+                }
+                let moving_ids: Vec<Item> = originals.iter().map(|(id, _)| *id).collect();
+                let top_selected: Vec<Item> = self
+                    .selected
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        self.sheet()
+                            .node(*id)
+                            .is_some_and(|n| n.parent.is_none_or(|p| !moving_ids.contains(&p)))
+                    })
+                    .collect();
+                let find_container = |sheet: &Sheet, center: Pos2| -> Option<Item> {
+                    sheet
+                        .nodes
+                        .iter()
+                        .rev()
+                        .find(|n| {
+                            n.kind == Kind::Container
+                                && !moving_ids.contains(&n.id)
+                                && n.rect.contains(center)
+                        })
+                        .map(|n| n.id)
+                };
+                if !release {
+                    if let Some(&first_id) = top_selected.first() {
+                        if let Some(n) = self.sheet().node(first_id) {
+                            self.drop_container = find_container(self.sheet(), n.rect.center());
+                        }
+                    }
+                } else {
+                    let mut reparented = false;
+                    for id in top_selected {
+                        let Some(n) = self.sheet().node(id) else {
+                            continue;
+                        };
+                        let center = n.rect.center();
+                        let n_rect = n.rect;
+                        let cur_parent = n.parent;
+                        if let Some(cid) = find_container(self.sheet(), center) {
+                            if cur_parent != Some(cid) && self.sheet_mut().set_parent(id, Some(cid))
+                            {
+                                reparented = true;
+                            }
+                        } else if let Some(old_pid) = cur_parent {
+                            if !moving_ids.contains(&old_pid)
+                                && self
+                                    .sheet()
+                                    .node(old_pid)
+                                    .is_some_and(|p| !p.rect.intersects(n_rect))
+                                && self.sheet_mut().set_parent(id, None)
+                            {
+                                reparented = true;
+                            }
+                        }
+                    }
+                    if reparented {
+                        self.sheet_mut().ensure_parent_order();
                     }
                 }
             }
@@ -451,6 +881,8 @@ impl Editor {
             self.drag(m, delta, !down, mods.alt)
         } else if !down {
             self.gesture = Gesture::Idle;
+            self.guides.clear();
+            self.drop_container = None;
             self.commit()
         }
         self.paper(ui, outer);
@@ -544,7 +976,15 @@ impl Editor {
             }
             let sel = self.selected.contains(&n.id);
             let focus = hot == Some(n.id) && self.source.is_some() && self.source != Some(n.id);
-            if sel || focus {
+            if self.drop_container == Some(n.id) {
+                painter.rect(
+                    rect.expand(4.),
+                    5.,
+                    Color32::from_rgba_unmultiplied(43, 155, 120, 28),
+                    Stroke::new(2., rgb(0x2b9b78)),
+                    StrokeKind::Outside,
+                );
+            } else if sel || focus {
                 painter.rect_stroke(
                     rect.expand(5.),
                     5.,
@@ -589,6 +1029,56 @@ impl Editor {
                         4.4,
                         rgb(ACC),
                         Stroke::new(1.3, Color32::WHITE),
+                    );
+                }
+            }
+        }
+        let guide_color = rgb(0xe04f7b);
+        let guide_stroke = Stroke::new(1.1_f32, guide_color);
+        for g in &self.guides {
+            match *g {
+                Guide::Vertical { x, y0, y1 } => {
+                    let a = self.screen(pos2(x, y0));
+                    let b = self.screen(pos2(x, y1));
+                    painter.extend(Shape::dashed_line(&[a, b], guide_stroke, 4., 3.));
+                }
+                Guide::Horizontal { y, x0, x1 } => {
+                    let a = self.screen(pos2(x0, y));
+                    let b = self.screen(pos2(x1, y));
+                    painter.extend(Shape::dashed_line(&[a, b], guide_stroke, 4., 3.));
+                }
+                Guide::SpacingH { y, x0, x1, gap } => {
+                    let a = self.screen(pos2(x0, y));
+                    let b = self.screen(pos2(x1, y));
+                    painter.line_segment([a, b], guide_stroke);
+                    painter.line_segment([a - vec2(0., 4.), a + vec2(0., 4.)], guide_stroke);
+                    painter.line_segment([b - vec2(0., 4.), b + vec2(0., 4.)], guide_stroke);
+                    let mid = a.lerp(b, 0.5);
+                    let pill = Rect::from_center_size(mid, vec2(26., 15.));
+                    painter.rect_filled(pill, 3., guide_color);
+                    painter.text(
+                        mid,
+                        Align2::CENTER_CENTER,
+                        format!("{gap:.0}"),
+                        font(10., true),
+                        Color32::WHITE,
+                    );
+                }
+                Guide::SpacingV { x, y0, y1, gap } => {
+                    let a = self.screen(pos2(x, y0));
+                    let b = self.screen(pos2(x, y1));
+                    painter.line_segment([a, b], guide_stroke);
+                    painter.line_segment([a - vec2(4., 0.), a + vec2(4., 0.)], guide_stroke);
+                    painter.line_segment([b - vec2(4., 0.), b + vec2(4., 0.)], guide_stroke);
+                    let mid = a.lerp(b, 0.5);
+                    let pill = Rect::from_center_size(mid, vec2(26., 15.));
+                    painter.rect_filled(pill, 3., guide_color);
+                    painter.text(
+                        mid,
+                        Align2::CENTER_CENTER,
+                        format!("{gap:.0}"),
+                        font(10., true),
+                        Color32::WHITE,
                     );
                 }
             }

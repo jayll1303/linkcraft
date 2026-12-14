@@ -685,10 +685,11 @@ impl Editor {
             .clicked()
             {
                 self.begin();
-                let ids = self.selected.clone();
+                let ids = self.sheet().descendants(&self.selected);
                 self.sheet_mut()
                     .nodes
                     .sort_by_key(|n| ids.contains(&n.id) == front);
+                self.sheet_mut().ensure_parent_order();
                 self.commit()
             }
         }

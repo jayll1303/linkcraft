@@ -45,6 +45,10 @@ pub fn encode(pages: &[Sheet]) -> String {
         writeln!(s,r#"<diagram name="{}" id="page{}"><mxGraphModel grid="1" gridSize="10"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,escape(&page.name),ix+1).unwrap();
         for n in &page.nodes {
             let r = n.rect;
+            let (parent_id, gx, gy) = match n.parent.and_then(|pid| page.node(pid)) {
+                Some(p) => (p.id, r.min.x - p.rect.min.x, r.min.y - p.rect.min.y),
+                None => (1, r.min.x, r.min.y),
+            };
             let paint = if n.kind == Kind::Text {
                 format!(
                     "strokeColor=none;fillColor=none;lcFill={:06x};lcStroke={:06x}",
@@ -53,7 +57,7 @@ pub fn encode(pages: &[Sheet]) -> String {
             } else {
                 format!("strokeColor=#{:06x};fillColor=#{:06x}", n.stroke, n.fill)
             };
-            writeln!(s,r##"<mxCell id="{}" parent="1" vertex="1" value="{}" style="{};whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,escape(&n.text),style(n.kind),paint,n.width,n.ink,n.size,n.bold as u8,r.min.x,r.min.y,r.width(),r.height()).unwrap();
+            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
         }
         for e in &page.links {
             let start = if e.start_arrow { "block" } else { "none" };
@@ -250,8 +254,13 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             number(g.attribute("width"), 140.).clamp(5., 5000.),
             number(g.attribute("height"), 60.).clamp(5., 5000.),
         );
+        let parent_id = c
+            .attribute("parent")
+            .and_then(|k| ids.get(k).copied())
+            .filter(|pid| *pid != *id);
         sheet.nodes.push(Node {
             id: *id,
+            parent: parent_id,
             kind: k,
             rect: Rect::from_min_size(origin, size),
             text,
@@ -264,6 +273,12 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
         });
         valid.insert(*id);
     }
+    for n in &mut sheet.nodes {
+        if n.parent.is_some_and(|pid| !valid.contains(&pid)) {
+            n.parent = None;
+        }
+    }
+    sheet.ensure_parent_order();
     for (c, id) in cells {
         if c.attribute("edge") != Some("1") {
             continue;
@@ -482,5 +497,19 @@ mod tests {
         assert_eq!(page.links.len(), 1);
         assert!(page.links[0].start_arrow);
         assert_eq!(page.links[0].waypoints, vec![pos2(350., 110.)]);
+    }
+    #[test]
+    fn container_parent_round_trip() {
+        let mut s = Sheet::blank("Containers");
+        s.nodes
+            .push(Node::new(2, Kind::Process, pos2(140., 160.), 1));
+        s.nodes
+            .push(Node::new(3, Kind::Decision, pos2(360., 160.), 5));
+        let gid = s.group_selection(&[2, 3], 0).unwrap();
+        let raw = encode(&[s.clone()]);
+        assert!(raw.contains(&format!("parent=\"{gid}\"")));
+        let got = decode(&raw).unwrap();
+        assert!(!got.imported);
+        assert_eq!(got.pages, vec![s]);
     }
 }

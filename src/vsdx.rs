@@ -245,6 +245,7 @@ fn parse_page(xml: &str, name: &str, doc: &mut Loaded) -> Result<(), String> {
 
             sheet.nodes.push(Node {
                 id,
+                parent: None,
                 kind,
                 rect: Rect::from_center_size(pos2(cx, cy), vec2(w, h)),
                 text: label,
