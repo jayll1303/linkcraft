@@ -27,10 +27,10 @@ This document tracks the technical audit of LinkCraft v0.2.0 and the phased plan
 ## Phased Delivery Plan
 
 ### Phase 1 — Smart Routing, Waypoints & Real-World `.drawio` Import
-- [ ] **Obstacle-avoiding orthogonal routing**: Automatically route orthogonal connectors around intermediate shapes instead of crossing through them.
-- [ ] **Manual connector waypoints**: Support `Link::waypoints` with full `.drawio` `<Array as="points"><mxPoint .../></Array>` round-trip.
-- [ ] **Bidirectional arrows**: Support `start_arrow` on connectors (model, canvas, SVG/PNG export, `.drawio` `startArrow`).
-- [ ] **Nested `.drawio` group/container import**: Resolve relative coordinates of child cells inside draw.io groups/swimlanes instead of skipping them.
+- [x] **Obstacle-avoiding orthogonal routing**: Automatically route orthogonal connectors around intermediate shapes instead of crossing through them.
+- [x] **Manual connector waypoints**: Support `Link::waypoints` with full `.drawio` `<Array as="points"><mxPoint .../></Array>` round-trip.
+- [x] **Bidirectional arrows**: Support `start_arrow` on connectors (model, canvas, SVG/PNG export, `.drawio` `startArrow`).
+- [x] **Nested `.drawio` group/container import**: Resolve relative coordinates of child cells inside draw.io groups/swimlanes instead of skipping them.
 
 ### Phase 2 — Containers, Grouping & Expanded Stencils
 - [ ] First-class **Groups & Containers** (`Node::parent: Option<Id>`) with relative movement and swimlane headers.

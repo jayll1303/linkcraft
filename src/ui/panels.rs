@@ -539,9 +539,12 @@ impl Editor {
                 caption(ui, "Connector");
                 ui.checkbox(&mut e.elbow, "Right-angle bends");
                 ui.checkbox(&mut e.dashed, "Dashed line");
+                ui.checkbox(&mut e.start_arrow, "Start arrow");
                 ui.checkbox(&mut e.arrow, "End arrow");
                 if wide(ui, "Reverse direction") {
                     std::mem::swap(&mut e.from, &mut e.to);
+                    std::mem::swap(&mut e.start_arrow, &mut e.arrow);
+                    e.waypoints.reverse();
                 }
                 divider(ui);
                 caption(ui, "Line color");

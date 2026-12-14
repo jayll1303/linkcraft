@@ -420,6 +420,13 @@ impl Editor {
             } else {
                 painter.add(Shape::line(pts, stroke));
             }
+            if edge.start_arrow {
+                painter.add(Shape::convex_polygon(
+                    start_head(&path).iter().map(|p| self.screen(*p)).collect(),
+                    c,
+                    Stroke::NONE,
+                ));
+            }
             if edge.arrow {
                 painter.add(Shape::convex_polygon(
                     head(&path).iter().map(|p| self.screen(*p)).collect(),

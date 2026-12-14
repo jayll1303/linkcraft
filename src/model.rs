@@ -236,10 +236,12 @@ pub struct Link {
     pub to: Id,
     pub text: String,
     pub elbow: bool,
+    pub start_arrow: bool,
     pub arrow: bool,
     pub dashed: bool,
     pub color: u32,
     pub width: f32,
+    pub waypoints: Vec<Pos2>,
 }
 impl Link {
     pub fn new(id: Id, from: Id, to: Id) -> Self {
@@ -249,41 +251,317 @@ impl Link {
             to,
             text: String::new(),
             elbow: true,
+            start_arrow: false,
             arrow: true,
             dashed: false,
             color: LINE,
             width: 1.8,
+            waypoints: vec![],
         }
     }
     pub fn path(&self, sheet: &Sheet) -> Vec<Pos2> {
         let (Some(a), Some(b)) = (sheet.node(self.from), sheet.node(self.to)) else {
             return vec![];
         };
-        let (x, y) = (a.rect.center(), b.rect.center());
-        let dx = (x.x - y.x).abs();
-        let dy = (x.y - y.y).abs();
-        if !self.elbow || dx < 0.1 || dy < 0.1 {
-            return vec![a.anchor(y), b.anchor(x)];
+        if !self.waypoints.is_empty() {
+            let mut v = Vec::with_capacity(self.waypoints.len() + 2);
+            v.push(a.anchor(self.waypoints[0]));
+            v.extend_from_slice(&self.waypoints);
+            v.push(b.anchor(*self.waypoints.last().unwrap()));
+            return v;
         }
-        let wide = dx > (a.rect.width() + b.rect.width()) * 0.5 + 16.;
-        let tall = dy > (a.rect.height() + b.rect.height()) * 0.5 + 16.;
-        let mut v = if wide && tall {
-            vec![p(x.x, y.y)]
-        } else if wide || (!tall && dx > dy) {
-            let mid = (a.anchor(p(y.x, x.y)).x + b.anchor(p(x.x, y.y)).x) / 2.;
-            vec![p(mid, x.y), p(mid, y.y)]
-        } else {
-            let mid = (a.anchor(p(x.x, y.y)).y + b.anchor(p(y.x, x.y)).y) / 2.;
-            vec![p(x.x, mid), p(y.x, mid)]
-        };
-        v.insert(0, a.anchor(v[0]));
-        v.push(b.anchor(v[v.len() - 1]));
-        v
+        let default = default_elbow(a, b, self.elbow);
+        if !self.elbow || !path_hits_obstacle(&default, sheet, self.from, self.to) {
+            return default;
+        }
+        route_orthogonal(a, b, sheet).unwrap_or(default)
     }
+}
+fn default_elbow(a: &Node, b: &Node, elbow: bool) -> Vec<Pos2> {
+    let (x, y) = (a.rect.center(), b.rect.center());
+    let dx = (x.x - y.x).abs();
+    let dy = (x.y - y.y).abs();
+    if !elbow || dx < 0.1 || dy < 0.1 {
+        return vec![a.anchor(y), b.anchor(x)];
+    }
+    let wide = dx > (a.rect.width() + b.rect.width()) * 0.5 + 16.;
+    let tall = dy > (a.rect.height() + b.rect.height()) * 0.5 + 16.;
+    let mut v = if wide && tall {
+        vec![p(x.x, y.y)]
+    } else if wide || (!tall && dx > dy) {
+        let mid = (a.anchor(p(y.x, x.y)).x + b.anchor(p(x.x, y.y)).x) / 2.;
+        vec![p(mid, x.y), p(mid, y.y)]
+    } else {
+        let mid = (a.anchor(p(x.x, y.y)).y + b.anchor(p(y.x, x.y)).y) / 2.;
+        vec![p(x.x, mid), p(y.x, mid)]
+    };
+    v.insert(0, a.anchor(v[0]));
+    v.push(b.anchor(v[v.len() - 1]));
+    v
+}
+fn seg_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
+    let min_x = a.x.min(b.x);
+    let max_x = a.x.max(b.x);
+    let min_y = a.y.min(b.y);
+    let max_y = a.y.max(b.y);
+    if max_x < r.min.x || min_x > r.max.x || max_y < r.min.y || min_y > r.max.y {
+        return false;
+    }
+    if (a.x - b.x).abs() < 0.01 || (a.y - b.y).abs() < 0.01 {
+        return true;
+    }
+    r.contains(a) || r.contains(b) || {
+        let corners = [
+            (r.left_top(), r.right_top()),
+            (r.right_top(), r.right_bottom()),
+            (r.right_bottom(), r.left_bottom()),
+            (r.left_bottom(), r.left_top()),
+        ];
+        corners.into_iter().any(|(c, d)| segs_intersect(a, b, c, d))
+    }
+}
+fn segs_intersect(a: Pos2, b: Pos2, c: Pos2, d: Pos2) -> bool {
+    let ab = b - a;
+    let cd = d - c;
+    let denom = cross(ab, cd);
+    if denom.abs() < 1e-6 {
+        return false;
+    }
+    let ac = c - a;
+    let t = cross(ac, cd) / denom;
+    let u = cross(ac, ab) / denom;
+    (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)
+}
+fn path_hits_obstacle(pts: &[Pos2], sheet: &Sheet, from: Id, to: Id) -> bool {
+    sheet.nodes.iter().any(|n| {
+        if n.id == from || n.id == to {
+            return false;
+        }
+        let box_r = n.rect.expand(6.);
+        pts.windows(2).any(|w| seg_hits_rect(w[0], w[1], box_r))
+    })
+}
+fn dedup_coords(mut vals: Vec<f32>) -> Vec<f32> {
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let mut out: Vec<f32> = Vec::with_capacity(vals.len());
+    for v in vals {
+        if out.last().is_none_or(|prev| (v - *prev).abs() > 1.0) {
+            out.push(v);
+        }
+    }
+    out
+}
+fn route_orthogonal(a: &Node, b: &Node, sheet: &Sheet) -> Option<Vec<Pos2>> {
+    use std::cmp::Ordering;
+    use std::collections::BinaryHeap;
+
+    let obstacles: Vec<Rect> = sheet
+        .nodes
+        .iter()
+        .filter(|n| n.id != a.id && n.id != b.id)
+        .map(|n| n.rect.expand(8.))
+        .collect();
+    let pad = 20.;
+    let mut xs = vec![
+        a.rect.center().x,
+        b.rect.center().x,
+        a.rect.min.x - pad,
+        a.rect.max.x + pad,
+        b.rect.min.x - pad,
+        b.rect.max.x + pad,
+    ];
+    let mut ys = vec![
+        a.rect.center().y,
+        b.rect.center().y,
+        a.rect.min.y - pad,
+        a.rect.max.y + pad,
+        b.rect.min.y - pad,
+        b.rect.max.y + pad,
+    ];
+    let region = a.rect.union(b.rect).expand(160.);
+    for r in &obstacles {
+        if r.intersects(region) {
+            xs.push(r.min.x - 12.);
+            xs.push(r.max.x + 12.);
+            ys.push(r.min.y - 12.);
+            ys.push(r.max.y + 12.);
+        }
+    }
+    let xs = dedup_coords(xs);
+    let ys = dedup_coords(ys);
+    let (w, h) = (xs.len(), ys.len());
+    if w * h > 4096 {
+        return None;
+    }
+
+    let nearest = |val: f32, arr: &[f32]| -> usize {
+        arr.iter()
+            .enumerate()
+            .min_by(|(_, u), (_, v)| (**u - val).abs().total_cmp(&(**v - val).abs()))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    };
+    let port_candidates = |n: &Node| -> Vec<(usize, usize)> {
+        let c = n.rect.center();
+        let pts = [
+            p(n.rect.max.x + pad, c.y),
+            p(n.rect.min.x - pad, c.y),
+            p(c.x, n.rect.max.y + pad),
+            p(c.x, n.rect.min.y - pad),
+        ];
+        pts.into_iter()
+            .map(|pt| (nearest(pt.x, &xs), nearest(pt.y, &ys)))
+            .filter(|&(ix, iy)| {
+                let pt = p(xs[ix], ys[iy]);
+                !obstacles.iter().any(|r| r.contains(pt))
+            })
+            .collect()
+    };
+    let starts = port_candidates(a);
+    let goals = port_candidates(b);
+    if starts.is_empty() || goals.is_empty() {
+        return None;
+    }
+
+    let a_box = a.rect.expand(4.);
+    let b_box = b.rect.expand(4.);
+    let blocked = |u: Pos2, v: Pos2| -> bool {
+        obstacles.iter().any(|r| seg_hits_rect(u, v, *r))
+            || seg_hits_rect(u, v, a_box)
+            || seg_hits_rect(u, v, b_box)
+    };
+
+    #[derive(Clone, Copy)]
+    struct State {
+        cost: f32,
+        node: usize,
+    }
+    impl PartialEq for State {
+        fn eq(&self, other: &Self) -> bool {
+            self.cost.to_bits() == other.cost.to_bits() && self.node == other.node
+        }
+    }
+    impl Eq for State {}
+    impl Ord for State {
+        fn cmp(&self, other: &Self) -> Ordering {
+            other
+                .cost
+                .total_cmp(&self.cost)
+                .then_with(|| self.node.cmp(&other.node))
+        }
+    }
+    impl PartialOrd for State {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    let idx = |ix: usize, iy: usize, dir: usize| -> usize { ((iy * w) + ix) * 2 + dir };
+    let total = w * h * 2;
+    let mut dist = vec![f32::INFINITY; total];
+    let mut prev = vec![usize::MAX; total];
+    let mut heap = BinaryHeap::new();
+    for &(ix, iy) in &starts {
+        let pt = p(xs[ix], ys[iy]);
+        let entry_cost = a.anchor(pt).distance(pt);
+        for dir in 0..2 {
+            let s = idx(ix, iy, dir);
+            if entry_cost < dist[s] {
+                dist[s] = entry_cost;
+                heap.push(State {
+                    cost: entry_cost,
+                    node: s,
+                });
+            }
+        }
+    }
+
+    let mut best_goal = None;
+    let mut best_cost = f32::INFINITY;
+    while let Some(State { cost, node }) = heap.pop() {
+        if cost > dist[node] || cost >= best_cost {
+            continue;
+        }
+        let dir = node % 2;
+        let cell = node / 2;
+        let ix = cell % w;
+        let iy = cell / w;
+        let cur = p(xs[ix], ys[iy]);
+
+        if goals.contains(&(ix, iy)) {
+            let exit_cost = cur.distance(b.anchor(cur));
+            if cost + exit_cost < best_cost {
+                best_cost = cost + exit_cost;
+                best_goal = Some(node);
+            }
+            continue;
+        }
+
+        let neighbors: [(Option<usize>, Option<usize>, usize); 4] = [
+            (ix.checked_sub(1), Some(iy), 0),
+            ((ix + 1 < w).then_some(ix + 1), Some(iy), 0),
+            (Some(ix), iy.checked_sub(1), 1),
+            (Some(ix), (iy + 1 < h).then_some(iy + 1), 1),
+        ];
+        for (nx, ny, ndir) in neighbors {
+            let (Some(nx), Some(ny)) = (nx, ny) else {
+                continue;
+            };
+            let next_pt = p(xs[nx], ys[ny]);
+            if blocked(cur, next_pt) {
+                continue;
+            }
+            let bend = if ndir == dir { 0. } else { 28. };
+            let next_cost = cost + cur.distance(next_pt) + bend;
+            let next_node = idx(nx, ny, ndir);
+            if next_cost < dist[next_node] {
+                dist[next_node] = next_cost;
+                prev[next_node] = node;
+                heap.push(State {
+                    cost: next_cost,
+                    node: next_node,
+                });
+            }
+        }
+    }
+
+    let mut cur = best_goal?;
+    let mut raw = vec![];
+    while cur != usize::MAX {
+        let cell = cur / 2;
+        raw.push(p(xs[cell % w], ys[cell / w]));
+        cur = prev[cur];
+    }
+    raw.reverse();
+    let mut pts = Vec::with_capacity(raw.len() + 2);
+    pts.push(a.anchor(raw[0]));
+    pts.extend(raw);
+    pts.push(b.anchor(*pts.last().unwrap()));
+
+    let mut clean: Vec<Pos2> = Vec::with_capacity(pts.len());
+    for pt in pts {
+        if clean.len() >= 2 {
+            let p1 = clean[clean.len() - 2];
+            let p2 = clean[clean.len() - 1];
+            if ((p1.x - p2.x).abs() < 0.05 && (p2.x - pt.x).abs() < 0.05)
+                || ((p1.y - p2.y).abs() < 0.05 && (p2.y - pt.y).abs() < 0.05)
+            {
+                clean.pop();
+            }
+        }
+        clean.push(pt);
+    }
+    Some(clean)
 }
 pub fn head(pts: &[Pos2]) -> Vec<Pos2> {
     let tip = pts[pts.len() - 1];
     let d = (tip - pts[pts.len() - 2]).normalized();
+    let normal = vec2(-d.y, d.x) * 4.6;
+    vec![tip, tip - d * 10. + normal, tip - d * 10. - normal]
+}
+pub fn start_head(pts: &[Pos2]) -> Vec<Pos2> {
+    let tip = pts[0];
+    let d = (tip - pts[1]).normalized();
     let normal = vec2(-d.y, d.x) * 4.6;
     vec![tip, tip - d * 10. + normal, tip - d * 10. - normal]
 }
@@ -392,5 +670,38 @@ mod tests {
             assert!(n.contains(p(0., 0.)), "{k:?}");
             assert!(n.anchor(p(500., 0.)).x > 40.);
         }
+    }
+    #[test]
+    fn orthogonal_router_avoids_blocking_node() {
+        let mut s = Sheet::blank("Route");
+        let a = Node::new(2, Kind::Process, p(100., 200.), 1);
+        let blocker = Node::new(3, Kind::Process, p(340., 200.), 4);
+        let b = Node::new(4, Kind::Process, p(580., 200.), 6);
+        let blocker_rect = blocker.rect;
+        s.nodes.extend([a, blocker, b]);
+        let link = Link::new(5, 2, 4);
+        let pts = link.path(&s);
+        assert!(pts.len() >= 4, "expected detour bends, got {pts:?}");
+        for w in pts.windows(2) {
+            assert!(
+                !seg_hits_rect(w[0], w[1], blocker_rect),
+                "segment {:?} -> {:?} crossed blocker {:?}",
+                w[0],
+                w[1],
+                blocker_rect
+            );
+        }
+    }
+    #[test]
+    fn manual_waypoints_override_auto_routing() {
+        let mut s = Sheet::blank("Waypoints");
+        s.nodes.push(Node::new(2, Kind::Process, p(100., 100.), 1));
+        s.nodes.push(Node::new(3, Kind::Process, p(400., 100.), 1));
+        let mut link = Link::new(4, 2, 3);
+        link.waypoints = vec![p(250., 240.)];
+        let pts = link.path(&s);
+        assert_eq!(pts.len(), 3);
+        assert_eq!(pts[1], p(250., 240.));
+        assert_eq!(start_head(&pts).len(), 3);
     }
 }

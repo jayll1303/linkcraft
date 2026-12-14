@@ -51,7 +51,17 @@ pub fn encode(pages: &[Sheet]) -> String {
             writeln!(s,r##"<mxCell id="{}" parent="1" vertex="1" value="{}" style="{};whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,escape(&n.text),style(n.kind),paint,n.width,n.ink,n.size,n.bold as u8,r.min.x,r.min.y,r.width(),r.height()).unwrap();
         }
         for e in &page.links {
-            writeln!(s,r##"<mxCell id="{}" parent="1" edge="1" source="{}" target="{}" value="{}" style="edgeStyle={};rounded=0;html=0;endArrow={};dashed={};strokeColor=#{:06x};strokeWidth={};fontSize=14;labelBackgroundColor=#ffffff;"><mxGeometry relative="1" as="geometry"/></mxCell>"##,e.id,e.from,e.to,escape(&e.text),if e.elbow{"orthogonalEdgeStyle"}else{"none"},if e.arrow{"block"}else{"none"},e.dashed as u8,e.color,e.width).unwrap();
+            let start = if e.start_arrow { "block" } else { "none" };
+            let end = if e.arrow { "block" } else { "none" };
+            if e.waypoints.is_empty() {
+                writeln!(s,r##"<mxCell id="{}" parent="1" edge="1" source="{}" target="{}" value="{}" style="edgeStyle={};rounded=0;html=0;startArrow={};endArrow={};dashed={};strokeColor=#{:06x};strokeWidth={};fontSize=14;labelBackgroundColor=#ffffff;"><mxGeometry relative="1" as="geometry"/></mxCell>"##,e.id,e.from,e.to,escape(&e.text),if e.elbow{"orthogonalEdgeStyle"}else{"none"},start,end,e.dashed as u8,e.color,e.width).unwrap();
+            } else {
+                write!(s,r##"<mxCell id="{}" parent="1" edge="1" source="{}" target="{}" value="{}" style="edgeStyle={};rounded=0;html=0;startArrow={};endArrow={};dashed={};strokeColor=#{:06x};strokeWidth={};fontSize=14;labelBackgroundColor=#ffffff;"><mxGeometry relative="1" as="geometry"><Array as="points">"##,e.id,e.from,e.to,escape(&e.text),if e.elbow{"orthogonalEdgeStyle"}else{"none"},start,end,e.dashed as u8,e.color,e.width).unwrap();
+                for pt in &e.waypoints {
+                    write!(s, r#"<mxPoint x="{}" y="{}"/>"#, pt.x, pt.y).unwrap();
+                }
+                writeln!(s, "</Array></mxGeometry></mxCell>").unwrap();
+            }
         }
         s.push_str("</root></mxGraphModel></diagram>\n");
     }
@@ -165,6 +175,46 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
         ids.insert(key, id);
         cells.push((c, id));
     }
+    let mut parent_meta: HashMap<&str, (Option<&str>, f32, f32)> = HashMap::new();
+    for (c, _) in &cells {
+        if c.attribute("vertex") != Some("1") {
+            continue;
+        }
+        let Some(key) = c
+            .attribute("id")
+            .or_else(|| c.parent().and_then(|p| p.attribute("id")))
+        else {
+            continue;
+        };
+        if let Some(g) = c.children().find(|v| v.has_tag_name("mxGeometry")) {
+            parent_meta.insert(
+                key,
+                (
+                    c.attribute("parent"),
+                    number(g.attribute("x"), 0.),
+                    number(g.attribute("y"), 0.),
+                ),
+            );
+        }
+    }
+    let resolve_offset = |pid: Option<&str>| -> (f32, f32) {
+        let (mut ox, mut oy) = (0., 0.);
+        let mut cur = pid;
+        let mut depth = 0;
+        while let Some(k) = cur {
+            if depth >= 32 {
+                break;
+            }
+            let Some(&(next_p, x, y)) = parent_meta.get(k) else {
+                break;
+            };
+            ox += x;
+            oy += y;
+            cur = next_p;
+            depth += 1;
+        }
+        (ox, oy)
+    };
     let mut valid = std::collections::HashSet::new();
     for (c, id) in &cells {
         if c.attribute("vertex") != Some("1") {
@@ -175,14 +225,16 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             continue;
         };
         let s = c.attribute("style").unwrap_or("");
-        if c.attribute("parent")
-            .is_some_and(|pid| ids.contains_key(pid))
-        {
-            doc.skipped += 1;
+        let text = label(*c, s);
+        if s.split(';').any(|t| t == "group") && text.is_empty() {
             continue;
         }
+        let (ox, oy) = resolve_offset(c.attribute("parent"));
         let k = kind(s);
-        let origin = pos2(number(g.attribute("x"), 0.), number(g.attribute("y"), 0.));
+        let origin = pos2(
+            ox + number(g.attribute("x"), 0.),
+            oy + number(g.attribute("y"), 0.),
+        );
         let size = vec2(
             number(g.attribute("width"), 140.).clamp(5., 5000.),
             number(g.attribute("height"), 60.).clamp(5., 5000.),
@@ -191,7 +243,7 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             id: *id,
             kind: k,
             rect: Rect::from_min_size(origin, size),
-            text: label(*c, s),
+            text,
             fill: color(val(s, "lcFill").or(val(s, "fillColor")), 0xffffff),
             stroke: color(val(s, "lcStroke").or(val(s, "strokeColor")), 0x303946),
             ink: color(val(s, "fontColor"), INK),
@@ -220,16 +272,37 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             continue;
         }
         let s = c.attribute("style").unwrap_or("");
+        let (ox, oy) = resolve_offset(c.attribute("parent"));
+        let waypoints = c
+            .children()
+            .find(|v| v.has_tag_name("mxGeometry"))
+            .and_then(|g| {
+                g.children()
+                    .find(|v| v.has_tag_name("Array") && v.attribute("as") == Some("points"))
+            })
+            .map(|arr| {
+                arr.children()
+                    .filter(|v| v.has_tag_name("mxPoint"))
+                    .filter_map(|pt| {
+                        let x = pt.attribute("x")?.parse::<f32>().ok()?;
+                        let y = pt.attribute("y")?.parse::<f32>().ok()?;
+                        (x.is_finite() && y.is_finite()).then_some(pos2(ox + x, oy + y))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         sheet.links.push(Link {
             id,
             from: a,
             to: b,
             text: label(c, s),
             elbow: val(s, "edgeStyle").is_some_and(|v| v != "none"),
+            start_arrow: val(s, "startArrow").is_some_and(|v| v != "none"),
             arrow: val(s, "endArrow") != Some("none"),
             dashed: val(s, "dashed") == Some("1"),
             color: color(val(s, "strokeColor"), LINE),
             width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
+            waypoints,
         });
     }
     if sheet.nodes.is_empty() && !ids.is_empty() {
@@ -356,5 +429,47 @@ mod tests {
         ] {
             assert!(decode(raw).is_err());
         }
+    }
+    #[test]
+    fn waypoints_and_start_arrow_round_trip() {
+        let mut s = Sheet::demo();
+        s.links[0].start_arrow = true;
+        s.links[0].waypoints = vec![pos2(210., 140.), pos2(280., 140.)];
+        let raw = encode(&[s.clone()]);
+        assert!(raw.contains("startArrow=block"));
+        assert!(raw.contains("<Array as=\"points\">"));
+        let got = decode(&raw).unwrap();
+        assert!(!got.imported);
+        assert_eq!(got.pages, vec![s]);
+    }
+    #[test]
+    fn resolves_nested_group_children_coordinates() {
+        let xml = r#"<mxfile><diagram name="Nested"><mxGraphModel><root>
+            <mxCell id="0"/>
+            <mxCell id="1" parent="0"/>
+            <mxCell id="grp" value="" style="group" vertex="1" connectable="0" parent="1">
+                <mxGeometry x="200" y="100" width="300" height="200" as="geometry"/>
+            </mxCell>
+            <mxCell id="child1" value="Inside A" style="rounded=1;" vertex="1" parent="grp">
+                <mxGeometry x="20" y="30" width="120" height="60" as="geometry"/>
+            </mxCell>
+            <mxCell id="child2" value="Inside B" style="rhombus;" vertex="1" parent="grp">
+                <mxGeometry x="160" y="30" width="100" height="60" as="geometry"/>
+            </mxCell>
+            <mxCell id="edge1" edge="1" source="child1" target="child2" parent="grp" style="edgeStyle=orthogonalEdgeStyle;startArrow=classic;endArrow=block;">
+                <mxGeometry relative="1" as="geometry">
+                    <Array as="points"><mxPoint x="150" y="10"/></Array>
+                </mxGeometry>
+            </mxCell>
+        </root></mxGraphModel></diagram></mxfile>"#;
+        let got = decode(xml).unwrap();
+        let page = &got.pages[0];
+        assert_eq!(page.nodes.len(), 2);
+        assert_eq!(page.nodes[0].text, "Inside A");
+        assert_eq!(page.nodes[0].rect.min, pos2(220., 130.));
+        assert_eq!(page.nodes[1].rect.min, pos2(360., 130.));
+        assert_eq!(page.links.len(), 1);
+        assert!(page.links[0].start_arrow);
+        assert_eq!(page.links[0].waypoints, vec![pos2(350., 110.)]);
     }
 }

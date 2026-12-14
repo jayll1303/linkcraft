@@ -130,6 +130,15 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
             }
         )
         .unwrap();
+        if e.start_arrow {
+            writeln!(
+                s,
+                r##"<polygon fill="#{:06x}" points="{}"/>"##,
+                e.color,
+                points(&start_head(&pts))
+            )
+            .unwrap();
+        }
         if e.arrow {
             writeln!(
                 s,
