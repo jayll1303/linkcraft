@@ -1,0 +1,249 @@
+use super::*;
+
+#[test]
+fn search_includes_flowchart_aliases() {
+    assert_eq!(panels::matching_shapes("diamond"), [Kind::Decision]);
+    assert_eq!(panels::matching_shapes("cyl"), [Kind::Store]);
+    assert_eq!(panels::matching_shapes(""), KINDS);
+}
+
+// Feed the real editor without OS dialogs or taking over the desktop.
+struct Window {
+    ctx: Context,
+    e: Editor,
+    size: Vec2,
+    time: f64,
+}
+impl Window {
+    fn new(w: f32, h: f32) -> Self {
+        let ctx = Context::default();
+        widgets::setup(&ctx);
+        let mut win = Self {
+            ctx,
+            e: Editor::new(),
+            size: vec2(w, h),
+            time: 0.,
+        };
+        for _ in 0..4 {
+            win.frame(vec![])
+        }
+        win
+    }
+    fn frame(&mut self, events: Vec<Event>) {
+        self.time += 0.05;
+        let raw = RawInput {
+            time: Some(self.time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            events,
+            ..Default::default()
+        };
+        let out = self.ctx.run(raw, |ctx| {
+            self.e.shortcuts(ctx);
+            self.e.panels(ctx);
+        });
+        assert!(!out.shapes.is_empty());
+    }
+    fn click(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p), button(p, true)]);
+        self.frame(vec![button(p, false)]);
+        self.frame(vec![]);
+    }
+    fn key(&mut self, key: Key, ctrl: bool) {
+        let key_event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers {
+                ctrl,
+                command: ctrl,
+                ..Default::default()
+            },
+        };
+        self.frame(vec![key_event(true), key_event(false)]);
+        self.frame(vec![]);
+    }
+}
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn ribbon_commands_work_at_minimum_size() {
+    let mut w = Window::new(940., 620.);
+    w.click(pos2(413., 20.));
+    assert_eq!(w.e.tab, Tab::Insert);
+    w.click(pos2(45., 77.));
+    assert_eq!(w.e.book.pages.len(), 2);
+    assert!(w.e.sheet().nodes.is_empty());
+    w.click(pos2(453., 77.));
+    assert_eq!(w.e.sheet().nodes[0].kind, Kind::Decision);
+    w.click(pos2(483., 20.));
+    assert_eq!(w.e.tab, Tab::Design);
+    w.click(pos2(198., 76.));
+    assert_eq!(w.e.sheet().nodes[0].fill, COLORS[2].0);
+    w.click(pos2(562., 20.));
+    assert_eq!(w.e.tab, Tab::View);
+    w.click(pos2(24., 16. + 41.));
+    assert!(!w.e.grid);
+    w.click(pos2(339., 20.));
+    assert_eq!(w.e.tab, Tab::Home);
+    w.click(pos2(910., 77.));
+    assert!(w.e.format_open);
+    w.key(Key::F3, false);
+    assert!(!w.e.format_open);
+    w.key(Key::F1, true);
+    assert!(w.e.collapsed);
+    w.click(pos2(339., 20.));
+    assert!(!w.e.collapsed);
+}
+#[test]
+fn fast_stencil_drag_autoconnect_and_undo() {
+    let mut w = Window::new(1310., 752.);
+    let start = pos2(61., 323.);
+    let end = w.e.screen(pos2(95., 230.));
+    w.frame(vec![
+        Event::PointerMoved(start),
+        button(start, true),
+        Event::PointerMoved(end),
+        button(end, false),
+    ]);
+    assert_eq!(w.e.sheet().nodes.len(), 8);
+    let n = w.e.sheet().nodes.last().unwrap().clone();
+    assert_eq!(n.kind, Kind::Process);
+    assert!(n.rect.center().distance(pos2(95., 230.)) <= 6.);
+    let arrow = w.e.screen(n.rect.left_center()) - vec2(20., 0.);
+    w.click(arrow);
+    assert_eq!(w.e.sheet().nodes.len(), 9);
+    assert_eq!(w.e.sheet().links.len(), 8);
+    let added = w.e.sheet().nodes.last().unwrap();
+    assert!(added.rect.right() < n.rect.left());
+    let edge = w.e.sheet().links.last().unwrap();
+    assert_eq!((edge.from, edge.to), (n.id, added.id));
+    w.key(Key::Z, true);
+    assert_eq!(w.e.sheet().nodes.len(), 8);
+    assert_eq!(w.e.sheet().links.len(), 7);
+    w.key(Key::Y, true);
+    assert_eq!(w.e.sheet().nodes.len(), 9);
+}
+#[test]
+fn edit_vietnamese_on_canvas_save_and_reopen() {
+    let mut w = Window::new(1310., 752.);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("quy-trinh.drawio");
+    w.e.file = Some(path.clone());
+    let p = w.e.screen(w.e.sheet().nodes[1].rect.center());
+    w.click(p);
+    w.click(p);
+    assert!(w.e.edit.is_some());
+    w.frame(vec![Event::Text("Duyệt bài".into())]);
+    w.key(Key::Enter, false);
+    assert_eq!(w.e.sheet().nodes[1].text, "Duyệt bài");
+    w.key(Key::B, true);
+    assert!(!w.e.sheet().nodes[1].bold);
+    w.key(Key::S, true);
+    assert!(path.exists());
+    assert!(!w.e.dirty());
+    w.key(Key::F2, false);
+    w.frame(vec![Event::Text("Thay đổi".into())]);
+    w.key(Key::Escape, false);
+    assert_eq!(w.e.sheet().nodes[1].text, "Duyệt bài");
+    w.key(Key::F2, false);
+    w.frame(vec![Event::Text("Biên tập".into())]);
+    w.key(Key::S, true);
+    assert!(w.e.edit.is_none());
+    let mut e = Editor::new();
+    e.open(path);
+    assert_eq!(e.sheet().nodes[1].text, "Biên tập");
+    assert_eq!(e.sheet().links.len(), 7);
+    assert!(export::svg(e.sheet()).unwrap().contains("Biên tập"));
+}
+#[test]
+fn connect_move_and_switch_tools_with_keyboard() {
+    let mut w = Window::new(1310., 752.);
+    w.key(Key::Num2, true);
+    assert!(w.e.tool == Tool::Text);
+    w.key(Key::Num1, true);
+    assert!(w.e.tool == Tool::Select);
+    w.key(Key::Num3, true);
+    assert!(w.e.tool == Tool::Connect);
+    let p = w.e.screen(w.e.sheet().nodes[0].rect.center());
+    let q = w.e.screen(w.e.sheet().nodes[4].rect.center());
+    w.click(p);
+    w.click(q);
+    assert_eq!(w.e.sheet().links.len(), 8);
+    let path = w.e.sheet().links.last().unwrap().path(w.e.sheet());
+    assert!(w.e.edit.is_none());
+    let end = p + vec2(0., 42.);
+    w.frame(vec![
+        Event::PointerMoved(p),
+        button(p, true),
+        Event::PointerMoved(end),
+        button(end, false),
+    ]);
+    let moved = w.e.sheet().links.last().unwrap().path(w.e.sheet());
+
+    assert!(moved[0].y > path[0].y + 35.);
+    assert_eq!(moved[1], path[1]);
+}
+#[test]
+fn new_document_drag_and_edit_next_shape_with_one_click() {
+    let mut w = Window::new(1310., 752.);
+    w.click(pos2(272., 22.));
+    assert!(w.ctx.memory(|m| m.any_popup_open()));
+    w.click(pos2(292., 62.));
+    assert!(w.e.sheet().nodes.is_empty());
+    let shape = pos2(36., 250.);
+    let target = w.e.screen(pos2(180., 230.));
+    w.frame(vec![Event::PointerMoved(shape), button(shape, true)]);
+    w.frame(vec![Event::PointerMoved(target)]);
+    w.frame(vec![button(target, false)]);
+    assert_eq!(w.e.sheet().nodes.len(), 1);
+    assert_eq!(w.e.sheet().nodes[0].kind, Kind::Process);
+    let other = w.e.sheet().nodes[0].id;
+    w.click(w.e.screen(w.e.sheet().nodes[0].rect.right_center()) + vec2(20., 0.));
+    assert_eq!(w.e.sheet().nodes.len(), 2);
+    w.key(Key::F2, false);
+    w.frame(vec![Event::Text("Đã xong".into())]);
+    w.click(target);
+    assert_eq!(w.e.sheet().nodes[1].text, "Đã xong");
+    assert_eq!(w.e.selected, [other]);
+}
+#[test]
+fn change_color_and_font_then_fit_page() {
+    let mut w = Window::new(1310., 752.);
+    let at = w.e.screen(w.e.sheet().nodes[0].rect.center());
+    w.click(at);
+    w.click(pos2(242., 63.));
+    assert_eq!(w.e.sheet().nodes[0].size, 17.);
+    w.click(pos2(726., 74.));
+    assert_eq!(w.e.sheet().nodes[0].fill, COLORS[6].0);
+    let initial = w.e.zoom;
+    w.click(pos2(1196., 735.));
+    assert!(w.e.zoom > initial);
+    w.click(pos2(1282., 735.));
+    assert_eq!(w.e.zoom, initial);
+}
+
+#[test]
+fn search_and_switch_pages_without_losing_edits() {
+    let mut w = Window::new(1310., 752.);
+    w.click(pos2(91., 187.));
+    w.frame(vec![Event::Text("diamond".into())]);
+    assert_eq!(w.e.search, "diamond");
+    w.frame(vec![]);
+    w.click(pos2(54., 265.));
+    assert_eq!(w.e.sheet().nodes.len(), 8);
+    assert_eq!(w.e.sheet().nodes.last().unwrap().kind, Kind::Decision);
+    w.click(pos2(26., 732.));
+    assert_eq!(w.e.book.pages.len(), 2);
+    assert!(w.e.sheet().nodes.is_empty());
+    w.click(pos2(75., 732.));
+    assert_eq!(w.e.book.active, 0);
+    assert_eq!(w.e.sheet().nodes.len(), 8);
+}

@@ -1,0 +1,682 @@
+use eframe::egui::{self as eg, *};
+use linkcraft::{
+    drawio, export,
+    model::{Id as Item, Link, *},
+};
+use std::path::{Path, PathBuf};
+
+mod canvas;
+mod panels;
+mod paper;
+mod ribbon;
+mod widgets;
+use ribbon::Tab;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Select,
+    Connect,
+    Pan,
+    Text,
+}
+#[derive(Clone)]
+enum Gesture {
+    Idle,
+    Pan,
+    Move(Pos2, Vec<(Item, Rect)>),
+    Size(Item, Rect, usize),
+    Wire(Item),
+    Box(Pos2, Vec<Item>),
+    Drop(Kind),
+}
+struct Edit {
+    id: Item,
+    value: String,
+    first: bool,
+}
+#[derive(Clone, PartialEq)]
+struct Book {
+    pages: Vec<Sheet>,
+    active: usize,
+}
+struct Editor {
+    book: Book,
+    saved: Vec<Sheet>,
+    file: Option<PathBuf>,
+    name: String,
+    undo: Vec<Book>,
+    redo: Vec<Book>,
+    before: Option<Book>,
+    selected: Vec<Item>,
+    clipboard: Sheet,
+    paste_offset: f32,
+    tool: Tool,
+    gesture: Gesture,
+    source: Option<Item>,
+    edit: Option<Edit>,
+    zoom: f32,
+    pan: Vec2,
+    fit: bool,
+    grid: bool,
+    snap: bool,
+    color: usize,
+    help: bool,
+    notice: Option<(String, f64)>,
+    last_view: Rect,
+    tab: Tab,
+    collapsed: bool,
+    shapes_open: bool,
+    format_open: bool,
+    search: String,
+    stencil: bool,
+    rulers: bool,
+    auto_connect: bool,
+    follow_page: bool,
+    elbow: bool,
+}
+fn message(title: &str, body: impl AsRef<str>) {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(body.as_ref())
+        .show();
+}
+impl Editor {
+    fn new() -> Self {
+        let pages = vec![Sheet::demo()];
+        Self {
+            book: Book {
+                pages: pages.clone(),
+                active: 0,
+            },
+            saved: pages,
+            file: None,
+            name: "Publishing workflow".into(),
+            undo: vec![],
+            redo: vec![],
+            before: None,
+            selected: vec![],
+            clipboard: Sheet::blank(""),
+            paste_offset: 0.,
+            tool: Tool::Select,
+            gesture: Gesture::Idle,
+            source: None,
+            edit: None,
+            zoom: 1.,
+            pan: Vec2::ZERO,
+            fit: true,
+            grid: true,
+            snap: true,
+            color: 1,
+            help: false,
+            notice: None,
+            last_view: Rect::NOTHING,
+            tab: Tab::Home,
+            collapsed: false,
+            shapes_open: true,
+            format_open: false,
+            search: String::new(),
+            stencil: true,
+            rulers: true,
+            auto_connect: true,
+            follow_page: true,
+            elbow: true,
+        }
+    }
+    fn sheet(&self) -> &Sheet {
+        &self.book.pages[self.book.active]
+    }
+    fn sheet_mut(&mut self) -> &mut Sheet {
+        &mut self.book.pages[self.book.active]
+    }
+    fn dirty(&self) -> bool {
+        self.book.pages != self.saved
+    }
+    fn hint(&mut self, ctx: &Context, msg: &str) {
+        self.notice = Some((msg.into(), ctx.input(|i| i.time) + 3.5));
+        ctx.request_repaint_after(std::time::Duration::from_millis(3600))
+    }
+    fn begin(&mut self) {
+        if self.before.is_none() {
+            self.before = Some(self.book.clone())
+        }
+    }
+    fn commit(&mut self) {
+        if let Some(b) = self.before.take() {
+            if b != self.book {
+                if self.undo.len() >= 60 {
+                    self.undo.remove(0);
+                }
+                self.undo.push(b);
+                self.redo.clear();
+            }
+        }
+    }
+    fn cancel(&mut self) {
+        if let Some(b) = self.before.take() {
+            self.book = b;
+        }
+        self.gesture = Gesture::Idle;
+        self.source = None;
+        self.edit = None;
+        self.tool = Tool::Select;
+    }
+    fn reset_view(&mut self) {
+        self.cancel();
+        self.selected.clear();
+        self.fit = true;
+    }
+    fn history(&mut self, redo: bool) {
+        self.finish_edit();
+        self.commit();
+        let from = if redo {
+            self.redo.pop()
+        } else {
+            self.undo.pop()
+        };
+        if let Some(book) = from {
+            let switched = self.book.active != book.active;
+            let old = std::mem::replace(&mut self.book, book);
+            if redo {
+                self.undo.push(old)
+            } else {
+                self.redo.push(old)
+            }
+            self.cancel();
+            self.selected.clear();
+            self.fit |= switched;
+        }
+    }
+    fn change_tool(&mut self, t: Tool) {
+        self.finish_edit();
+        self.commit();
+        self.cancel();
+        self.tool = t;
+    }
+    fn edit_label(&mut self, id: Item) {
+        let val = self
+            .sheet()
+            .node(id)
+            .map(|n| n.text.clone())
+            .or_else(|| self.sheet().link(id).map(|e| e.text.clone()));
+        if let Some(value) = val {
+            self.selected = vec![id];
+            self.edit = Some(Edit {
+                id,
+                value,
+                first: true,
+            });
+        }
+    }
+    fn finish_edit(&mut self) {
+        if let Some(e) = self.edit.take() {
+            self.begin();
+            let s = self.sheet_mut();
+            if let Some(n) = s.nodes.iter_mut().find(|n| n.id == e.id) {
+                n.text = e.value;
+            } else if let Some(l) = s.links.iter_mut().find(|l| l.id == e.id) {
+                l.text = e.value;
+            }
+            self.commit();
+        }
+    }
+    fn insert_near_center(&mut self, k: Kind) {
+        let center = if self.last_view.is_finite() {
+            self.world(self.last_view.center())
+        } else {
+            Pos2::ZERO
+        };
+        let mut chosen = center;
+        let mut min = f32::INFINITY;
+        let d = k.size() + vec2(28., 28.);
+        for y in -4i32..=4 {
+            for x in -4i32..=4 {
+                let pt = center + vec2(x as f32 * d.x, y as f32 * d.y);
+                let rect = Rect::from_center_size(pt, k.size()).expand(8.);
+                let inside = self.last_view.shrink(4.).contains_rect(Rect::from_min_max(
+                    self.screen(rect.min),
+                    self.screen(rect.max),
+                ));
+                let overlap = self
+                    .sheet()
+                    .nodes
+                    .iter()
+                    .map(|n| n.rect.intersect(rect))
+                    .filter(|r| r.is_positive())
+                    .map(|r| r.area())
+                    .sum::<f32>();
+                let score = pt.distance(center) + overlap + if inside { 0. } else { 1_000_000. };
+                if score < min {
+                    min = score;
+                    chosen = pt;
+                }
+            }
+        }
+        self.insert(k, chosen);
+    }
+    fn insert(&mut self, k: Kind, mut center: Pos2) {
+        if self.sheet().nodes.len() + self.sheet().links.len() >= 3000 {
+            return;
+        }
+        self.finish_edit();
+        self.begin();
+        if self.snap {
+            center = snap_pos(center)
+        }
+        let id = self.sheet().next();
+        let n = Node::new(id, k, center, self.color);
+        self.sheet_mut().nodes.push(n);
+        self.selected = vec![id];
+        self.commit();
+        self.change_tool(Tool::Select);
+        if k == Kind::Text {
+            self.edit_label(id)
+        }
+    }
+    fn connect(&mut self, from: Item, to: Item) {
+        if from == to
+            || self.sheet().node(from).is_none()
+            || self.sheet().node(to).is_none()
+            || self.sheet().nodes.len() + self.sheet().links.len() >= 3000
+        {
+            return;
+        }
+        self.begin();
+        let id = self.sheet().next();
+        let mut line = Link::new(id, from, to);
+        line.elbow = self.elbow;
+        self.sheet_mut().links.push(line);
+        self.selected = vec![id];
+        self.source = None;
+        self.commit();
+    }
+    fn delete(&mut self) {
+        self.begin();
+        let ids = std::mem::take(&mut self.selected);
+        self.sheet_mut().remove(&ids);
+        self.source = None;
+        self.commit();
+    }
+    fn copy(&mut self) {
+        let ids = &self.selected;
+        self.clipboard = Sheet {
+            name: "".into(),
+            nodes: self
+                .sheet()
+                .nodes
+                .iter()
+                .filter(|n| ids.contains(&n.id))
+                .cloned()
+                .collect(),
+            links: self
+                .sheet()
+                .links
+                .iter()
+                .filter(|v| ids.contains(&v.from) && ids.contains(&v.to))
+                .cloned()
+                .collect(),
+        };
+        self.paste_offset = 0.;
+    }
+    fn paste(&mut self) {
+        if self.clipboard.nodes.is_empty()
+            || self.sheet().nodes.len()
+                + self.sheet().links.len()
+                + self.clipboard.nodes.len()
+                + self.clipboard.links.len()
+                > 3000
+        {
+            return;
+        }
+        self.begin();
+        self.selected.clear();
+        self.paste_offset += 30.;
+        let mut new_ids = std::collections::HashMap::new();
+        let mut next = self.sheet().next();
+        let mut data = self.clipboard.clone();
+        for n in &mut data.nodes {
+            new_ids.insert(n.id, next);
+            n.id = next;
+            self.selected.push(next);
+            next += 1;
+            n.rect = n.rect.translate(Vec2::splat(self.paste_offset));
+        }
+        for l in &mut data.links {
+            l.id = next;
+            next += 1;
+            l.from = new_ids[&l.from];
+            l.to = new_ids[&l.to];
+        }
+        self.sheet_mut().nodes.extend(data.nodes);
+        self.sheet_mut().links.extend(data.links);
+        self.commit();
+    }
+    fn allow_discard(&mut self) -> bool {
+        self.finish_edit();
+        self.commit();
+        if !self.dirty() {
+            return true;
+        }
+        use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
+        match MessageDialog::new()
+            .set_title("LinkCraft")
+            .set_description(format!("Save changes to “{}” before closing?", self.name))
+            .set_buttons(MessageButtons::YesNoCancel)
+            .show()
+        {
+            MessageDialogResult::Yes => self.save(false),
+            MessageDialogResult::No => true,
+            _ => false,
+        }
+    }
+    fn replace(&mut self, pages: Vec<Sheet>, name: &str, file: Option<PathBuf>) {
+        self.reset_view();
+        self.file = file;
+        self.name = name.into();
+        self.book = Book {
+            pages: pages.clone(),
+            active: 0,
+        };
+        self.saved = pages;
+        self.undo.clear();
+        self.redo.clear();
+        self.notice = None;
+    }
+    fn new_doc(&mut self, demo: bool) {
+        if self.allow_discard() {
+            if demo {
+                self.replace(vec![Sheet::demo()], "Publishing workflow", None)
+            } else {
+                self.replace(vec![Sheet::blank("Page 1")], "Untitled diagram", None)
+            }
+        }
+    }
+    fn browse(&mut self) {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter("Draw.io diagram", &["drawio", "xml"])
+            .pick_file()
+        {
+            self.open(p);
+        }
+    }
+    fn open(&mut self, p: PathBuf) {
+        let doc = match drawio::load(&p) {
+            Ok(v) => v,
+            Err(e) => {
+                message("Couldn't open diagram", e);
+                return;
+            }
+        };
+        if !self.allow_discard() {
+            return;
+        }
+        let mut name = stem(&p);
+        if doc.imported {
+            let extra = if doc.skipped == 0 {
+                String::new()
+            } else {
+                format!("\n{} unsupported objects were skipped.", doc.skipped)
+            };
+            message("Import as a copy",format!("Basic shapes, labels and attached arrows are editable. Some shapes and styles may be simplified. Groups, images and manual routing are not preserved.{extra}\nSave your work under a new name to keep the original intact."));
+            name.push_str(" - copy");
+        }
+        self.replace(doc.pages, &name, (!doc.imported).then_some(p));
+    }
+    fn save(&mut self, as_new: bool) -> bool {
+        self.finish_edit();
+        self.commit();
+        let path = if !as_new && self.file.is_some() {
+            self.file.clone()
+        } else {
+            rfd::FileDialog::new()
+                .add_filter("Draw.io diagram", &["drawio"])
+                .set_file_name(format!("{}.drawio", self.name))
+                .save_file()
+        };
+        let Some(mut path) = path else { return false };
+        if path.extension().is_none() {
+            path.set_extension("drawio");
+        }
+        let contents = drawio::encode(&self.book.pages);
+        if let Err(e) = drawio::decode(&contents) {
+            message("Unable to save", e);
+            return false;
+        }
+        if let Err(e) = drawio::write(&path, contents.as_bytes()) {
+            message("Unable to save", e);
+            return false;
+        }
+        self.saved = self.book.pages.clone();
+        self.name = stem(&path);
+        self.file = Some(path);
+        true
+    }
+    fn export(&mut self, ctx: &Context, png: bool) {
+        self.finish_edit();
+        let svg = match export::svg(self.sheet()) {
+            Ok(s) => s,
+            Err(e) => {
+                message("Export", e);
+                return;
+            }
+        };
+        let ext = if png { "png" } else { "svg" };
+        if let Some(mut p) = rfd::FileDialog::new()
+            .add_filter(ext.to_uppercase(), &[ext])
+            .set_file_name(format!("{}.{}", self.name, ext))
+            .save_file()
+        {
+            if p.extension().is_none() {
+                p.set_extension(ext);
+            }
+            if !p.extension().is_some_and(|v| v.eq_ignore_ascii_case(ext)) {
+                message("Export", format!("Choose a .{ext} file."));
+                return;
+            }
+            let result = if png {
+                export::png(&svg).and_then(|bytes| drawio::write(&p, &bytes))
+            } else {
+                drawio::write(&p, svg.as_bytes())
+            };
+            match result {
+                Ok(_) => self.hint(ctx, "Image exported"),
+                Err(e) => message("Export failed", e),
+            }
+        }
+    }
+    fn shortcuts(&mut self, ctx: &Context) {
+        if self.help || self.edit.is_some() || ctx.wants_keyboard_input() {
+            return;
+        }
+        let modifiers = ctx.input(|i| {
+            i.events
+                .iter()
+                .find_map(|ev| match ev {
+                    Event::Key {
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some(*modifiers),
+                    Event::Copy | Event::Cut | Event::Paste(_) => Some(Modifiers::COMMAND),
+                    _ => None,
+                })
+                .unwrap_or(i.modifiers)
+        });
+        let (cmd, shift) = (modifiers.command || modifiers.ctrl, modifiers.shift);
+        let key = |k| ctx.input(|i| i.key_pressed(k));
+        if key(Key::Escape) {
+            self.cancel();
+            self.selected.clear();
+            return;
+        }
+        if !matches!(self.gesture, Gesture::Idle) {
+            return;
+        }
+        if cmd {
+            if key(Key::S) {
+                if self.save(shift) {
+                    self.hint(ctx, "Diagram saved")
+                }
+            } else if key(Key::O) {
+                self.browse()
+            } else if key(Key::N) {
+                self.new_doc(false)
+            } else if key(Key::Z) {
+                self.history(shift)
+            } else if key(Key::Y) {
+                self.history(true)
+            } else if key(Key::A) {
+                self.selected = self.sheet().nodes.iter().map(|n| n.id).collect()
+            } else if key(Key::D) {
+                self.copy();
+                self.paste()
+            } else if key(Key::E) {
+                self.export(ctx, shift)
+            } else if key(Key::Num0) {
+                self.fit = true
+            } else if key(Key::Num1) {
+                self.change_tool(Tool::Select)
+            } else if key(Key::Num2) {
+                self.change_tool(Tool::Text)
+            } else if key(Key::Num3) {
+                self.change_tool(Tool::Connect)
+            } else if key(Key::B) {
+                self.toggle_bold()
+            } else if key(Key::F1) {
+                self.collapsed = !self.collapsed
+            } else if key(Key::C)
+                || ctx.input(|i| i.events.iter().any(|v| matches!(v, Event::Copy)))
+            {
+                self.copy()
+            } else if key(Key::X) || ctx.input(|i| i.events.iter().any(|v| matches!(v, Event::Cut)))
+            {
+                self.copy();
+                self.delete()
+            } else if key(Key::V)
+                || ctx.input(|i| i.events.iter().any(|v| matches!(v, Event::Paste(_))))
+            {
+                self.paste()
+            }
+        } else {
+            if key(Key::Delete) || key(Key::Backspace) {
+                self.delete()
+            }
+            if key(Key::Enter) || key(Key::F2) {
+                if let Some(&id) = self.selected.first() {
+                    self.edit_label(id)
+                }
+            }
+            for (k, t) in [
+                (Key::V, Tool::Select),
+                (Key::C, Tool::Connect),
+                (Key::T, Tool::Text),
+                (Key::H, Tool::Pan),
+            ] {
+                if key(k) {
+                    self.change_tool(t)
+                }
+            }
+            if key(Key::F) {
+                self.fit = true
+            }
+            if key(Key::F3) {
+                self.format_open = !self.format_open
+            }
+            if key(Key::F1) {
+                self.help = true
+            }
+            for (k, x, y) in [
+                (Key::ArrowUp, 0., -1.),
+                (Key::ArrowDown, 0., 1.),
+                (Key::ArrowLeft, -1., 0.),
+                (Key::ArrowRight, 1., 0.),
+            ] {
+                if key(k) && !self.selected.is_empty() {
+                    self.begin();
+                    let ids = self.selected.clone();
+                    for n in &mut self.sheet_mut().nodes {
+                        if ids.contains(&n.id) {
+                            n.rect = n.rect.translate(vec2(x, y) * if shift { 10. } else { 1. })
+                        }
+                    }
+                    self.commit();
+                }
+            }
+        }
+    }
+}
+fn stem(p: &Path) -> String {
+    p.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string()
+}
+fn snap_pos(p: Pos2) -> Pos2 {
+    pos2((p.x / 10.).round() * 10., (p.y / 10.).round() * 10.)
+}
+
+impl eframe::App for Editor {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_discard() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose)
+        }
+        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        {
+            self.open(path)
+        }
+        self.shortcuts(ctx);
+        ctx.send_viewport_cmd(ViewportCommand::Title(format!(
+            "{}{}  —  LinkCraft",
+            self.name,
+            if self.dirty() { " *" } else { "" }
+        )));
+        self.panels(ctx);
+    }
+}
+pub fn run() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_inner_size([1310., 752.])
+            .with_min_inner_size([940., 620.])
+            .with_icon(widgets::app_icon()),
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "LinkCraft",
+        options,
+        Box::new(|cc| {
+            widgets::setup(&cc.egui_ctx);
+            let mut editor = Editor::new();
+            if let Some(p) = std::env::args_os().nth(1) {
+                editor.open(PathBuf::from(p))
+            }
+            Ok(Box::new(editor))
+        }),
+    )
+}
+#[cfg(test)]
+mod interactions;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn duplicate_links_undo_redo_and_cancel() {
+        let mut e = Editor::new();
+        e.selected = vec![2, 3];
+        e.copy();
+        e.paste();
+        assert_eq!(e.sheet().nodes.len(), 9);
+        assert_eq!(e.sheet().links.len(), 8);
+        let l = e.sheet().links.last().unwrap();
+        assert!(e.selected.contains(&l.from) && e.selected.contains(&l.to));
+        e.history(false);
+        assert!(!e.dirty());
+        e.history(true);
+        assert!(e.dirty());
+        e.begin();
+        e.sheet_mut().nodes.clear();
+        e.cancel();
+        assert_eq!(e.sheet().nodes.len(), 9);
+    }
+}

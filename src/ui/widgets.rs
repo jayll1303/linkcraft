@@ -1,0 +1,515 @@
+use super::*;
+pub const ACC: u32 = 0x20559b;
+pub const WASH: u32 = 0xe4effc;
+pub const BORDER: u32 = 0xdde2ed;
+pub const MUTED: u32 = 0x5b6980;
+pub const SOFT: u32 = 0xf4f6fa;
+pub const WHITE: u32 = 0xffffff;
+pub fn font(size: f32, bold: bool) -> FontId {
+    FontId::new(
+        size,
+        if bold {
+            FontFamily::Name("semibold".into())
+        } else {
+            FontFamily::Proportional
+        },
+    )
+}
+pub fn rich(v: impl Into<String>, size: f32, bold: bool, color: u32) -> RichText {
+    RichText::new(v).font(font(size, bold)).color(rgb(color))
+}
+pub fn setup(ctx: &Context) {
+    ctx.set_visuals(Visuals::light());
+    let mut defs = FontDefinitions::default();
+    let mut fallback = defs.families[&FontFamily::Proportional].clone();
+    let mut heavy = fallback.clone();
+    for (b, fonts) in [(true, &mut heavy), (false, &mut fallback)] {
+        if let Some((_, data)) = export::font(b) {
+            let name = format!("interface-{b}");
+            defs.font_data
+                .insert(name.clone(), FontData::from_owned(data).into());
+            fonts.insert(0, name);
+        }
+    }
+    defs.families
+        .insert(FontFamily::Name("semibold".into()), heavy);
+    defs.families.insert(FontFamily::Proportional, fallback);
+    ctx.set_fonts(defs);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(6., 6.);
+        s.spacing.button_padding = vec2(10., 6.);
+        s.spacing.interact_size.y = 28.;
+        s.visuals.override_text_color = Some(rgb(INK));
+        s.visuals.panel_fill = Color32::WHITE;
+        s.visuals.window_fill = Color32::WHITE;
+        s.visuals.extreme_bg_color = rgb(SOFT);
+        s.visuals.selection.bg_fill = rgb(0xbfdbff);
+        s.visuals.selection.stroke.color = rgb(ACC);
+        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., rgb(BORDER));
+        s.visuals.widgets.inactive.bg_fill = rgb(SOFT);
+        s.visuals.widgets.inactive.weak_bg_fill = rgb(SOFT);
+        s.visuals.widgets.hovered.weak_bg_fill = rgb(WASH);
+        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1., rgb(ACC));
+        s.visuals.widgets.active.bg_stroke = Stroke::new(1., rgb(ACC));
+        for (key, size) in [
+            (TextStyle::Body, 14.),
+            (TextStyle::Button, 14.),
+            (TextStyle::Small, 12.),
+            (TextStyle::Heading, 18.),
+        ] {
+            s.text_styles.insert(key, font(size, false));
+        }
+    });
+}
+pub fn app_icon() -> IconData {
+    let mut bytes = Vec::new();
+    for j in 0..64 {
+        for i in 0..64 {
+            let p = pos2(i as f32, j as f32);
+            let box_at =
+                |x: f32, y: f32| Rect::from_center_size(pos2(x, y), vec2(17., 14.)).contains(p);
+            let mask = box_at(19., 17.)
+                || box_at(45., 47.)
+                || ((i - 19i32).abs() < 3 && (17..=34).contains(&j))
+                || ((j - 32i32).abs() < 3 && (19..=45).contains(&i))
+                || ((i - 45i32).abs() < 3 && (32..48).contains(&j));
+            let color = if mask {
+                Color32::WHITE
+            } else if p.distance(pos2(p.x.clamp(13., 50.), p.y.clamp(13., 50.))) > 13. {
+                Color32::TRANSPARENT
+            } else {
+                rgb(ACC)
+            };
+            bytes.extend_from_slice(&color.to_array());
+        }
+    }
+    IconData {
+        rgba: bytes,
+        width: 64,
+        height: 64,
+    }
+}
+pub fn draw_shape(p: &Painter, k: Kind, r: Rect, fill: Color32, stroke: Stroke) {
+    p.add(Shape::convex_polygon(k.outline(r), fill, stroke));
+    for row in k.details(r) {
+        p.add(Shape::line(row, stroke));
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    New,
+    Save,
+    Export,
+    Undo,
+    Redo,
+    Select,
+    Wire,
+    Text,
+    Pan,
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    Copy,
+    Trash,
+    Help,
+    Grid,
+    Layers,
+    Plus,
+    Edit,
+    Page,
+    Logo,
+    Cut,
+    Paste,
+    Align,
+    Front,
+    Back,
+    Close,
+    Search,
+    Up,
+    Down,
+}
+pub fn icon(p: &Painter, at: Pos2, k: Icon, c: Color32) {
+    let pt = |x: f32, y: f32| at + vec2(x, y);
+    let s = Stroke::new(1.65, c);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(Shape::line(
+            pts.iter().map(|(x, y)| pt(*x, *y)).collect(),
+            s,
+        ));
+    };
+    let rect = |x: f32, y: f32, w: f32, h: f32, r: f32| {
+        p.rect_stroke(
+            Rect::from_min_size(pt(x, y), vec2(w, h)),
+            r,
+            s,
+            StrokeKind::Middle,
+        );
+    };
+    match k {
+        Icon::Search => {
+            p.circle_stroke(pt(-2., -2.), 5.4, s);
+            line(&[(2., 2.), (7., 7.)]);
+        }
+        Icon::Close => {
+            line(&[(-5., -5.), (5., 5.)]);
+            line(&[(5., -5.), (-5., 5.)]);
+        }
+        Icon::Up | Icon::Down => {
+            let d = if k == Icon::Up { 1. } else { -1. };
+            line(&[(-5., 2. * d), (0., -3. * d), (5., 2. * d)]);
+        }
+        Icon::Paste => {
+            rect(-7., -7., 12., 14., 1.5);
+            p.rect(
+                Rect::from_min_size(pt(-4., -9.), vec2(6., 4.)),
+                1.,
+                rgb(WHITE),
+                s,
+                StrokeKind::Middle,
+            );
+            p.rect(
+                Rect::from_min_size(pt(-1., -1.), vec2(9., 10.)),
+                1.,
+                rgb(0xffefc2),
+                s,
+                StrokeKind::Middle,
+            );
+        }
+        Icon::Cut => {
+            for d in [-1., 1.] {
+                p.circle_stroke(pt(4. * d, 5.), 2.6, s);
+                line(&[(d * 3., 3.), (-d * 6., -8.)]);
+            }
+        }
+        Icon::Align => {
+            line(&[(-8., -9.), (-8., 9.)]);
+            rect(-4., -6., 12., 4., 0.);
+            rect(-4., 2., 8., 4., 0.);
+        }
+        Icon::Front | Icon::Back => {
+            for (a, front) in [(-8., false), (-2., true)] {
+                p.rect(
+                    Rect::from_min_size(pt(a, a), Vec2::splat(10.)),
+                    1.,
+                    if (k == Icon::Front) == front {
+                        c
+                    } else {
+                        Color32::WHITE
+                    },
+                    s,
+                    StrokeKind::Middle,
+                );
+            }
+        }
+        Icon::Logo => {
+            p.rect_filled(Rect::from_center_size(at, Vec2::splat(34.)), 9., rgb(ACC));
+            for (x, y) in [(-6., -7.), (6., 7.)] {
+                p.rect_filled(
+                    Rect::from_center_size(pt(x, y), vec2(9., 7.)),
+                    2.,
+                    Color32::WHITE,
+                );
+            }
+            p.add(Shape::line(
+                vec![pt(-6., -7.), pt(-6., 0.), pt(6., 0.), pt(6., 6.)],
+                Stroke::new(2., Color32::WHITE),
+            ));
+        }
+        Icon::New | Icon::Page => {
+            line(&[
+                (-6., 8.),
+                (-6., -8.),
+                (2., -8.),
+                (6., -4.),
+                (6., 8.),
+                (-6., 8.),
+            ]);
+            line(&[(2., -8.), (2., -4.), (6., -4.)]);
+            if k == Icon::New {
+                line(&[(-3., 2.), (3., 2.)]);
+                line(&[(0., -1.), (0., 5.)])
+            }
+        }
+
+        Icon::Save => {
+            line(&[
+                (-7., 7.),
+                (-7., -7.),
+                (3., -7.),
+                (7., -3.),
+                (7., 7.),
+                (-7., 7.),
+            ]);
+            rect(-4., 1., 8., 6., 0.5);
+            line(&[(-3., -7.), (-3., -3.), (2., -3.), (2., -7.)]);
+        }
+        Icon::Undo | Icon::Redo => {
+            let h = if k == Icon::Undo { 1. } else { -1. };
+            line(&[(-2. * h, -7.), (-7. * h, -2.), (-2. * h, 3.)]);
+            line(&[
+                (-7. * h, -2.),
+                (3. * h, -2.),
+                (6. * h, 0.),
+                (7. * h, 3.),
+                (6. * h, 6.),
+                (3. * h, 7.),
+                (0., 7.),
+            ]);
+        }
+        Icon::Export => {
+            line(&[(0., -8.), (0., 3.)]);
+            line(&[(-4., -4.), (0., -8.), (4., -4.)]);
+            line(&[(-7., 1.), (-7., 7.), (7., 7.), (7., 1.)]);
+        }
+        Icon::Select => {
+            line(&[
+                (-6., -8.),
+                (7., 0.),
+                (1., 1.),
+                (5., 7.),
+                (1., 9.),
+                (-2., 3.),
+                (-6., 7.),
+                (-6., -8.),
+            ]);
+        }
+        Icon::Wire => {
+            p.circle_stroke(pt(-7., 6.), 2.2, s);
+            line(&[(-5., 6.), (0., 6.), (0., -5.), (8., -5.)]);
+            line(&[(4., -9.), (8., -5.), (4., -1.)]);
+        }
+        Icon::Text => {
+            line(&[(-7., -3.), (-7., -7.), (7., -7.), (7., -3.)]);
+            line(&[(0., -7.), (0., 7.)]);
+            line(&[(-4., 7.), (4., 7.)]);
+        }
+        Icon::Pan => line(&[
+            (-3., 8.),
+            (-9., 0.),
+            (-7., -2.),
+            (-4., 1.),
+            (-4., -6.),
+            (-1., -6.),
+            (-1., -1.),
+            (-1., -8.),
+            (2., -8.),
+            (2., -1.),
+            (2., -6.),
+            (5., -6.),
+            (5., -1.),
+            (5., -4.),
+            (8., -4.),
+            (8., 3.),
+            (5., 8.),
+            (-3., 8.),
+        ]),
+        Icon::ZoomIn | Icon::ZoomOut | Icon::Plus => {
+            line(&[(-6., 0.), (6., 0.)]);
+            if k != Icon::ZoomOut {
+                line(&[(0., -6.), (0., 6.)]);
+            }
+        }
+        Icon::Fit => {
+            for (x, y) in [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)] {
+                line(&[(3. * x, 7. * y), (7. * x, 7. * y), (7. * x, 3. * y)]);
+            }
+        }
+        Icon::Copy => {
+            rect(-3., -3., 10., 11., 2.);
+            line(&[(-6., 4.), (-8., 4.), (-8., -8.), (3., -8.), (3., -6.)]);
+        }
+        Icon::Trash => {
+            line(&[(-8., -5.), (8., -5.)]);
+            line(&[(-3., -5.), (-3., -8.), (3., -8.), (3., -5.)]);
+            line(&[(-6., -5.), (-5., 8.), (5., 8.), (6., -5.)]);
+            for x in [-2., 2.] {
+                line(&[(x, -2.), (x, 5.)]);
+            }
+        }
+        Icon::Help => {
+            p.circle_stroke(at, 8., s);
+            p.text(
+                at - vec2(0., 0.6),
+                Align2::CENTER_CENTER,
+                "?",
+                font(13., true),
+                c,
+            );
+        }
+        Icon::Grid => {
+            for x in [-7., 2.] {
+                for y in [-7., 2.] {
+                    rect(x, y, 5., 5., 1.)
+                }
+            }
+        }
+        Icon::Layers => {
+            line(&[(-9., -3.), (0., -8.), (9., -3.), (0., 2.), (-9., -3.)]);
+            line(&[(-9., 2.), (0., 7.), (9., 2.)]);
+        }
+        Icon::Edit => {
+            line(&[
+                (-7., 7.),
+                (-6., 2.),
+                (4., -8.),
+                (8., -4.),
+                (-2., 6.),
+                (-7., 7.),
+            ]);
+            line(&[(1., -5.), (5., -1.)]);
+        }
+    }
+}
+pub fn glyph(ui: &mut Ui, k: Icon, c: u32) {
+    let (r, _) = ui.allocate_exact_size(
+        Vec2::splat(if k == Icon::Logo { 36. } else { 20. }),
+        Sense::hover(),
+    );
+    icon(ui.painter(), r.center(), k, rgb(c));
+}
+pub fn action(ui: &mut Ui, k: Icon, label: &str, tip: &str, active: bool, enabled: bool) -> bool {
+    let primary = k == Icon::Export;
+    let font = font(14., true);
+    let w = if label.is_empty() {
+        34.
+    } else {
+        ui.painter()
+            .layout_no_wrap(label.into(), font.clone(), rgb(INK))
+            .size()
+            .x
+            + 47.
+    };
+    let (rect, res) = ui.allocate_exact_size(
+        vec2(w, 34.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, tip));
+    let hover = res.hovered() && enabled;
+    let bg = if primary {
+        if hover {
+            0x163c76
+        } else {
+            ACC
+        }
+    } else if active {
+        WASH
+    } else if hover {
+        0xebeff7
+    } else {
+        WHITE
+    };
+    let ink = if !enabled {
+        0xbac1d0
+    } else if primary {
+        WHITE
+    } else if k == Icon::Trash {
+        0xc94452
+    } else if active {
+        ACC
+    } else {
+        0x39475e
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 7., rgb(bg));
+    if res.has_focus() {
+        p.rect_stroke(rect, 7., Stroke::new(1., rgb(ACC)), StrokeKind::Outside);
+    }
+    icon(
+        p,
+        if label.is_empty() {
+            rect.center()
+        } else {
+            rect.left_center() + vec2(19., 0.)
+        },
+        k,
+        rgb(ink),
+    );
+    if !label.is_empty() {
+        p.text(
+            rect.left_center() + vec2(35., 0.),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            rgb(ink),
+        );
+    }
+    if hover {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
+    }
+    res.on_hover_text(tip).clicked() && enabled
+}
+pub fn rule(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(9., 22.), Sense::hover());
+    ui.painter()
+        .vline(r.center().x, r.y_range(), Stroke::new(1., rgb(BORDER)));
+}
+// egui counts nearby clicks in time across widgets, even across distant shapes.
+pub fn repeated_click(response: &Response, target: eg::Id) -> bool {
+    if !response.clicked() {
+        return false;
+    }
+    let Some(at) = response.interact_pointer_pos() else {
+        return false;
+    };
+    let now = response.ctx.input(|i| i.time);
+    let id = eg::Id::new("last-diagram-click");
+    response.ctx.data_mut(|data| {
+        let prev = data.get_temp::<(eg::Id, Pos2, f64)>(id);
+        let repeated = prev.is_some_and(|(item, point, time)| {
+            item == target && point.distance(at) < 6. && now - time < 0.4
+        });
+        if repeated {
+            data.remove::<(eg::Id, Pos2, f64)>(id);
+        } else {
+            data.insert_temp(id, (target, at, now));
+        }
+        repeated
+    })
+}
+pub fn caption(ui: &mut Ui, s: &str) {
+    ui.label(rich(s, 13., true, MUTED));
+}
+pub fn divider(ui: &mut Ui) {
+    ui.add_space(8.);
+    ui.separator();
+    ui.add_space(8.);
+}
+pub fn palette(ui: &mut Ui, current: u32, outline: bool) -> Option<usize> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ((ui.available_width() - 176.) / 7.).clamp(1., 4.);
+        for (i, (fill, stroke)) in COLORS.iter().copied().enumerate() {
+            let value = if outline { stroke } else { fill };
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.), Sense::click());
+            ui.painter().circle(
+                rect.center(),
+                8.,
+                rgb(value),
+                Stroke::new(1., rgb(if i == 0 { 0xb3bacb } else { stroke })),
+            );
+            if current == value || resp.hovered() {
+                ui.painter().circle_stroke(
+                    rect.center(),
+                    10.6,
+                    Stroke::new(1.5, rgb(if current == value { ACC } else { MUTED })),
+                );
+            }
+            if resp
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(
+                    [
+                        "Neutral", "Blue", "Violet", "Pink", "Coral", "Amber", "Green", "Cyan",
+                    ][i],
+                )
+                .clicked()
+            {
+                answer = Some(i)
+            }
+        }
+    });
+    answer
+}

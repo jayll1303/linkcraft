@@ -1,0 +1,360 @@
+use crate::model::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use eframe::egui::{pos2, vec2, Rect};
+use flate2::read::DeflateDecoder;
+use roxmltree::{Document, Node as Xml};
+use std::{collections::HashMap, fmt::Write, io::Read, path::Path};
+
+const LIMIT: usize = 16 * 1024 * 1024;
+pub fn escape(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || matches!(*c, '\n' | '\t' | '\r'))
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;")
+}
+fn style(k: Kind) -> &'static str {
+    match k {
+        Kind::Process => "rounded=0",
+        Kind::Round => "rounded=1;arcSize=16",
+        Kind::Terminal => "rounded=1;arcSize=50",
+        Kind::Decision => "rhombus",
+        Kind::Data => "shape=parallelogram;perimeter=parallelogramPerimeter;size=0.18",
+        Kind::Store => "shape=cylinder3;size=14;boundedLbl=1;backgroundOutline=1",
+        Kind::Ellipse => "ellipse",
+        Kind::Triangle => "triangle",
+        Kind::Hexagon => "shape=hexagon;perimeter=hexagonPerimeter2",
+        Kind::Note => "shape=note;size=18",
+        Kind::Step => "shape=process",
+        Kind::Text => "text",
+    }
+}
+pub fn encode(pages: &[Sheet]) -> String {
+    let mut s = String::from("<mxfile host=\"LinkCraft\" compressed=\"false\">\n");
+    for (ix, page) in pages.iter().enumerate() {
+        writeln!(s,r#"<diagram name="{}" id="page{}"><mxGraphModel grid="1" gridSize="10"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,escape(&page.name),ix+1).unwrap();
+        for n in &page.nodes {
+            let r = n.rect;
+            let paint = if n.kind == Kind::Text {
+                format!(
+                    "strokeColor=none;fillColor=none;lcFill={:06x};lcStroke={:06x}",
+                    n.fill, n.stroke
+                )
+            } else {
+                format!("strokeColor=#{:06x};fillColor=#{:06x}", n.stroke, n.fill)
+            };
+            writeln!(s,r##"<mxCell id="{}" parent="1" vertex="1" value="{}" style="{};whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,escape(&n.text),style(n.kind),paint,n.width,n.ink,n.size,n.bold as u8,r.min.x,r.min.y,r.width(),r.height()).unwrap();
+        }
+        for e in &page.links {
+            writeln!(s,r##"<mxCell id="{}" parent="1" edge="1" source="{}" target="{}" value="{}" style="edgeStyle={};rounded=0;html=0;endArrow={};dashed={};strokeColor=#{:06x};strokeWidth={};fontSize=14;labelBackgroundColor=#ffffff;"><mxGeometry relative="1" as="geometry"/></mxCell>"##,e.id,e.from,e.to,escape(&e.text),if e.elbow{"orthogonalEdgeStyle"}else{"none"},if e.arrow{"block"}else{"none"},e.dashed as u8,e.color,e.width).unwrap();
+        }
+        s.push_str("</root></mxGraphModel></diagram>\n");
+    }
+    s.push_str("</mxfile>\n");
+    s
+}
+fn val<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    s.split(';')
+        .filter_map(|t| t.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v)
+}
+fn number(v: Option<&str>, def: f32) -> f32 {
+    v.and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite() && v.abs() <= 1e6)
+        .unwrap_or(def)
+}
+fn color(v: Option<&str>, def: u32) -> u32 {
+    v.map(|v| v.trim_start_matches('#'))
+        .filter(|v| v.len() == 6)
+        .and_then(|v| u32::from_str_radix(v, 16).ok())
+        .unwrap_or(def)
+}
+fn kind(s: &str) -> Kind {
+    match val(s, "shape").unwrap_or_else(|| s.split(';').next().unwrap_or("")) {
+        "text" => Kind::Text,
+        "ellipse" => Kind::Ellipse,
+        "rhombus" => Kind::Decision,
+        "triangle" => Kind::Triangle,
+        "cylinder" | "cylinder3" | "database" => Kind::Store,
+        "process" => Kind::Step,
+        "note" => Kind::Note,
+        "hexagon" => Kind::Hexagon,
+        "parallelogram" => Kind::Data,
+        "terminator" | "mxgraph.flowchart.terminator" => Kind::Terminal,
+        _ if val(s, "rounded") == Some("1") => {
+            if number(val(s, "arcSize"), 0.) >= 50. {
+                Kind::Terminal
+            } else {
+                Kind::Round
+            }
+        }
+        _ => Kind::Process,
+    }
+}
+fn label(c: Xml<'_, '_>, style: &str) -> String {
+    let v = c
+        .attribute("value")
+        .or_else(|| c.parent().and_then(|p| p.attribute("label")))
+        .unwrap_or("");
+    if val(style, "html") != Some("1") {
+        return v.into();
+    }
+    let src = v
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("</div>", "\n");
+    let mut out = String::new();
+    let mut tag = false;
+    for ch in src.chars() {
+        match ch {
+            '<' => tag = true,
+            '>' => tag = false,
+            _ if !tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.trim_end()
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+pub struct Loaded {
+    pub pages: Vec<Sheet>,
+    pub imported: bool,
+    pub skipped: usize,
+}
+fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> {
+    let mut sheet = Sheet::blank(name);
+    let mut ids = HashMap::new();
+    let mut used = std::collections::HashSet::new();
+    let mut next = 2;
+    let mut cells = vec![];
+    for c in model.descendants().filter(|n| n.has_tag_name("mxCell")) {
+        if c.attribute("vertex") != Some("1") && c.attribute("edge") != Some("1") {
+            continue;
+        }
+        if cells.len() >= 3000 {
+            return Err("This page exceeds the 3,000 object limit.".into());
+        }
+        let key = c
+            .attribute("id")
+            .or_else(|| c.parent().and_then(|p| p.attribute("id")))
+            .ok_or("A cell has no ID.")?;
+        if ids.contains_key(key) {
+            return Err("Duplicate cell ID.".into());
+        }
+        let id = match key.parse::<u64>() {
+            Ok(k) if (2..=1_000_000_000).contains(&k) && !used.contains(&k) => k,
+            _ => {
+                while used.contains(&next) {
+                    next += 1
+                }
+                next
+            }
+        };
+        used.insert(id);
+        ids.insert(key, id);
+        cells.push((c, id));
+    }
+    let mut valid = std::collections::HashSet::new();
+    for (c, id) in &cells {
+        if c.attribute("vertex") != Some("1") {
+            continue;
+        }
+        let Some(g) = c.children().find(|v| v.has_tag_name("mxGeometry")) else {
+            doc.skipped += 1;
+            continue;
+        };
+        let s = c.attribute("style").unwrap_or("");
+        if c.attribute("parent")
+            .is_some_and(|pid| ids.contains_key(pid))
+        {
+            doc.skipped += 1;
+            continue;
+        }
+        let k = kind(s);
+        let origin = pos2(number(g.attribute("x"), 0.), number(g.attribute("y"), 0.));
+        let size = vec2(
+            number(g.attribute("width"), 140.).clamp(5., 5000.),
+            number(g.attribute("height"), 60.).clamp(5., 5000.),
+        );
+        sheet.nodes.push(Node {
+            id: *id,
+            kind: k,
+            rect: Rect::from_min_size(origin, size),
+            text: label(*c, s),
+            fill: color(val(s, "lcFill").or(val(s, "fillColor")), 0xffffff),
+            stroke: color(val(s, "lcStroke").or(val(s, "strokeColor")), 0x303946),
+            ink: color(val(s, "fontColor"), INK),
+            size: number(val(s, "fontSize"), 14.).clamp(6., 96.),
+            bold: number(val(s, "fontStyle"), 0.) as i32 & 1 != 0,
+            width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
+        });
+        valid.insert(*id);
+    }
+    for (c, id) in cells {
+        if c.attribute("edge") != Some("1") {
+            continue;
+        }
+        let get = |key: &str| {
+            c.attribute(key)
+                .and_then(|k| ids.get(k))
+                .copied()
+                .filter(|i| valid.contains(i))
+        };
+        let (Some(a), Some(b)) = (get("source"), get("target")) else {
+            doc.skipped += 1;
+            continue;
+        };
+        if a == b {
+            doc.skipped += 1;
+            continue;
+        }
+        let s = c.attribute("style").unwrap_or("");
+        sheet.links.push(Link {
+            id,
+            from: a,
+            to: b,
+            text: label(c, s),
+            elbow: val(s, "edgeStyle").is_some_and(|v| v != "none"),
+            arrow: val(s, "endArrow") != Some("none"),
+            dashed: val(s, "dashed") == Some("1"),
+            color: color(val(s, "strokeColor"), LINE),
+            width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
+        });
+    }
+    if sheet.nodes.is_empty() && !ids.is_empty() {
+        return Err("No supported shapes on this page. The original file was left intact.".into());
+    }
+    doc.pages.push(sheet);
+    Ok(())
+}
+pub fn decode(xml: &str) -> Result<Loaded, String> {
+    if xml.len() > LIMIT {
+        return Err("This file is larger than 16 MiB.".into());
+    }
+    let doc = Document::parse(xml).map_err(|e| e.to_string())?;
+    let root = doc.root_element();
+    let mut out = Loaded {
+        pages: vec![],
+        imported: root.attribute("host") != Some("LinkCraft"),
+        skipped: 0,
+    };
+    let mut remaining = LIMIT;
+    if root.has_tag_name("mxGraphModel") {
+        page(root, "Page 1", &mut out)?
+    }
+    if root.has_tag_name("mxfile") {
+        for d in root.children().filter(|v| v.has_tag_name("diagram")) {
+            if out.pages.len() >= 64 {
+                return Err("This file has over 64 pages.".into());
+            }
+            let name = d.attribute("name").unwrap_or("Page");
+            if let Some(m) = d.children().find(|v| v.has_tag_name("mxGraphModel")) {
+                page(m, name, &mut out)?
+            } else {
+                let raw = STANDARD
+                    .decode(d.text().unwrap_or("").trim())
+                    .map_err(|e| e.to_string())?;
+                let mut buf = Vec::new();
+                DeflateDecoder::new(&raw[..])
+                    .take(remaining as u64 + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|e| e.to_string())?;
+                remaining = remaining
+                    .checked_sub(buf.len())
+                    .ok_or("Expanded file exceeds 16 MiB.")?;
+                let raw = percent_encoding::percent_decode(&buf)
+                    .decode_utf8()
+                    .map_err(|e| e.to_string())?;
+                let sub = Document::parse(&raw).map_err(|e| e.to_string())?;
+                if !sub.root_element().has_tag_name("mxGraphModel") {
+                    return Err("Invalid diagram page.".into());
+                }
+                page(sub.root_element(), name, &mut out)?;
+            }
+        }
+    }
+    if out.pages.is_empty() {
+        return Err("No draw.io diagram found.".into());
+    }
+    if out.skipped > 0 {
+        out.imported = true
+    }
+    Ok(out)
+}
+pub fn load(path: &Path) -> Result<Loaded, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut s = String::new();
+    file.take(LIMIT as u64 + 1)
+        .read_to_string(&mut s)
+        .map_err(|e| e.to_string())?;
+    decode(&s)
+}
+pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
+        .map_err(|e| e.to_string())?;
+    tmp.write_all(bytes)
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unicode_round_trip() {
+        let mut a = Sheet::demo();
+        a.nodes[0].text = "Tiếng Việt & <Nội dung>\n\"Đã duyệt\"".into();
+        a.links[1].text = "Gửi lại".into();
+        let mut b = Sheet::blank("Phần 2");
+        for k in KINDS {
+            b.nodes.push(Node::new(b.next(), k, pos2(50., 10.), 3))
+        }
+        let doc = vec![a, b];
+        let raw = encode(&doc);
+        let got = decode(&raw).unwrap();
+        assert!(!got.imported);
+        assert_eq!(got.pages, doc);
+    }
+    #[test]
+    fn compressed_external_page() {
+        use std::io::Write;
+        let raw = r#"<mxGraphModel><root><mxCell id="a-x" vertex="1" value="Hi&lt;br&gt;there" style="ellipse;html=1;"><mxGeometry width="80" height="50"/></mxCell></root></mxGraphModel>"#;
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
+        z.write_all(
+            percent_encoding::utf8_percent_encode(raw, percent_encoding::NON_ALPHANUMERIC)
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        let doc = decode(&format!(
+            "<mxfile><diagram>{}</diagram></mxfile>",
+            STANDARD.encode(z.finish().unwrap())
+        ))
+        .unwrap();
+        assert!(doc.imported);
+        assert_eq!(doc.pages[0].nodes[0].text, "Hi\nthere");
+    }
+    #[test]
+    fn rejects_broken_files() {
+        for raw in [
+            "<fake/>",
+            "<mxfile><diagram>aaa!</diagram></mxfile>",
+            "<mxfile>",
+        ] {
+            assert!(decode(raw).is_err());
+        }
+    }
+}
