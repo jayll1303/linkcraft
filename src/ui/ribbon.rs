@@ -285,6 +285,7 @@ impl Editor {
                         ("Save as…", "Ctrl+Shift+S"),
                         ("Export SVG…", "Ctrl+E"),
                         ("Export PNG…", "Ctrl+Shift+E"),
+                        ("Export PDF…", ""),
                         ("Open example", ""),
                     ],
                 ) {
@@ -296,7 +297,9 @@ impl Editor {
                                 self.hint(ctx, "Diagram saved")
                             }
                         }
-                        4 | 5 => self.export(ctx, i == 5),
+                        4 => self.export(ctx, ExportFormat::Svg),
+                        5 => self.export(ctx, ExportFormat::Png),
+                        6 => self.export(ctx, ExportFormat::Pdf),
                         _ => self.new_doc(true),
                     }
                 }
@@ -347,9 +350,18 @@ impl Editor {
                 if let Some(i) = menu(
                     ui,
                     &export,
-                    &[("SVG vector", "Ctrl+E"), ("PNG image  2×", "Ctrl+Shift+E")],
+                    &[
+                        ("SVG vector", "Ctrl+E"),
+                        ("PNG image  2×", "Ctrl+Shift+E"),
+                        ("PDF document", ""),
+                    ],
                 ) {
-                    self.export(ctx, i == 1)
+                    let fmt = match i {
+                        0 => ExportFormat::Svg,
+                        1 => ExportFormat::Png,
+                        _ => ExportFormat::Pdf,
+                    };
+                    self.export(ctx, fmt)
                 }
                 if header_button(
                     ui,

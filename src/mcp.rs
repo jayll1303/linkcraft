@@ -531,8 +531,13 @@ pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<St
             drawio::write(output, &bytes)?;
             Ok(format!("Exported PNG to {}", output.display()))
         }
+        "pdf" => {
+            let bytes = export::pdf(&svg)?;
+            drawio::write(output, &bytes)?;
+            Ok(format!("Exported PDF to {}", output.display()))
+        }
         other => Err(format!(
-            "Unsupported export format '.{other}'. Use .svg, .png, or .drawio."
+            "Unsupported export format '.{other}'. Use .svg, .png, .pdf, or .drawio."
         )),
     }
 }

@@ -20,6 +20,12 @@ enum Tool {
     Pan,
     Text,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum ExportFormat {
+    Svg,
+    Png,
+    Pdf,
+}
 #[derive(Clone)]
 enum Gesture {
     Idle,
@@ -503,7 +509,7 @@ impl Editor {
         self.file = Some(path);
         true
     }
-    fn export(&mut self, ctx: &Context, png: bool) {
+    fn export(&mut self, ctx: &Context, fmt: ExportFormat) {
         self.finish_edit();
         let svg = match export::svg(self.sheet()) {
             Ok(s) => s,
@@ -512,7 +518,11 @@ impl Editor {
                 return;
             }
         };
-        let ext = if png { "png" } else { "svg" };
+        let ext = match fmt {
+            ExportFormat::Svg => "svg",
+            ExportFormat::Png => "png",
+            ExportFormat::Pdf => "pdf",
+        };
         if let Some(mut p) = rfd::FileDialog::new()
             .add_filter(ext.to_uppercase(), &[ext])
             .set_file_name(format!("{}.{}", self.name, ext))
@@ -525,13 +535,13 @@ impl Editor {
                 message("Export", format!("Choose a .{ext} file."));
                 return;
             }
-            let result = if png {
-                export::png(&svg).and_then(|bytes| drawio::write(&p, &bytes))
-            } else {
-                drawio::write(&p, svg.as_bytes())
+            let result = match fmt {
+                ExportFormat::Png => export::png(&svg).and_then(|bytes| drawio::write(&p, &bytes)),
+                ExportFormat::Pdf => export::pdf(&svg).and_then(|bytes| drawio::write(&p, &bytes)),
+                ExportFormat::Svg => drawio::write(&p, svg.as_bytes()),
             };
             match result {
-                Ok(_) => self.hint(ctx, "Image exported"),
+                Ok(_) => self.hint(ctx, "Diagram exported"),
                 Err(e) => message("Export failed", e),
             }
         }
@@ -583,7 +593,14 @@ impl Editor {
                 self.copy();
                 self.paste()
             } else if key(Key::E) {
-                self.export(ctx, shift)
+                self.export(
+                    ctx,
+                    if shift {
+                        ExportFormat::Png
+                    } else {
+                        ExportFormat::Svg
+                    },
+                )
             } else if key(Key::Num0) {
                 self.fit = true
             } else if key(Key::Num1) {

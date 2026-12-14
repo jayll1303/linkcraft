@@ -36,7 +36,7 @@ This document tracks the technical positioning of LinkCraft and its phased plan 
 
 ### Phase 3 — CLI, MCP Server & Multi-Format Export
 - [x] **CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`) plus `linkcraft inspect` / `linkcraft export` CLI subcommands.
-- [ ] **Embedded OFL fonts & PDF export**: Remove OS font dependency for headless PNG/PDF rendering.
+- [x] **Embedded OFL fonts & PDF export**: Automatic embedded font fallback from `egui::FontDefinitions` for zero-OS-font headless rendering, plus zero-dependency PDF 1.4 export in GUI (`File > Export PDF…`, `Export > PDF document`), CLI (`linkcraft export`), and MCP (`export_diagram`).
 - [ ] Clipboard interoperability (copy/paste across pages and SVG/PNG clipboard copy).
 
 ### Phase 4 — ArtCraft (`storytold`) Ecosystem Integration

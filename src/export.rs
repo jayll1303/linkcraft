@@ -195,7 +195,39 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
     s.push_str("</svg>");
     Ok(s)
 }
-pub fn png(svg: &str) -> Result<Vec<u8>, String> {
+fn load_embedded_fonts(options: &mut usvg::Options) -> bool {
+    let defs = eframe::egui::FontDefinitions::default();
+    let mut loaded_family = None;
+    for (name, data) in defs.font_data {
+        let bytes = data.font.to_vec();
+        let before = options.fontdb.faces().count();
+        options.fontdb_mut().load_font_data(bytes);
+        if loaded_family.is_none() && options.fontdb.faces().count() > before {
+            if let Some(face) = options.fontdb.faces().nth(before) {
+                if let Some((fam, _)) = face.families.first() {
+                    if name.contains("Ubuntu") || name.contains("Noto") {
+                        loaded_family = Some(fam.clone());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(fam) = loaded_family.or_else(|| {
+        options
+            .fontdb
+            .faces()
+            .next()
+            .and_then(|f| f.families.first().map(|(s, _)| s.clone()))
+    }) {
+        options.font_family = fam.clone();
+        options.fontdb_mut().set_sans_serif_family(fam);
+        true
+    } else {
+        false
+    }
+}
+
+fn render_pixmap(svg: &str) -> Result<(tiny_skia::Pixmap, u32, u32), String> {
     let mut options = usvg::Options::default();
     let mut has_font = false;
     for b in [false, true] {
@@ -206,14 +238,14 @@ pub fn png(svg: &str) -> Result<Vec<u8>, String> {
             has_font = true;
         }
     }
-    if !has_font {
-        return Err("Install Segoe UI, Arial or DejaVu Sans to export PNG.".into());
+    if !has_font && !load_embedded_fonts(&mut options) {
+        return Err("No fonts available for rendering.".into());
     }
     let tree = usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
     let size = tree.size().to_int_size();
     let (w, h) = (size.width(), size.height());
     if w > 8192 || h > 8192 || w as u64 * h as u64 > 10_000_000 {
-        return Err("This image is too large for a 2× PNG. Try SVG.".into());
+        return Err("This image is too large for a 2× raster export. Try SVG.".into());
     }
     let mut image =
         tiny_skia::Pixmap::new(2 * w, 2 * h).ok_or("Unable to allocate export bitmap.")?;
@@ -222,8 +254,100 @@ pub fn png(svg: &str) -> Result<Vec<u8>, String> {
         tiny_skia::Transform::from_scale(2., 2.),
         &mut image.as_mut(),
     );
+    Ok((image, w, h))
+}
+
+pub fn png(svg: &str) -> Result<Vec<u8>, String> {
+    let (image, _, _) = render_pixmap(svg)?;
     image.encode_png().map_err(|e| e.to_string())
 }
+
+pub fn pdf(svg: &str) -> Result<Vec<u8>, String> {
+    use flate2::{write::ZlibEncoder, Compression};
+    use std::io::Write as _;
+
+    let (image, w_pt, h_pt) = render_pixmap(svg)?;
+    let (pw, ph) = (image.width(), image.height());
+    let mut rgb = Vec::with_capacity((pw * ph * 3) as usize);
+    for px in image.pixels() {
+        // Composite premultiplied RGBA over opaque white background.
+        let a = px.alpha() as u16;
+        let inv = 255 - a;
+        rgb.push((px.red() as u16 + inv).min(255) as u8);
+        rgb.push((px.green() as u16 + inv).min(255) as u8);
+        rgb.push((px.blue() as u16 + inv).min(255) as u8);
+    }
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(&rgb).map_err(|e| e.to_string())?;
+    let compressed = enc.finish().map_err(|e| e.to_string())?;
+
+    let content = format!("q\n{w_pt} 0 0 {h_pt} 0 0 cm\n/Im0 Do\nQ\n");
+    let mut out = Vec::with_capacity(compressed.len() + 1024);
+    out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+    let mut offsets = vec![0usize; 6];
+    let push_obj = |buf: &mut Vec<u8>, offsets: &mut [usize], id: usize, body: &[u8]| {
+        offsets[id] = buf.len();
+        buf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        buf.extend_from_slice(body);
+        buf.extend_from_slice(b"\nendobj\n");
+    };
+
+    push_obj(
+        &mut out,
+        &mut offsets,
+        1,
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+    );
+    push_obj(
+        &mut out,
+        &mut offsets,
+        2,
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    );
+    push_obj(
+        &mut out,
+        &mut offsets,
+        3,
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w_pt} {h_pt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>"
+        )
+        .as_bytes(),
+    );
+
+    offsets[4] = out.len();
+    out.extend_from_slice(
+        format!(
+            "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {pw} /Height {ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
+            compressed.len()
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(&compressed);
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+
+    push_obj(
+        &mut out,
+        &mut offsets,
+        5,
+        format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        )
+        .as_bytes(),
+    );
+
+    let xref_pos = out.len();
+    out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for off in &offsets[1..6] {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n").as_bytes(),
+    );
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +362,15 @@ mod tests {
         let image = tiny_skia::Pixmap::decode_png(&bytes).unwrap();
         assert!(image.width() > 1200);
         assert!(image.pixels().iter().filter(|p| p.red() < 110).count() > 1000);
+        let pdf_bytes = pdf(&out).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4\n"));
+        assert!(pdf_bytes.ends_with(b"%%EOF\n"));
         assert!(svg(&Sheet::blank("Blank")).is_err());
+    }
+    #[test]
+    fn embedded_font_fallback_loads_without_os_fonts() {
+        let mut options = usvg::Options::default();
+        assert!(load_embedded_fonts(&mut options));
+        assert!(options.fontdb.faces().count() > 0);
     }
 }
