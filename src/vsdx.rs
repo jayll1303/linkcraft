@@ -255,6 +255,7 @@ fn parse_page(xml: &str, name: &str, doc: &mut Loaded) -> Result<(), String> {
                 size: 15.,
                 bold: false,
                 width: (cell_f32(s, "LineWeight").unwrap_or(0.02) * PT_PER_INCH).clamp(0.8, 8.),
+                label_below: false,
             });
         }
     }

@@ -247,6 +247,7 @@ pub struct Node {
     pub size: f32,
     pub bold: bool,
     pub width: f32,
+    pub label_below: bool,
 }
 impl Node {
     pub fn new(id: Id, kind: Kind, pos: Pos2, color: usize) -> Self {
@@ -263,6 +264,14 @@ impl Node {
             size: 16.,
             bold: false,
             width: 1.6,
+            label_below: false,
+        }
+    }
+    pub fn text_anchor(&self) -> Pos2 {
+        if self.label_below {
+            p(self.rect.center().x, self.rect.max.y + 12.)
+        } else {
+            self.kind.text_center(self.rect)
         }
     }
     pub fn contains(&self, pos: Pos2) -> bool {

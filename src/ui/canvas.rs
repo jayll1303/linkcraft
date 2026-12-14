@@ -939,13 +939,15 @@ impl Editor {
             }
             if self.edit.as_ref().is_none_or(|e| e.id != n.id) {
                 let text = export::lines(n).join("\n");
-                painter.text(
-                    n.kind.text_center(rect),
-                    Align2::CENTER_CENTER,
-                    text,
-                    font(n.size * z, n.bold),
-                    rgb(n.ink),
-                );
+                let (at, align) = if n.label_below {
+                    (
+                        pos2(rect.center().x, rect.max.y + 4. * z),
+                        Align2::CENTER_TOP,
+                    )
+                } else {
+                    (n.kind.text_center(rect), Align2::CENTER_CENTER)
+                };
+                painter.text(at, align, text, font(n.size * z, n.bold), rgb(n.ink));
             }
             if sel && self.selected.len() == 1 {
                 for pt in corners(rect) {

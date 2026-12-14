@@ -57,7 +57,12 @@ pub fn encode(pages: &[Sheet]) -> String {
             } else {
                 format!("strokeColor=#{:06x};fillColor=#{:06x}", n.stroke, n.fill)
             };
-            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
+            let below = if n.label_below && n.kind != Kind::Actor {
+                "verticalLabelPosition=bottom;verticalAlign=top;"
+            } else {
+                ""
+            };
+            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
         }
         for e in &page.links {
             let start = if e.start_arrow { "block" } else { "none" };
@@ -302,6 +307,7 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             size: number(val(s, "fontSize"), 14.).clamp(6., 96.),
             bold: number(val(s, "fontStyle"), 0.) as i32 & 1 != 0,
             width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
+            label_below: val(s, "verticalLabelPosition") == Some("bottom") && k != Kind::Actor,
         });
         valid.insert(*id);
     }
@@ -558,7 +564,7 @@ mod tests {
             <mxCell id="pool" value="Order Flow" style="rounded=0;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="1">
                 <mxGeometry x="20" y="20" width="600" height="240" as="geometry"/>
             </mxCell>
-            <mxCell id="s1" value="Start" style="shape=mxgraph.bpmn.event;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="pool">
+            <mxCell id="s1" value="Start" style="shape=mxgraph.bpmn.event;verticalLabelPosition=bottom;verticalAlign=top;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="pool">
                 <mxGeometry x="40" y="80" width="40" height="40" as="geometry"/>
             </mxCell>
             <mxCell id="g1" value="OK?" style="shape=mxgraph.bpmn.gateway2;fillColor=#FFFFFF;strokeColor=#232F3E;" vertex="1" parent="pool">
@@ -575,8 +581,12 @@ mod tests {
         let p = &got.pages[0];
         assert_eq!(p.nodes[0].kind, Kind::Container);
         assert_eq!(p.nodes[1].kind, Kind::Ellipse);
+        assert!(p.nodes[1].label_below);
         assert_eq!(p.nodes[2].kind, Kind::Decision);
+        assert!(!p.nodes[2].label_below);
         assert_eq!(p.nodes[3].kind, Kind::Store);
         assert_eq!(p.links[0].color, 0x1A1A1A);
+        let re = decode(&encode(&got.pages)).unwrap();
+        assert_eq!(re.pages, got.pages);
     }
 }

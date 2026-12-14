@@ -696,7 +696,7 @@ impl Editor {
         let id = self.edit.as_ref().unwrap().id;
         let (pos, width, size, bold) = if let Some(n) = self.sheet().node(id) {
             (
-                self.screen(n.kind.text_center(n.rect)),
+                self.screen(n.text_anchor()),
                 n.rect.width() * self.zoom,
                 n.size * self.zoom,
                 n.bold,

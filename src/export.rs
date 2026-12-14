@@ -43,7 +43,12 @@ pub fn lines(n: &Node) -> Vec<String> {
         Kind::Data | Kind::Hexagon | Kind::Step => 0.78,
         _ => 0.92,
     };
-    let cap = ((n.rect.width() * ratio / (n.size * 0.51)) as usize).max(3);
+    let eff_w = if n.label_below {
+        n.rect.width().max(115.)
+    } else {
+        n.rect.width() * ratio
+    };
+    let cap = ((eff_w / (n.size * 0.51)) as usize).max(3);
     let mut result = Vec::new();
     for para in n.text.split('\n') {
         let mut current = String::new();
@@ -77,6 +82,18 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         return Err("Add at least one shape before exporting.".into());
     }
     let mut bounds = page.bounds();
+    for n in &page.nodes {
+        if n.label_below && !n.text.is_empty() {
+            let ls = lines(n);
+            let h = ls.len() as f32 * n.size * 1.22 + 8.;
+            let w = n.rect.width().max(115.);
+            let lbl_rect = Rect::from_min_size(
+                eframe::egui::pos2(n.rect.center().x - w * 0.5, n.rect.max.y + 4.),
+                eframe::egui::vec2(w, h),
+            );
+            bounds = bounds.union(lbl_rect);
+        }
+    }
     let mut labels = vec![];
     for e in &page.links {
         if e.text.is_empty() {
@@ -134,14 +151,14 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
                 .unwrap();
             }
         }
-        text(
-            s,
-            n.kind.text_center(n.rect),
-            &lines(n),
-            n.size,
-            n.bold,
-            n.ink,
-        );
+        let ls = lines(n);
+        let at = if n.label_below {
+            let total_h = ls.len() as f32 * n.size * 1.22;
+            eframe::egui::pos2(n.rect.center().x, n.rect.max.y + 4. + total_h * 0.5)
+        } else {
+            n.kind.text_center(n.rect)
+        };
+        text(s, at, &ls, n.size, n.bold, n.ink);
     };
     for n in page.nodes.iter().filter(|n| n.kind == Kind::Container) {
         draw_node(&mut s, n);
