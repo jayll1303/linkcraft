@@ -11,8 +11,24 @@ keywords = ["diagram", "flowchart", "visio", "drawio", "egui"]
 categories = ["graphics", "visualization"]
 publish = false
 
+[features]
+default = ["glow"]
+glow = ["eframe/glow"]
+wgpu = ["eframe/wgpu"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[package.metadata.artcraft]
+id = "com.artcraft.linkcraft"
+name = "LinkCraft"
+category = "Diagrams"
+extensions = ["drawio", "xml", "vsdx"]
+mime_types = ["application/vnd.jgraph.mxfile", "application/vnd.visio"]
+mcp_command = ["linkcraft", "mcp"]
+
 [dependencies]
-eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "x11", "wayland"] }
 rfd = "0.15.4"
 base64 = "0.22"
 flate2 = "1"

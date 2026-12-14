@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LinkCraft
+GenericName=Diagram & Flowchart Editor
+Comment=Native pure-Rust diagram and flowchart editor for draw.io and Visio workflows
+Exec=linkcraft %F
+Icon=com.artcraft.linkcraft
+Terminal=false
+Categories=Graphics;Office;FlowChart;VectorGraphics;
+MimeType=application/vnd.jgraph.mxfile;application/vnd.visio;application/xml;
+Keywords=diagram;flowchart;drawio;visio;vsdx;artcraft;
+StartupWMClass=LinkCraft

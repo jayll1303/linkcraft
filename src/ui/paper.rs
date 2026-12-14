@@ -53,7 +53,7 @@ impl Editor {
             paper,
             0.,
             Color32::WHITE,
-            Stroke::new(1., rgb(0xbfc7d2)),
+            Stroke::new(1_f32, rgb(0xbfc7d2)),
             StrokeKind::Outside,
         );
         let mut step = 10.;
@@ -76,12 +76,12 @@ impl Editor {
             rule.hline(
                 outer.x_range(),
                 r.top() - 0.5,
-                Stroke::new(1., rgb(0xc5cdd7)),
+                Stroke::new(1_f32, rgb(0xc5cdd7)),
             );
             rule.vline(
                 r.left() - 0.5,
                 outer.y_range(),
-                Stroke::new(1., rgb(0xc5cdd7)),
+                Stroke::new(1_f32, rgb(0xc5cdd7)),
             );
         }
         let clip = paper.intersect(r);
@@ -98,7 +98,7 @@ impl Editor {
                 let v = zero + (idx as f32) * gap;
                 let major = idx % 5 == 0;
                 if self.grid && clip.is_positive() {
-                    let stroke = Stroke::new(1., rgb(if major { 0xe8edf3 } else { 0xf5f7fa }));
+                    let stroke = Stroke::new(1_f32, rgb(if major { 0xe8edf3 } else { 0xf5f7fa }));
                     if vertical && clip.x_range().contains(v) {
                         p.vline(v, clip.y_range(), stroke);
                     }
@@ -108,7 +108,7 @@ impl Editor {
                 }
                 if self.rulers && v > start + 4. && v < end {
                     let tick = if major { 7. } else { 3.5 };
-                    let stroke = Stroke::new(1., rgb(0x93a1b2));
+                    let stroke = Stroke::new(1_f32, rgb(0x93a1b2));
                     let point = if vertical {
                         rule.vline(v, r.top() - tick..=r.top(), stroke);
                         pos2(v, r.top() - 14.)

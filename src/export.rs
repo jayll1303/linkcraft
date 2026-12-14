@@ -112,6 +112,40 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         b.width(),
         b.height()
     );
+    let draw_node = |s: &mut String, n: &Node| {
+        if n.kind != Kind::Text {
+            writeln!(
+                s,
+                r##"<polygon points="{}" fill="#{:06x}" stroke="#{:06x}" stroke-width="{}"/>"##,
+                points(&n.kind.outline(n.rect)),
+                n.fill,
+                n.stroke,
+                n.width
+            )
+            .unwrap();
+            for pts in n.kind.details(n.rect) {
+                writeln!(
+                    s,
+                    r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}"/>"##,
+                    points(&pts),
+                    n.stroke,
+                    n.width
+                )
+                .unwrap();
+            }
+        }
+        text(
+            s,
+            n.kind.text_center(n.rect),
+            &lines(n),
+            n.size,
+            n.bold,
+            n.ink,
+        );
+    };
+    for n in page.nodes.iter().filter(|n| n.kind == Kind::Container) {
+        draw_node(&mut s, n);
+    }
     for e in &page.links {
         let pts = e.path(page);
         if pts.len() < 2 {
@@ -161,36 +195,8 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         .unwrap();
         text(&mut s, r.center(), &lines, 14., true, INK);
     }
-    for n in &page.nodes {
-        if n.kind != Kind::Text {
-            writeln!(
-                s,
-                r##"<polygon points="{}" fill="#{:06x}" stroke="#{:06x}" stroke-width="{}"/>"##,
-                points(&n.kind.outline(n.rect)),
-                n.fill,
-                n.stroke,
-                n.width
-            )
-            .unwrap();
-            for pts in n.kind.details(n.rect) {
-                writeln!(
-                    s,
-                    r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}"/>"##,
-                    points(&pts),
-                    n.stroke,
-                    n.width
-                )
-                .unwrap();
-            }
-        }
-        text(
-            &mut s,
-            n.kind.text_center(n.rect),
-            &lines(n),
-            n.size,
-            n.bold,
-            n.ink,
-        );
+    for n in page.nodes.iter().filter(|n| n.kind != Kind::Container) {
+        draw_node(&mut s, n);
     }
     s.push_str("</svg>");
     Ok(s)

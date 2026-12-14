@@ -7,10 +7,11 @@ LinkCraft is designed as an open-source replacement for Microsoft Visio and draw
 ## Features
 
 - **Visio-style Ribbon UI**: `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon and formatting pane.
-- **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases (e.g. `"diamond"`, `"cyl"`, `"cloud"`, `"swimlane"`, `"uml"`), AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, snap-to-grid, rulers, multi-select, and alignment tools.
-- **Multi-Page Documents**: Create, rename, and switch between diagram pages inside a single `.drawio` file.
-- **Native `.drawio` + Visio `.vsdx` Import**: Opens plain and compressed `.drawio` files (including nested groups and waypoints) as well as Microsoft Visio `.vsdx` diagrams; saves clean `.drawio` XML.
-- **Vector & Raster Export**: Export the active page to SVG or 2x PNG without UI chrome.
+- **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases, AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, **first-class Groups & Containers** (`Ctrl+G` / `Ctrl+Shift+G` with relative child movement and drag-to-container auto-parenting), and **smart alignment & equal-spacing guides** while dragging.
+- **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG` and `Copy PNG`.
+- **Native `.drawio` + Visio `.vsdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` diagrams; saves clean `.drawio` XML.
+- **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, or PDF 1.4 with automatic embedded font fallback for headless environments.
+- **CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server for AI agents (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`) plus `linkcraft inspect` and `linkcraft export`.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
 
 ## Keyboard Shortcuts
@@ -20,19 +21,35 @@ LinkCraft is designed as an open-source replacement for Microsoft Visio and draw
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Pointer, text, and connector tools |
 | `V` / `T` / `C` / `H` | Pointer, text, connector, and pan tools |
 | `F2` / `F3` | Edit selected label / toggle formatting pane |
+| `Ctrl+G` / `Ctrl+Shift+G` | Group into container / ungroup or detach |
 | `Ctrl+B` | Toggle bold on selected shapes |
 | `Ctrl+F1` / `F1` | Collapse ribbon / show shortcut help |
 | `Space+drag` / Wheel / `F` | Pan, zoom at pointer, or fit page |
 | `Arrow` / `Shift+Arrow` | Move selection by 1 or 10 units |
+| `Alt+drag` | Bypass grid and smart-guide snapping |
 | `Ctrl+D` / `Delete` | Duplicate or delete selection |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+N` / `Ctrl+O` | New diagram / open file |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` / `Ctrl+Shift+E` | Export current page as SVG or PNG (2x) |
 
+## CLI & MCP Server
+
+```bash
+# Inspect any .drawio or .vsdx file as structured JSON
+linkcraft inspect workflow.drawio
+
+# Export to SVG, 2x PNG, PDF, or convert .vsdx -> .drawio
+linkcraft export diagram.vsdx diagram.drawio
+linkcraft export workflow.drawio output.pdf --page "Page 1"
+
+# Start the MCP JSON-RPC 2.0 server over stdio for AI agents
+linkcraft mcp
+```
+
 ## Build & Test
 
-Requires a stable Rust toolchain:
+Requires a stable Rust toolchain (`unsafe_code = "forbid"`):
 
 ```bash
 cargo build --release --locked
@@ -40,23 +57,29 @@ cargo run --release --locked
 cargo test --release --locked -- --test-threads=1
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo fmt --all -- --check
+
+# Optional wgpu GPU backend (for cross-platform / WASM readiness)
+cargo check --no-default-features --features wgpu
+LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 ```
 
 ## Source Map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/model.rs` | Shapes, connectors, geometry, routing, and demo sheet |
-| `src/drawio.rs` | `.drawio` XML encoding and decoding (plain, compressed, nested groups, waypoints) |
-| `src/vsdx.rs` | Lean pure-Rust Microsoft Visio `.vsdx` archive importer |
-| `src/export.rs` | SVG and 2x PNG export |
-| `src/ui.rs` | Document state, undo/redo, shortcuts, and file I/O |
+| `src/model.rs` | Shapes, connectors, containers/groups, geometry, obstacle-aware routing |
+| `src/drawio.rs` | `.drawio` XML encoding and decoding (plain, compressed, containers, waypoints) |
+| `src/vsdx.rs` | Zero-dependency Microsoft Visio `.vsdx` archive importer |
+| `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
+| `src/mcp.rs` | Zero-dependency CLI and MCP JSON-RPC 2.0 server |
+| `src/ui.rs` | Document state, undo/redo, clipboard interop, shortcuts, and file I/O |
 | `src/ui/ribbon.rs` | Ribbon tabs and commands |
 | `src/ui/panels.rs` | Shape stencils, formatting pane, and inline label editor |
-| `src/ui/canvas.rs` | Canvas gestures, AutoConnect, hit testing, and rendering |
+| `src/ui/canvas.rs` | Canvas gestures, AutoConnect, smart guides, container drop, and rendering |
 | `src/ui/paper.rs` | Page sheet, rulers, and grid |
 | `src/ui/widgets.rs` | Fonts, custom icons, and shared UI controls |
 | `src/ui/interactions.rs` | Headless end-to-end UI interaction tests |
+| `packaging/com.artcraft.linkcraft.desktop` | Linux desktop integration metadata (`com.artcraft.linkcraft`) |
 
 ## Roadmap & ArtCraft Alignment
 

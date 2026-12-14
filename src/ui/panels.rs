@@ -11,7 +11,7 @@ fn dialog() -> Frame {
         .fill(rgb(WHITE))
         .inner_margin(22)
         .corner_radius(14)
-        .stroke(Stroke::new(1., rgb(BORDER)))
+        .stroke(Stroke::new(1_f32, rgb(BORDER)))
 }
 fn heading(ui: &mut Ui, icon: Icon, label: &str) {
     ui.horizontal(|ui| {
@@ -81,7 +81,7 @@ impl Editor {
         }
         self.ribbon(ctx);
         TopBottomPanel::bottom("footer").exact_height(36.).frame(Frame::new().fill(Color32::WHITE).inner_margin(Margin::symmetric(10,0))).show(ctx,|ui|{
-   ui.painter().hline(ui.max_rect().expand(12.).x_range(),ui.max_rect().top(),Stroke::new(1.,rgb(BORDER)));
+   ui.painter().hline(ui.max_rect().expand(12.).x_range(),ui.max_rect().top(),Stroke::new(1_f32,rgb(BORDER)));
    ui.spacing_mut().item_spacing.x=3.;
    ui.horizontal_centered(|ui|{
     if action(ui,Icon::Plus,"","New page",false,self.book.pages.len()<64){self.add_page();}
@@ -93,7 +93,7 @@ impl Editor {
         let on=idx==self.book.active;let n=&self.book.pages[idx].name;
         let label=if n.is_empty(){format!("Page {}",idx+1)}else{n.chars().take(22).collect()};
         let tab=ui.add(Button::new(rich(label,14.,on,if on{ACC}else{MUTED})).fill(rgb(if on{WASH}else{WHITE})).corner_radius(1.)).on_hover_text("Double-click for page properties");
-        if on{ui.painter().hline(tab.rect.x_range(),tab.rect.bottom(),Stroke::new(2.,rgb(ACC)));}
+        if on{ui.painter().hline(tab.rect.x_range(),tab.rect.bottom(),Stroke::new(2_f32,rgb(ACC)));}
         if tab.clicked(){self.finish_edit();self.commit();self.book.active=idx;self.reset_view();}
         if repeated_click(&tab,tab.id){self.format_open=true}
         if on&&self.fit{tab.scroll_to_me(None);}
@@ -171,7 +171,7 @@ impl Editor {
                     p.rect_stroke(
                         rect,
                         3.,
-                        Stroke::new(1., rgb(if input.has_focus() { ACC } else { 0xb3bfce })),
+                        Stroke::new(1_f32, rgb(if input.has_focus() { ACC } else { 0xb3bfce })),
                         StrokeKind::Inside,
                     );
                     if !self.search.is_empty() {
@@ -334,7 +334,7 @@ impl Editor {
                 r,
                 3.,
                 rgb(WASH),
-                Stroke::new(1., rgb(0x9bbce5)),
+                Stroke::new(1_f32, rgb(0x9bbce5)),
                 StrokeKind::Inside,
             );
         }
@@ -356,7 +356,7 @@ impl Editor {
                 k,
                 Rect::from_center_size(center, size),
                 rgb(if quick || hot { 0xe1edff } else { 0xf5f8fc }),
-                Stroke::new(1.35, rgb(if quick || hot { ACC } else { 0x415977 })),
+                Stroke::new(1.35_f32, rgb(if quick || hot { ACC } else { 0x415977 })),
             );
         }
         if !quick {
@@ -725,7 +725,7 @@ impl Editor {
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(Color32::WHITE)
-                    .stroke(Stroke::new(1.6, rgb(ACC)))
+                    .stroke(Stroke::new(1.6_f32, rgb(ACC)))
                     .corner_radius(2.)
                     .inner_margin(4)
                     .show(ui, |ui| {

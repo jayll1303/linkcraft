@@ -40,7 +40,7 @@ fn command(ui: &Ui, r: Rect, k: Icon, title: &str, tip: &str, on: bool, enabled:
             r,
             3.,
             rgb(if hot { 0xd6e8fc } else { WASH }),
-            Stroke::new(1., rgb(if on { 0x94b9e8 } else { 0xb7cdea })),
+            Stroke::new(1_f32, rgb(if on { 0x94b9e8 } else { 0xb7cdea })),
             StrokeKind::Inside,
         );
     }
@@ -199,7 +199,7 @@ impl Strip {
             p.vline(
                 r.left() - 9.,
                 r.top() + 3. ..=r.bottom() + 17.,
-                Stroke::new(1., rgb(0xd4dbe4)),
+                Stroke::new(1_f32, rgb(0xd4dbe4)),
             );
         }
         p.text(
@@ -264,7 +264,7 @@ impl Editor {
                 ui.painter().vline(
                     b.left() + 242.,
                     b.top() + 10. ..=b.top() + 31.,
-                    Stroke::new(1., rgb(0x6185b1)),
+                    Stroke::new(1_f32, rgb(0x6185b1)),
                 );
                 let file = header_button(
                     ui,
@@ -413,7 +413,7 @@ impl Editor {
                 ui.painter().hline(
                     bar.r.x_range(),
                     bar.r.bottom() - 0.5,
-                    Stroke::new(1., rgb(0xc3cbd7)),
+                    Stroke::new(1_f32, rgb(0xc3cbd7)),
                 );
             });
     }
@@ -517,7 +517,7 @@ impl Editor {
             ui.painter().rect_stroke(
                 field,
                 2.,
-                Stroke::new(1., rgb(0xc8d0dc)),
+                Stroke::new(1_f32, rgb(0xc8d0dc)),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -630,7 +630,7 @@ impl Editor {
                     r,
                     3.,
                     rgb(WASH),
-                    Stroke::new(1., rgb(0x8db1dd)),
+                    Stroke::new(1_f32, rgb(0x8db1dd)),
                     StrokeKind::Inside,
                 );
             }
@@ -639,7 +639,7 @@ impl Editor {
                 tile,
                 2.,
                 rgb(fill),
-                Stroke::new(1.3, rgb(stroke)),
+                Stroke::new(1.3_f32, rgb(stroke)),
                 StrokeKind::Inside,
             );
             p.text(
@@ -817,7 +817,7 @@ impl Editor {
                 k,
                 Rect::from_center_size(r.center_top() + vec2(0., 17.), vec2(30., 19.)),
                 rgb(COLORS[self.color].0),
-                Stroke::new(1.4, rgb(COLORS[self.color].1)),
+                Stroke::new(1.4_f32, rgb(COLORS[self.color].1)),
             );
             ui.painter().text(
                 r.center_bottom() - vec2(0., 13.),
@@ -898,7 +898,7 @@ impl Editor {
                 ui.painter().arrow(
                     p + vec2(-9., 7.),
                     vec2(18., -14.),
-                    Stroke::new(1.7, rgb(ACC)),
+                    Stroke::new(1.7_f32, rgb(ACC)),
                 );
             }
             ui.painter().text(

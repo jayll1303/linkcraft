@@ -871,7 +871,8 @@ impl eframe::App for Editor {
     }
 }
 pub fn run() -> eframe::Result {
-    let options = eframe::NativeOptions {
+    #[allow(unused_mut)]
+    let mut options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1310., 752.])
             .with_min_inner_size([940., 620.])
@@ -879,6 +880,16 @@ pub fn run() -> eframe::Result {
         centered: true,
         ..Default::default()
     };
+    #[cfg(all(feature = "wgpu", not(feature = "glow")))]
+    {
+        options.renderer = eframe::Renderer::Wgpu;
+    }
+    #[cfg(all(feature = "wgpu", feature = "glow"))]
+    {
+        if std::env::var("LINKCRAFT_RENDERER").is_ok_and(|v| v.eq_ignore_ascii_case("wgpu")) {
+            options.renderer = eframe::Renderer::Wgpu;
+        }
+    }
     eframe::run_native(
         "LinkCraft",
         options,

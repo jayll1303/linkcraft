@@ -40,6 +40,6 @@ This document tracks the technical positioning of LinkCraft and its phased plan 
 - [x] **Clipboard interoperability**: Cross-page copy/paste (preserving container hierarchy and exact coordinates across pages), system `.drawio` XML clipboard copy/paste, and `Copy SVG` / `Copy PNG` actions in Export menu.
 
 ### Phase 4 — ArtCraft (`storytold`) Ecosystem Integration
-- [ ] Evaluate & enable **`wgpu`** backend alongside `glow` for cross-platform & WASM readiness.
-- [ ] Align visual tokens/theming and packaging metadata with `storytold/craft-launcher`.
+- [x] **Optional `wgpu` backend alongside `glow`**: Added Cargo `[features]` (`default = ["glow"]`, `wgpu = ["eframe/wgpu"]`) and runtime `LINKCRAFT_RENDERER=wgpu` selection for cross-platform & WASM readiness.
+- [x] **ArtCraft (`storytold/craft-launcher`) alignment**: Enabled `[lints.rust] unsafe_code = "forbid"`, added `[package.metadata.artcraft]` (`com.artcraft.linkcraft`, MIME types, MCP command), added `packaging/com.artcraft.linkcraft.desktop`, and achieved 0 warnings under `cargo clippy --all-targets -- -D warnings`.
 - [ ] Coordinate with ArtCraft maintainers on Discord / `storytold` issues (`craft-launcher#801`, `artcraft#2334`, `wordcraft#4866`).

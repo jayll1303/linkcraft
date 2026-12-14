@@ -45,12 +45,12 @@ pub fn setup(ctx: &Context) {
         s.visuals.extreme_bg_color = rgb(SOFT);
         s.visuals.selection.bg_fill = rgb(0xbfdbff);
         s.visuals.selection.stroke.color = rgb(ACC);
-        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., rgb(BORDER));
+        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, rgb(BORDER));
         s.visuals.widgets.inactive.bg_fill = rgb(SOFT);
         s.visuals.widgets.inactive.weak_bg_fill = rgb(SOFT);
         s.visuals.widgets.hovered.weak_bg_fill = rgb(WASH);
-        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1., rgb(ACC));
-        s.visuals.widgets.active.bg_stroke = Stroke::new(1., rgb(ACC));
+        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, rgb(ACC));
+        s.visuals.widgets.active.bg_stroke = Stroke::new(1_f32, rgb(ACC));
         for (key, size) in [
             (TextStyle::Body, 14.),
             (TextStyle::Button, 14.),
@@ -130,7 +130,7 @@ pub enum Icon {
 }
 pub fn icon(p: &Painter, at: Pos2, k: Icon, c: Color32) {
     let pt = |x: f32, y: f32| at + vec2(x, y);
-    let s = Stroke::new(1.65, c);
+    let s = Stroke::new(1.65_f32, c);
     let line = |pts: &[(f32, f32)]| {
         p.add(Shape::line(
             pts.iter().map(|(x, y)| pt(*x, *y)).collect(),
@@ -212,7 +212,7 @@ pub fn icon(p: &Painter, at: Pos2, k: Icon, c: Color32) {
             }
             p.add(Shape::line(
                 vec![pt(-6., -7.), pt(-6., 0.), pt(6., 0.), pt(6., 6.)],
-                Stroke::new(2., Color32::WHITE),
+                Stroke::new(2_f32, Color32::WHITE),
             ));
         }
         Icon::New | Icon::Page => {
@@ -416,7 +416,7 @@ pub fn action(ui: &mut Ui, k: Icon, label: &str, tip: &str, active: bool, enable
     let p = ui.painter();
     p.rect_filled(rect, 7., rgb(bg));
     if res.has_focus() {
-        p.rect_stroke(rect, 7., Stroke::new(1., rgb(ACC)), StrokeKind::Outside);
+        p.rect_stroke(rect, 7., Stroke::new(1_f32, rgb(ACC)), StrokeKind::Outside);
     }
     icon(
         p,
@@ -445,7 +445,7 @@ pub fn action(ui: &mut Ui, k: Icon, label: &str, tip: &str, active: bool, enable
 pub fn rule(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(9., 22.), Sense::hover());
     ui.painter()
-        .vline(r.center().x, r.y_range(), Stroke::new(1., rgb(BORDER)));
+        .vline(r.center().x, r.y_range(), Stroke::new(1_f32, rgb(BORDER)));
 }
 // egui counts nearby clicks in time across widgets, even across distant shapes.
 pub fn repeated_click(response: &Response, target: eg::Id) -> bool {
@@ -489,13 +489,13 @@ pub fn palette(ui: &mut Ui, current: u32, outline: bool) -> Option<usize> {
                 rect.center(),
                 8.,
                 rgb(value),
-                Stroke::new(1., rgb(if i == 0 { 0xb3bacb } else { stroke })),
+                Stroke::new(1_f32, rgb(if i == 0 { 0xb3bacb } else { stroke })),
             );
             if current == value || resp.hovered() {
                 ui.painter().circle_stroke(
                     rect.center(),
                     10.6,
-                    Stroke::new(1.5, rgb(if current == value { ACC } else { MUTED })),
+                    Stroke::new(1.5_f32, rgb(if current == value { ACC } else { MUTED })),
                 );
             }
             if resp

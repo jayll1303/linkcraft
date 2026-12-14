@@ -904,6 +904,74 @@ impl Editor {
                 rgb(MUTED),
             );
         }
+        let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));
+        let draw_canvas_node = |n: &Node| {
+            let rect = Rect::from_min_max(self.screen(n.rect.min), self.screen(n.rect.max));
+            if !rect.expand(15.).intersects(r) {
+                return;
+            }
+            let sel = self.selected.contains(&n.id);
+            let focus = hot == Some(n.id) && self.source.is_some() && self.source != Some(n.id);
+            if self.drop_container == Some(n.id) {
+                painter.rect(
+                    rect.expand(4.),
+                    5.,
+                    Color32::from_rgba_unmultiplied(43, 155, 120, 28),
+                    Stroke::new(2_f32, rgb(0x2b9b78)),
+                    StrokeKind::Outside,
+                );
+            } else if sel || focus {
+                painter.rect_stroke(
+                    rect.expand(5.),
+                    5.,
+                    Stroke::new(1.5_f32, rgb(ACC)),
+                    StrokeKind::Outside,
+                );
+            }
+            if n.kind != Kind::Text {
+                draw_shape(
+                    &painter,
+                    n.kind,
+                    rect,
+                    rgb(n.fill),
+                    Stroke::new((n.width * z).max(0.8), rgb(n.stroke)),
+                );
+            }
+            if self.edit.as_ref().is_none_or(|e| e.id != n.id) {
+                let text = export::lines(n).join("\n");
+                painter.text(
+                    n.kind.text_center(rect),
+                    Align2::CENTER_CENTER,
+                    text,
+                    font(n.size * z, n.bold),
+                    rgb(n.ink),
+                );
+            }
+            if sel && self.selected.len() == 1 {
+                for pt in corners(rect) {
+                    painter.rect(
+                        Rect::from_center_size(pt, Vec2::splat(8.)),
+                        2.,
+                        Color32::WHITE,
+                        Stroke::new(1.5_f32, rgb(ACC)),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+            if (sel || hot == Some(n.id) || self.source == Some(n.id)) && self.tool != Tool::Pan {
+                for at in ports(n) {
+                    painter.circle(
+                        self.screen(at),
+                        4.4,
+                        rgb(ACC),
+                        Stroke::new(1.3_f32, Color32::WHITE),
+                    );
+                }
+            }
+        };
+        for n in sh.nodes.iter().filter(|n| n.kind == Kind::Container) {
+            draw_canvas_node(n);
+        }
         for edge in &sh.links {
             let path = edge.path(sh);
             if path.len() < 2 {
@@ -916,7 +984,7 @@ impl Editor {
             if selected {
                 painter.add(Shape::line(
                     pts.clone(),
-                    Stroke::new(8., Color32::from_rgba_unmultiplied(83, 81, 235, 48)),
+                    Stroke::new(8_f32, Color32::from_rgba_unmultiplied(83, 81, 235, 48)),
                 ));
             }
             if edge.dashed {
@@ -955,7 +1023,7 @@ impl Editor {
                         mid,
                         3.6,
                         Color32::from_rgba_unmultiplied(83, 81, 235, 160),
-                        Stroke::new(1., Color32::WHITE),
+                        Stroke::new(1_f32, Color32::WHITE),
                     );
                 }
                 for wp in &edge.waypoints {
@@ -963,75 +1031,13 @@ impl Editor {
                         self.screen(*wp),
                         5.,
                         Color32::WHITE,
-                        Stroke::new(1.8, rgb(ACC)),
+                        Stroke::new(1.8_f32, rgb(ACC)),
                     );
                 }
             }
         }
-        let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));
-        for n in &sh.nodes {
-            let rect = Rect::from_min_max(self.screen(n.rect.min), self.screen(n.rect.max));
-            if !rect.expand(15.).intersects(r) {
-                continue;
-            }
-            let sel = self.selected.contains(&n.id);
-            let focus = hot == Some(n.id) && self.source.is_some() && self.source != Some(n.id);
-            if self.drop_container == Some(n.id) {
-                painter.rect(
-                    rect.expand(4.),
-                    5.,
-                    Color32::from_rgba_unmultiplied(43, 155, 120, 28),
-                    Stroke::new(2., rgb(0x2b9b78)),
-                    StrokeKind::Outside,
-                );
-            } else if sel || focus {
-                painter.rect_stroke(
-                    rect.expand(5.),
-                    5.,
-                    Stroke::new(1.5, rgb(ACC)),
-                    StrokeKind::Outside,
-                );
-            }
-            if n.kind != Kind::Text {
-                draw_shape(
-                    &painter,
-                    n.kind,
-                    rect,
-                    rgb(n.fill),
-                    Stroke::new((n.width * z).max(0.8), rgb(n.stroke)),
-                );
-            }
-            if self.edit.as_ref().is_none_or(|e| e.id != n.id) {
-                let text = export::lines(n).join("\n");
-                painter.text(
-                    n.kind.text_center(rect),
-                    Align2::CENTER_CENTER,
-                    text,
-                    font(n.size * z, n.bold),
-                    rgb(n.ink),
-                );
-            }
-            if sel && self.selected.len() == 1 {
-                for pt in corners(rect) {
-                    painter.rect(
-                        Rect::from_center_size(pt, Vec2::splat(8.)),
-                        2.,
-                        Color32::WHITE,
-                        Stroke::new(1.5, rgb(ACC)),
-                        StrokeKind::Inside,
-                    );
-                }
-            }
-            if (sel || hot == Some(n.id) || self.source == Some(n.id)) && self.tool != Tool::Pan {
-                for at in ports(n) {
-                    painter.circle(
-                        self.screen(at),
-                        4.4,
-                        rgb(ACC),
-                        Stroke::new(1.3, Color32::WHITE),
-                    );
-                }
-            }
+        for n in sh.nodes.iter().filter(|n| n.kind != Kind::Container) {
+            draw_canvas_node(n);
         }
         let guide_color = rgb(0xe04f7b);
         let guide_stroke = Stroke::new(1.1_f32, guide_color);
@@ -1090,14 +1096,14 @@ impl Editor {
             painter.add(Shape::convex_polygon(
                 vec![at + d * a, at - d * 4. + side, at - d * 4. - side],
                 rgb(if hot { 0x004993 } else { 0x2676cb }),
-                Stroke::new(1., Color32::WHITE),
+                Stroke::new(1_f32, Color32::WHITE),
             ));
         }
         if let Some(m) = mouse {
             if let Some(start) = self.source.and_then(|i| sh.node(i)) {
                 let a = self.screen(start.anchor(self.world(m)));
                 if a.distance(m) > 4. {
-                    painter.arrow(a, m - a, Stroke::new(2., rgb(ACC)));
+                    painter.arrow(a, m - a, Stroke::new(2_f32, rgb(ACC)));
                 }
             }
             if let Gesture::Box(start, _) = self.gesture {
@@ -1105,7 +1111,7 @@ impl Editor {
                     Rect::from_two_pos(self.screen(start), m),
                     1.,
                     Color32::from_rgba_unmultiplied(93, 85, 240, 27),
-                    Stroke::new(1., rgb(ACC)),
+                    Stroke::new(1_f32, rgb(ACC)),
                     StrokeKind::Inside,
                 );
             }
@@ -1116,7 +1122,7 @@ impl Editor {
                     k,
                     rect,
                     rgb(COLORS[self.color].0),
-                    Stroke::new(1.5, rgb(ACC)),
+                    Stroke::new(1.5_f32, rgb(ACC)),
                 );
                 painter.text(
                     m,
