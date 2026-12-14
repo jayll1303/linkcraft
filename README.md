@@ -4,12 +4,12 @@
 
 LinkCraft is designed as an open-source replacement for Microsoft Visio and draw.io, built as a candidate contribution to the [ArtCraft](https://getartcraft.com/) (`storytold`) creative tool suite. It runs completely locally with zero Electron/webview overhead, no account requirement, and native `.drawio` compatibility.
 
-## Features (v0.2.0)
+## Features
 
 - **Visio-style Ribbon UI**: `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon and formatting pane.
-- **Smart Flowcharting**: 12 built-in flowchart shapes with stencil search aliases (e.g. `"diamond"` -> Decision, `"cyl"` -> Database), AutoConnect blue arrows, snap-to-grid, rulers, multi-select, and alignment tools.
+- **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases (e.g. `"diamond"`, `"cyl"`, `"cloud"`, `"swimlane"`, `"uml"`), AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, snap-to-grid, rulers, multi-select, and alignment tools.
 - **Multi-Page Documents**: Create, rename, and switch between diagram pages inside a single `.drawio` file.
-- **Native `.drawio` Support**: Opens plain and deflate+base64 compressed `.drawio` files; saves clean `.drawio` XML.
+- **Native `.drawio` + Visio `.vsdx` Import**: Opens plain and compressed `.drawio` files (including nested groups and waypoints) as well as Microsoft Visio `.vsdx` diagrams; saves clean `.drawio` XML.
 - **Vector & Raster Export**: Export the active page to SVG or 2x PNG without UI chrome.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
 
@@ -47,7 +47,8 @@ cargo fmt --all -- --check
 | Path | Responsibility |
 | --- | --- |
 | `src/model.rs` | Shapes, connectors, geometry, routing, and demo sheet |
-| `src/drawio.rs` | `.drawio` XML encoding and decoding (plain & compressed) |
+| `src/drawio.rs` | `.drawio` XML encoding and decoding (plain, compressed, nested groups, waypoints) |
+| `src/vsdx.rs` | Lean pure-Rust Microsoft Visio `.vsdx` archive importer |
 | `src/export.rs` | SVG and 2x PNG export |
 | `src/ui.rs` | Document state, undo/redo, shortcuts, and file I/O |
 | `src/ui/ribbon.rs` | Ribbon tabs and commands |

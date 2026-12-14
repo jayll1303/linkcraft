@@ -2,6 +2,7 @@ use eframe::egui::{self as eg, *};
 use linkcraft::{
     drawio, export,
     model::{Id as Item, Link, *},
+    vsdx,
 };
 use std::path::{Path, PathBuf};
 
@@ -393,14 +394,21 @@ impl Editor {
     }
     fn browse(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter("Draw.io diagram", &["drawio", "xml"])
+            .add_filter("Diagrams (draw.io, Visio)", &["drawio", "xml", "vsdx"])
             .pick_file()
         {
             self.open(p);
         }
     }
     fn open(&mut self, p: PathBuf) {
-        let doc = match drawio::load(&p) {
+        let is_vsdx = p
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("vsdx"));
+        let doc = match if is_vsdx {
+            vsdx::load(&p)
+        } else {
+            drawio::load(&p)
+        } {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);

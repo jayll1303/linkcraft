@@ -1,26 +1,21 @@
 # LinkCraft Roadmap & Architecture Audit
 
-This document tracks the technical audit of LinkCraft v0.2.0 and the phased plan to evolve it into a full-featured, pure-Rust replacement for Microsoft Visio and draw.io suitable for contribution to the [ArtCraft (`storytold`)](https://github.com/storytold) suite.
+This document tracks the technical positioning of LinkCraft and its phased plan to become the **fastest, cleanest native Rust replacement for draw.io Desktop** (with Visio `.vsdx` import and AI/MCP workflows), aligned for contribution to the [ArtCraft (`storytold`)](https://github.com/storytold) ecosystem.
+
+## Positioning Strategy (Lean & Differentiated)
+
+- **Native `.drawio` First**: While sibling Rust projects (`Tarahi`, `DiaCraft`, `MisterDiagram`) focus heavily on full Visio ShapeSheet parity, LinkCraft differentiates by delivering a **zero-bloat, native `egui` `.drawio` editor** with Visio-familiar Ribbon UX and clean `.vsdx` import.
+- **Zero-Bloat Pure Rust Core**: Keep dependencies minimal (no Electron, no heavy runtime), fast cold builds, and deterministic headless UI E2E tests.
 
 ---
 
 ## Architecture Audit (v0.2.0 Baseline)
 
 ### Strengths
-- **Lean Pure-Rust Core**: ~4,850 LOC across 12 modular files (`model`, `drawio`, `export`, `ui/*`), zero Electron/webview bloat.
+- **Lean Pure-Rust Core**: Modular codebase (`model`, `drawio`, `vsdx`, `export`, `ui/*`), zero Electron/webview bloat.
 - **Deterministic Geometry**: Unified `Kind::outline` and `Node::anchor` shared across canvas rendering, hit testing, connector attachment, and SVG/PNG export.
 - **Headless E2E Testing**: `src/ui/interactions.rs` drives real `egui::Context` frames with pointer/keyboard events off-screen, catching regressions deterministically.
-- **Clean `.drawio` Core**: Handles plain and deflate+base64 compressed multi-page XML with Unicode round-trip safety.
-
-### Gaps Identified
-| Area | Current State (v0.2.0) | Target for Visio / draw.io Parity & ArtCraft |
-| --- | --- | --- |
-| **Connector Routing** | Simple L/Z bend between centers; cuts through intermediate shapes; no manual waypoints; end-arrow only. | Obstacle-avoiding orthogonal routing, manual waypoints (`mxPoint` round-trip), bidirectional arrows, curved/Bezier edges. |
-| **`.drawio` Compatibility** | Drops nested vertices inside groups/containers (`parent` != layer); ignores `<Array as="points">` waypoints and `startArrow`. | Resolve nested parent coordinates, preserve groups/containers, round-trip waypoints & arrow styles. |
-| **Visio Compatibility** | `.vsdx` unsupported. | Read/write `.vsdx` (ZIP + Visio XML `document.xml` / `page*.xml`). |
-| **Stencil Library** | 12 flowchart shapes only. | Categorized stencils: Flowchart, Containers/Swimlanes, UML, ERD, Cloud/Network, BPMN, Custom stencils. |
-| **Canvas & Editing** | Single layer, flat nodes, no grouping/containers. | Groups, Swimlanes/Containers, Layers panel, smart alignment guides, snap-to-object. |
-| **ArtCraft Integration** | `glow` OpenGL backend, standalone binary. | Optional `wgpu` backend, cross-platform CI (Win/Mac/Linux), `craft-launcher` integration & shared theme alignment. |
+- **Native `.drawio` + `.vsdx` Core**: Handles plain/compressed multi-page `.drawio` XML with nested group coordinate resolution, plus zero-dependency `.vsdx` (ZIP + Visio XML) import.
 
 ---
 
@@ -32,15 +27,16 @@ This document tracks the technical audit of LinkCraft v0.2.0 and the phased plan
 - [x] **Bidirectional arrows**: Support `start_arrow` on connectors (model, canvas, SVG/PNG export, `.drawio` `startArrow`).
 - [x] **Nested `.drawio` group/container import**: Resolve relative coordinates of child cells inside draw.io groups/swimlanes instead of skipping them.
 
-### Phase 2 — Containers, Grouping & Expanded Stencils
-- [ ] First-class **Groups & Containers** (`Node::parent: Option<Id>`) with relative movement and swimlane headers.
-- [ ] Categorized stencil packs: **UML Class/Sequence**, **ERD**, **Network/Architecture**, **BPMN**.
-- [ ] Interactive **waypoint dragging** and **port pinning** (`exitX/exitY`, `entryX/entryY`) on canvas.
+### Phase 2 — Expanded Stencils, Interactive Waypoints & `.vsdx` Import
+- [x] **Expanded `.drawio` stencils**: Added `Container` (swimlane), `Class / Entity` (UML/ERD), `Cloud`, `Document`, and `Actor` with full `.drawio` round-trip and search aliases.
+- [x] **Interactive canvas waypoint dragging**: Drag any selected connector segment midpoint to insert bends, drag existing waypoints, and one-click `Reset route` in Formatting pane.
+- [x] **Lean pure-Rust `.vsdx` importer**: Open Microsoft Visio `.vsdx` archives directly in `File > Open` (pages, shapes, colors, labels, glued connectors, arrows) with zero new dependencies.
+- [ ] First-class **Groups & Containers** (`Node::parent: Option<Id>`) with relative child movement.
 - [ ] Smart alignment/distribution guides while dragging shapes.
 
-### Phase 3 — Visio (`.vsdx`) & Multi-Format Export
-- [ ] `.vsdx` importer (ZIP archive + `visio/pages/page*.xml` shapes, labels, connectors, geometry).
-- [ ] Multi-page **PDF export** and transparent-background PNG export.
+### Phase 3 — CLI, MCP Server & Multi-Format Export
+- [ ] **CLI & MCP Server (`linkcraft mcp`)**: Allow AI agents (Claude, Antigravity, Codex) to create, inspect, and edit `.drawio` diagrams programmatically.
+- [ ] **Embedded OFL fonts & PDF export**: Remove OS font dependency for headless PNG/PDF rendering.
 - [ ] Clipboard interoperability (copy/paste across pages and SVG/PNG clipboard copy).
 
 ### Phase 4 — ArtCraft (`storytold`) Ecosystem Integration
