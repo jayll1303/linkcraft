@@ -1,0 +1,296 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version override for dry-run builds (e.g. 0.2.0); leave empty to use Cargo.toml"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  meta:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+            TAG="v${VERSION}"
+          else
+            VERSION=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Linux (x86_64)
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libssl-dev \
+            fonts-dejavu-core \
+            dpkg-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Verify binary
+        run: ./target/release/linkcraft --version
+
+      - name: Package .tar.gz and .deb
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+
+          # 1. Tarball (linkcraft-<ver>-linux-x86_64.tar.gz)
+          STAGE="stage-tar/linkcraft-${VERSION}-linux-x86_64"
+          mkdir -p \
+            "${STAGE}/bin" \
+            "${STAGE}/share/applications" \
+            "${STAGE}/share/icons/hicolor/512x512/apps"
+          install -m 755 target/release/linkcraft "${STAGE}/bin/linkcraft"
+          install -m 644 packaging/com.artcraft.linkcraft.desktop "${STAGE}/share/applications/com.artcraft.linkcraft.desktop"
+          install -m 644 assets/icons/linkcraft-512.png "${STAGE}/share/icons/hicolor/512x512/apps/com.artcraft.linkcraft.png"
+          install -m 644 README.md LICENSE-MIT LICENSE-APACHE "${STAGE}/"
+          tar -C stage-tar -czf "dist/linkcraft-${VERSION}-linux-x86_64.tar.gz" "linkcraft-${VERSION}-linux-x86_64"
+
+          # 2. Debian package (linkcraft-<ver>-linux-x86_64.deb)
+          DEB="stage-deb"
+          mkdir -p \
+            "${DEB}/DEBIAN" \
+            "${DEB}/usr/bin" \
+            "${DEB}/usr/share/applications" \
+            "${DEB}/usr/share/icons/hicolor/512x512/apps" \
+            "${DEB}/usr/share/doc/linkcraft"
+          install -m 755 target/release/linkcraft "${DEB}/usr/bin/linkcraft"
+          install -m 644 packaging/com.artcraft.linkcraft.desktop "${DEB}/usr/share/applications/com.artcraft.linkcraft.desktop"
+          install -m 644 assets/icons/linkcraft-512.png "${DEB}/usr/share/icons/hicolor/512x512/apps/com.artcraft.linkcraft.png"
+          cat LICENSE-MIT LICENSE-APACHE > "${DEB}/usr/share/doc/linkcraft/copyright"
+
+          cat > "${DEB}/DEBIAN/control" <<EOF
+          Package: linkcraft
+          Version: ${VERSION}
+          Section: graphics
+          Priority: optional
+          Architecture: amd64
+          Maintainer: jayll1303 <jayll13.work@gmail.com>
+          Homepage: https://github.com/jayll1303/linkcraft
+          Depends: libgtk-3-0 | libgtk-3-0t64, libxkbcommon0
+          Description: Native pure-Rust diagram and flowchart editor
+           LinkCraft is a local-first diagram and flowchart editor written in pure Rust
+           with native .drawio read/write, Visio .vsdx import, SVG/PNG/PDF export,
+           and a built-in CLI and MCP server.
+          EOF
+          dpkg-deb --build --root-owner-group "${DEB}" "dist/linkcraft-${VERSION}-linux-x86_64.deb"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/*
+
+  build-windows:
+    name: Windows (x64)
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package portable .zip
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist, stage-win | Out-Null
+          Copy-Item target\release\linkcraft.exe stage-win\linkcraft.exe
+          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE stage-win\
+          Compress-Archive -Path stage-win\* -DestinationPath "dist\linkcraft-$env:VERSION-windows-x64-portable.zip" -Force
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist/*
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    needs: meta
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package .app and .dmg
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+
+          # Convert 512x512 PNG into macOS .icns
+          mkdir -p LinkCraft.iconset
+          for sz in 16 32 128 256 512; do
+            sips -z "${sz}" "${sz}" assets/icons/linkcraft-512.png --out "LinkCraft.iconset/icon_${sz}x${sz}.png" >/dev/null
+          done
+          for sz in 32 64 256 512; do
+            half=$((sz / 2))
+            sips -z "${sz}" "${sz}" assets/icons/linkcraft-512.png --out "LinkCraft.iconset/icon_${half}x${half}@2x.png" >/dev/null
+          done
+          cp assets/icons/linkcraft-512.png LinkCraft.iconset/icon_512x512@2x.png
+          iconutil -c icns LinkCraft.iconset -o LinkCraft.icns
+
+          # Assemble LinkCraft.app
+          APP="dmg-root/LinkCraft.app"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
+          install -m 755 "target/${TARGET}/release/linkcraft" "${APP}/Contents/MacOS/linkcraft"
+          install -m 644 LinkCraft.icns "${APP}/Contents/Resources/LinkCraft.icns"
+
+          cat > "${APP}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleExecutable</key>
+            <string>linkcraft</string>
+            <key>CFBundleIconFile</key>
+            <string>LinkCraft</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.artcraft.linkcraft</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>LinkCraft</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          ln -s /Applications dmg-root/Applications
+          hdiutil create \
+            -volname "LinkCraft ${VERSION}" \
+            -srcfolder dmg-root \
+            -ov \
+            -format UDZO \
+            "dist/LinkCraft-${VERSION}-macos-${ARCH}.dmg"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [meta, build-linux, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          LC_ALL=C sha256sum * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt ./SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Upload checksummed bundle (workflow_dispatch dry-run)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ needs.meta.outputs.tag }}
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: LinkCraft ${{ needs.meta.outputs.tag }}
+          generate_release_notes: true
+          files: release-assets/*
