@@ -63,14 +63,10 @@ pub fn encode(pages: &[Sheet]) -> String {
                 ""
             };
             // Only persist keys that cannot break the `k=v;` style syntax.
-            let key = if !n.key.is_empty()
-                && n.key
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-            {
-                format!("lcKey={};", n.key)
-            } else {
+            let key = if n.key.is_empty() {
                 String::new()
+            } else {
+                format!("lcKey={};", encode_key(&n.key))
             };
             writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),key,below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
         }
@@ -91,6 +87,27 @@ pub fn encode(pages: &[Sheet]) -> String {
     }
     s.push_str("</mxfile>\n");
     s
+}
+/// Percent-encode a node key for the `style` attribute, leaving letters, digits,
+/// `_` and `-` readable so ordinary keys look the same as before.
+fn encode_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for c in key.chars() {
+        if c.is_alphanumeric() || c == '_' || c == '-' {
+            out.push(c);
+        } else {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                write!(out, "%{b:02X}").unwrap();
+            }
+        }
+    }
+    out
+}
+fn decode_key(raw: &str) -> String {
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 fn val<'a>(s: &'a str, key: &str) -> Option<&'a str> {
     s.split(';')
@@ -318,7 +335,7 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             bold: number(val(s, "fontStyle"), 0.) as i32 & 1 != 0,
             width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
             label_below: val(s, "verticalLabelPosition") == Some("bottom") && k != Kind::Actor,
-            key: val(s, "lcKey").unwrap_or("").to_owned(),
+            key: val(s, "lcKey").map(decode_key).unwrap_or_default(),
         });
         valid.insert(*id);
     }
@@ -337,6 +354,12 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
     sheet.ensure_parent_order();
     for (c, id) in cells {
         if c.attribute("edge") != Some("1") {
+            continue;
+        }
+        // A cell marked both vertex and edge already became a shape; reusing its
+        // ID for a connector would write two cells with the same ID.
+        if valid.contains(&id) {
+            doc.skipped += 1;
             continue;
         }
         let get = |key: &str| {
@@ -604,5 +627,41 @@ mod tests {
         assert_eq!(p.links[0].color, 0x1A1A1A);
         let re = decode(&encode(&got.pages)).unwrap();
         assert_eq!(re.pages, got.pages);
+    }
+
+    #[test]
+    fn node_keys_with_style_delimiters_survive() {
+        let mut s = Sheet::blank("P");
+        for (i, k) in ["plain_Key-1", "Đăng", "we;ird=k\"&<%", ""]
+            .iter()
+            .enumerate()
+        {
+            let mut n = Node::new(i as Id + 1, Kind::Process, pos2(100. * i as f32, 0.), 1);
+            n.key = (*k).into();
+            s.nodes.push(n);
+        }
+        let xml = encode(std::slice::from_ref(&s));
+        assert!(
+            xml.contains("lcKey=plain_Key-1;"),
+            "readable keys stay readable"
+        );
+        assert!(xml.contains("lcKey=Đăng;"));
+        let got = decode(&xml).unwrap();
+        let keys: Vec<&str> = got.pages[0].nodes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["plain_Key-1", "Đăng", "we;ird=k\"&<%", ""]);
+    }
+
+    #[test]
+    fn cell_marked_vertex_and_edge_becomes_only_a_shape() {
+        // Minimised from a fuzzer crash: re-encoding wrote two cells with ID 3.
+        let xml = r#"<mxfile ><diagram><mxGraphModel ie="10"><root><mxCell id="2" vertex="1" ><mxGeometry /></mxCell>
+<mxCell id="3" t="" vertex="1" edge="1" source="2" target="3"><mxGeometry t=""/></mxCell></root></mxGraphModel></diagram>
+</mxfile>"#;
+        let got = decode(xml).unwrap();
+        assert_eq!(got.pages[0].nodes.len(), 2);
+        assert!(got.pages[0].links.is_empty());
+        assert!(got.imported);
+        let again = decode(&encode(&got.pages)).unwrap();
+        assert_eq!(again.pages, got.pages);
     }
 }

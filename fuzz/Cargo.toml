@@ -1,0 +1,54 @@
+[package]
+name = "linkcraft-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+linkcraft = { path = ".." }
+
+# Keep the fuzz crate out of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "mermaid_decode"
+path = "fuzz_targets/mermaid_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "drawio_decode"
+path = "fuzz_targets/drawio_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vsdx_decode"
+path = "fuzz_targets/vsdx_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vdx_decode"
+path = "fuzz_targets/vdx_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_request"
+path = "fuzz_targets/mcp_request.rs"
+test = false
+doc = false
+bench = false

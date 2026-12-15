@@ -1,0 +1,396 @@
+//! Property tests: encode/decode round-trips for Mermaid and `.drawio`,
+//! auto-layout invariants, and layout-preserving Mermaid re-import.
+
+mod support;
+
+use eframe::egui::Rect;
+use linkcraft::{
+    drawio, export,
+    layout::{self, validate_sheet, Direction},
+    mcp::{self, Json},
+    mermaid,
+    model::{Id, Kind, Sheet},
+};
+use proptest::prelude::*;
+use std::collections::HashMap;
+use support::*;
+
+fn config() -> ProptestConfig {
+    ProptestConfig {
+        // PROPTEST_CASES overrides the default for longer local runs.
+        cases: std::env::var("PROPTEST_CASES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(192),
+        // Failures found here get a named regression test in the source module instead.
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    }
+}
+
+/// What a node label looks like after one trip through Mermaid text: Mermaid
+/// trims labels, has no escape for `"`, and spells a line break `<br>`.
+fn mermaid_label(s: &str) -> String {
+    s.replace("<br/>", "\n")
+        .replace("<br>", "\n")
+        .replace('"', "'")
+        .trim()
+        .to_string()
+}
+
+/// Link labels additionally cannot contain the `|` delimiter.
+fn mermaid_link_label(s: &str) -> String {
+    mermaid_label(&s.replace('|', "/"))
+}
+
+fn mermaid_kind(sheet: &Sheet, id: Id) -> Kind {
+    let n = sheet.node(id).unwrap();
+    let has_kids = sheet.nodes.iter().any(|c| c.parent == Some(id));
+    match n.kind {
+        _ if has_kids => Kind::Container,
+        Kind::Terminal
+        | Kind::Round
+        | Kind::Decision
+        | Kind::Store
+        | Kind::Hexagon
+        | Kind::Data
+        | Kind::Ellipse
+        | Kind::Step
+        | Kind::Process
+        | Kind::Container => n.kind,
+        _ => Kind::Process,
+    }
+}
+
+/// The arrow/dash combinations Mermaid flowcharts can spell.
+fn mermaid_flags(dashed: bool, start: bool, end: bool) -> (bool, bool, bool) {
+    match (start, dashed, end) {
+        (true, d, true) => (d, true, true),
+        (false, d, e) => (d, false, e),
+        (true, d, false) => (d, false, true),
+    }
+}
+
+/// Nodes in the order `encode` writes them: top-level nodes in sheet order,
+/// each container followed by its children.
+fn text_order(s: &Sheet) -> Vec<&linkcraft::model::Node> {
+    fn visit<'a>(
+        s: &'a Sheet,
+        n: &'a linkcraft::model::Node,
+        out: &mut Vec<&'a linkcraft::model::Node>,
+    ) {
+        out.push(n);
+        for c in s.nodes.iter().filter(|c| c.parent == Some(n.id)) {
+            visit(s, c, out);
+        }
+    }
+    let mut out = Vec::new();
+    for n in s.nodes.iter().filter(|n| n.parent.is_none()) {
+        visit(s, n, &mut out);
+    }
+    out
+}
+
+/// Mermaid key `encode` gave each node, read back from its `%% @pos` lines
+/// (written in text order).
+fn encoded_keys(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix("%% @pos "))
+        .map(|l| l.split_whitespace().next().unwrap().to_string())
+        .collect()
+}
+
+fn check_mermaid_round_trip(s: &Sheet) -> Result<(), TestCaseError> {
+    let text = mermaid::encode(s);
+    let back = mermaid::decode(&text).map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;
+    prop_assert_eq!(back.nodes.len(), s.nodes.len(), "{}", text);
+    let keys = encoded_keys(&text);
+    prop_assert_eq!(keys.len(), s.nodes.len());
+    let by_key: HashMap<&str, Id> = back.nodes.iter().map(|n| (n.key.as_str(), n.id)).collect();
+    let mut map: HashMap<Id, Id> = HashMap::new();
+    for (n, k) in text_order(s).into_iter().zip(&keys) {
+        let id = *by_key
+            .get(k.as_str())
+            .ok_or_else(|| TestCaseError::fail(format!("key {k} lost\n{text}")))?;
+        map.insert(n.id, id);
+    }
+    for n in &s.nodes {
+        let m = back.node(map[&n.id]).unwrap();
+        prop_assert_eq!(
+            &m.text,
+            &mermaid_label(&n.text),
+            "label of {}\n{}",
+            m.key,
+            text
+        );
+        prop_assert_eq!(m.kind, mermaid_kind(s, n.id), "kind of {}", m.key);
+        prop_assert_eq!(m.parent, n.parent.map(|p| map[&p]), "parent of {}", m.key);
+        prop_assert!(
+            rect_close(m.rect, n.rect),
+            "rect of {}: {:?} vs {:?}\n{}",
+            m.key,
+            m.rect,
+            n.rect,
+            text
+        );
+    }
+    prop_assert_eq!(back.links.len(), s.links.len(), "{}", text);
+    for (a, b) in s.links.iter().zip(&back.links) {
+        prop_assert_eq!(b.from, map[&a.from]);
+        prop_assert_eq!(b.to, map[&a.to]);
+        prop_assert_eq!(&b.text, &mermaid_link_label(&a.text));
+        prop_assert_eq!(
+            (b.dashed, b.start_arrow, b.arrow),
+            mermaid_flags(a.dashed, a.start_arrow, a.arrow)
+        );
+        prop_assert!(
+            pts_close(&a.waypoints, &b.waypoints),
+            "waypoints {:?} vs {:?}",
+            a.waypoints,
+            b.waypoints
+        );
+    }
+    // Encoding is a fixed point after one trip.
+    prop_assert_eq!(mermaid::encode(&back), text);
+    Ok(())
+}
+
+fn check_drawio_round_trip(pages: &[Sheet]) -> Result<(), TestCaseError> {
+    let xml = drawio::encode(pages);
+    let back = drawio::decode(&xml).map_err(TestCaseError::fail)?;
+    prop_assert!(!back.imported);
+    prop_assert_eq!(back.pages.len(), pages.len());
+    for (s, b) in pages.iter().zip(&back.pages) {
+        prop_assert_eq!(&b.name, &s.name);
+        prop_assert_eq!(b.nodes.len(), s.nodes.len());
+        let by_id: HashMap<Id, &linkcraft::model::Node> =
+            b.nodes.iter().map(|n| (n.id, n)).collect();
+        for n in &s.nodes {
+            let m = by_id
+                .get(&n.id)
+                .ok_or_else(|| TestCaseError::fail(format!("node {} lost", n.id)))?;
+            prop_assert_eq!(&m.text, &n.text);
+            prop_assert_eq!(&m.key, &n.key);
+            prop_assert_eq!(m.kind, n.kind);
+            prop_assert_eq!(m.parent, n.parent);
+            prop_assert!(rect_close(m.rect, n.rect), "{:?} vs {:?}", m.rect, n.rect);
+        }
+        prop_assert_eq!(b.links.len(), s.links.len());
+        for (a, l) in s.links.iter().zip(&b.links) {
+            prop_assert_eq!((l.id, l.from, l.to), (a.id, a.from, a.to));
+            prop_assert_eq!(&l.text, &a.text);
+            prop_assert_eq!(
+                (l.dashed, l.start_arrow, l.arrow),
+                (a.dashed, a.start_arrow, a.arrow)
+            );
+            prop_assert!(pts_close(&a.waypoints, &l.waypoints));
+        }
+    }
+    Ok(())
+}
+
+fn check_layout(mut s: Sheet, dir: Direction) -> Result<(), TestCaseError> {
+    layout::apply(&mut s, dir);
+    let report = validate_sheet(&s);
+    prop_assert!(
+        report.overlapping_pairs.is_empty(),
+        "overlaps {:?}",
+        report.overlapping_pairs
+    );
+    for n in &s.nodes {
+        prop_assert!(n.rect.is_finite() && n.rect.width() > 0. && n.rect.height() > 0.);
+        if let Some(p) = n.parent.and_then(|p| s.node(p)) {
+            prop_assert!(
+                p.rect.contains_rect(n.rect),
+                "container {} {:?} does not enclose {} {:?}",
+                p.id,
+                p.rect,
+                n.id,
+                n.rect
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Mermaid text without the layout comments, as an AI agent might rewrite it.
+fn strip_layout(text: &str) -> String {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with("%%"))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    #[test]
+    fn mermaid_encode_decode_round_trips(s in sheet()) {
+        check_mermaid_round_trip(&s)?;
+    }
+
+    #[test]
+    fn drawio_encode_decode_round_trips(a in sheet(), b in sheet()) {
+        let mut b = b;
+        b.name = "Trang 2 <&\"'>".into();
+        check_drawio_round_trip(&[a, b])?;
+    }
+
+    #[test]
+    fn auto_layout_never_overlaps_and_encloses_children(s in sheet(), lr in any::<bool>()) {
+        let dir = if lr { Direction::LeftRight } else { Direction::TopDown };
+        check_layout(s, dir)?;
+    }
+
+    #[test]
+    fn reimport_keeps_known_nodes_and_places_new_ones_clear(
+        s in sheet(),
+        extra in prop::collection::vec((any::<usize>(), any::<bool>()), 1..6),
+    ) {
+        // The diagram on screen, as last imported from text.
+        let prior = mermaid::decode(&mermaid::encode(&s)).unwrap();
+        let keys = encoded_keys(&mermaid::encode(&prior));
+        // An agent adds steps and drops the layout comments.
+        let mut text = strip_layout(&mermaid::encode(&prior));
+        for (i, (pick, outgoing)) in extra.iter().enumerate() {
+            let k = &keys[pick % keys.len()];
+            if *outgoing {
+                text.push_str(&format!("    {k} --> NEW_{i}[\"New {i}\"]\n"));
+            } else {
+                text.push_str(&format!("    NEW_{i}[\"New {i}\"] --> {k}\n"));
+            }
+        }
+        let next = mermaid::decode_with_prior(&text, Some(&prior))
+            .map_err(TestCaseError::fail)?;
+        let old: HashMap<&str, Rect> = prior.nodes.iter().map(|n| (n.key.as_str(), n.rect)).collect();
+        for n in &next.nodes {
+            if let Some(r) = old.get(n.key.as_str()) {
+                if n.kind == Kind::Container {
+                    prop_assert!(n.rect.contains_rect(*r), "container {} shrank", n.key);
+                } else {
+                    prop_assert_eq!(n.rect, *r, "{} moved", &n.key);
+                }
+            }
+        }
+        for n in next.nodes.iter().filter(|n| n.key.starts_with("NEW_")) {
+            for o in next.nodes.iter().filter(|o| o.id != n.id) {
+                prop_assert!(
+                    !n.rect.intersects(o.rect),
+                    "new node {} {:?} overlaps {} {:?}",
+                    n.key, n.rect, o.key, o.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn auto_layout_is_deterministic_and_stable(s in sheet(), lr in any::<bool>()) {
+        let dir = if lr { Direction::LeftRight } else { Direction::TopDown };
+        let (mut a, mut b) = (s.clone(), s);
+        layout::apply(&mut a, dir);
+        layout::apply(&mut b, dir);
+        prop_assert_eq!(&a, &b);
+        // Laying out an already laid-out sheet stays clean.
+        check_layout(a, dir)?;
+    }
+
+    #[test]
+    fn reimporting_unchanged_text_changes_nothing(s in sheet()) {
+        let text = mermaid::encode(&s);
+        let first = mermaid::decode(&text).unwrap();
+        let again = mermaid::decode_with_prior(&text, Some(&first)).unwrap();
+        prop_assert_eq!(again, first);
+    }
+
+    #[test]
+    fn mermaid_without_layout_comments_imports_without_overlaps(s in sheet()) {
+        let text = strip_layout(&mermaid::encode(&s));
+        let back = mermaid::decode(&text).unwrap();
+        prop_assert_eq!(back.nodes.len(), s.nodes.len());
+        let report = validate_sheet(&back);
+        prop_assert!(report.overlapping_pairs.is_empty(), "{:?}\n{}", report.overlapping_pairs, text);
+    }
+
+    #[test]
+    fn compressed_drawio_pages_decode_like_plain_ones(s in sheet()) {
+        use std::io::Write;
+        let plain = drawio::encode(std::slice::from_ref(&s));
+        let model_start = plain.find("<mxGraphModel").unwrap();
+        let model_end = plain.find("</mxGraphModel>").unwrap() + "</mxGraphModel>".len();
+        let model = &plain[model_start..model_end];
+        let quoted = percent_encode(model);
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(quoted.as_bytes()).unwrap();
+        let packed = base64_encode(&z.finish().unwrap());
+        let wrapped = format!(
+            "<mxfile host=\"LinkCraft\"><diagram name=\"{}\" id=\"p\">{packed}</diagram></mxfile>",
+            drawio::escape(&s.name)
+        );
+        let a = drawio::decode(&plain).unwrap();
+        let b = drawio::decode(&wrapped).unwrap();
+        prop_assert_eq!(a.pages, b.pages);
+    }
+
+    #[test]
+    fn svg_export_is_well_formed_xml(s in sheet()) {
+        let svg = export::svg(&s).map_err(TestCaseError::fail)?;
+        let doc = roxmltree::Document::parse(&svg)
+            .map_err(|e| TestCaseError::fail(format!("{e}")))?;
+        prop_assert!(doc.root_element().has_tag_name("svg"));
+    }
+
+    #[test]
+    fn json_stringify_parse_round_trips(v in json()) {
+        let text = v.stringify();
+        let back = mcp::parse_json(&text).map_err(TestCaseError::fail)?;
+        prop_assert_eq!(&back, &v, "{}", text);
+        prop_assert_eq!(back.stringify(), text);
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn json() -> impl Strategy<Value = Json> {
+    let leaf = prop_oneof![
+        Just(Json::Null),
+        any::<bool>().prop_map(Json::Bool),
+        (-1_000_000i64..1_000_000).prop_map(|n| Json::Num(n as f64)),
+        (-1e6f64..1e6).prop_map(|n| Json::Num((n * 1000.).round() / 1000.)),
+        "\\PC{0,12}".prop_map(Json::Str),
+        Just(Json::Str("\"\\\n\t\u{1}\u{7f}é🚀".into())),
+    ];
+    leaf.prop_recursive(4, 48, 6, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..6).prop_map(Json::Arr),
+            prop::collection::btree_map("[a-z\"é]{0,5}", inner, 0..6).prop_map(Json::Obj),
+        ]
+    })
+}

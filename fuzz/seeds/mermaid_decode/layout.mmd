@@ -1,0 +1,17 @@
+graph TD
+  A([Đăng nhập]) -->|Hợp lệ| B[Trang chủ]
+  B -.->|Lỗi| C{Thử lại?}
+  subgraph Cloud["Cloud Platform"]
+    direction LR
+    subgraph Inner[""]
+      X["a<br>b"]
+    end
+  end
+  C --> Cloud
+
+%% linkcraft layout: restores manual positions on import; safe to delete
+%% @pos A 10 20 156 68
+%% @pos B 300.5 20 156 68
+%% @pos Cloud -28 -52 400 300
+%% @route A B 200,40 250,40
+%% @route B C

@@ -1191,7 +1191,25 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
     }
 }
 
+/// Handle one JSON-RPC request line, running tool calls against the file system.
 pub fn handle_rpc(line: &str) -> Option<String> {
+    respond(line, &call_tool)
+}
+
+/// Handle one JSON-RPC request line without touching the file system: protocol
+/// methods answer as usual and every `tools/call` reports that tools are disabled.
+/// Lets fuzzers and tests exercise request parsing and dispatch in isolation.
+pub fn handle_line(line: &str) -> Option<String> {
+    respond(line, &|name, _| {
+        Err(format!(
+            "Tool '{name}' is not available without a file system"
+        ))
+    })
+}
+
+type ToolRunner<'a> = &'a dyn Fn(&str, &Json) -> Result<Json, String>;
+
+fn respond(line: &str, run_tool: ToolRunner) -> Option<String> {
     let req = match parse_json(line) {
         Ok(v) => v,
         Err(e) => {
@@ -1235,7 +1253,7 @@ pub fn handle_rpc(line: &str) -> Option<String> {
         "tools/call" => {
             let tool_name = params.get("name").and_then(Json::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(obj([]));
-            match call_tool(tool_name, &args) {
+            match run_tool(tool_name, &args) {
                 Ok(data) => Ok(obj([
                     (
                         "content",
