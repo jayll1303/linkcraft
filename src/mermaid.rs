@@ -313,18 +313,14 @@ fn find_next_edge(s: &str) -> Option<(&str, EdgeMeta, &str)> {
         ("---", false, false, false),
     ];
 
-    let bytes = s.as_bytes();
-    let mut i = 0;
     let mut depth_sq = 0i32;
     let mut depth_paren = 0i32;
     let mut depth_brace = 0i32;
     let mut in_quote = false;
 
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
+    for (i, ch) in s.char_indices() {
         if ch == '"' {
             in_quote = !in_quote;
-            i += 1;
             continue;
         }
         if !in_quote {
@@ -367,7 +363,6 @@ fn find_next_edge(s: &str) -> Option<(&str, EdgeMeta, &str)> {
                 }
             }
         }
-        i += 1;
     }
     None
 }
@@ -536,5 +531,16 @@ flowchart LR
 
         let redecoded = decode(&exported).expect("re-decode exported mermaid");
         assert_eq!(redecoded.links.len(), sheet.links.len());
+    }
+
+    #[test]
+    fn mermaid_handles_multibyte_unicode_labels() {
+        let src =
+            "flowchart TD\n  A([Đăng nhập]) -->|Hợp lệ| B[Trang chủ]\n  B -.->|Lỗi| C{Thử lại?}\n";
+        let sheet = decode(src).expect("decode Vietnamese mermaid");
+        assert_eq!(sheet.nodes.len(), 3);
+        assert_eq!(sheet.links.len(), 2);
+        assert!(sheet.nodes.iter().any(|n| n.text == "Đăng nhập"));
+        assert!(sheet.links.iter().any(|l| l.text == "Hợp lệ"));
     }
 }
