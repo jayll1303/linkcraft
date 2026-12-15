@@ -698,3 +698,43 @@ fn live_reload_tracks_external_edits_and_protects_dirty_work() {
     assert_eq!(w.e.sheet().nodes.len(), 1);
     assert_eq!(w.e.sheet().nodes[0].text, "External Third Version");
 }
+
+#[test]
+fn mermaid_reload_from_disk_keeps_arranged_nodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flow.mmd");
+    std::fs::write(&path, "flowchart LR\n  A[Start] --> B[Build]\n").unwrap();
+
+    let mut w = Window::new(1200., 750.);
+    w.e.open(path.clone());
+    assert_eq!(w.e.watch_file.as_deref(), Some(path.as_path()));
+
+    // The user drags `Build` somewhere else on the canvas.
+    let page = w.e.book.active;
+    let b = w.e.book.pages[page]
+        .nodes
+        .iter_mut()
+        .find(|n| n.key == "B")
+        .unwrap();
+    b.rect = b.rect.translate(vec2(40., 360.));
+    let arranged = b.rect;
+
+    // An AI agent rewrites the file with a new step and no layout comments.
+    std::fs::write(
+        &path,
+        "flowchart LR\n  A[Start] --> B[Build]\n  B --> C[Deploy]\n",
+    )
+    .unwrap();
+    assert!(w.e.reload_from_disk(&w.ctx, false));
+
+    let sheet = w.e.sheet();
+    assert_eq!(sheet.nodes.len(), 3);
+    let b = sheet.nodes.iter().find(|n| n.key == "B").unwrap();
+    assert_eq!(
+        b.rect, arranged,
+        "reload must not undo the user's arrangement"
+    );
+    assert!(linkcraft::layout::validate_sheet(sheet)
+        .overlapping_pairs
+        .is_empty());
+}

@@ -832,7 +832,8 @@ impl Editor {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn load_path(p: &Path) -> Result<drawio::Loaded, String> {
+    /// `prior` lets a Mermaid reload keep the positions of nodes already on screen.
+    fn load_path(p: &Path, prior: Option<&Sheet>) -> Result<drawio::Loaded, String> {
         let ext = p
             .extension()
             .and_then(|e| e.to_str())
@@ -843,7 +844,7 @@ impl Editor {
             "vdx" => vsdx::load_vdx(p),
             "mmd" | "mermaid" => std::fs::read_to_string(p)
                 .map_err(|e| e.to_string())
-                .and_then(|s| mermaid::decode(&s))
+                .and_then(|s| mermaid::decode_with_prior(&s, prior))
                 .map(|sheet| drawio::Loaded {
                     pages: vec![sheet],
                     imported: true,
@@ -854,7 +855,7 @@ impl Editor {
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn open(&mut self, p: PathBuf) {
-        let doc = match Self::load_path(&p) {
+        let doc = match Self::load_path(&p, None) {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
@@ -870,7 +871,7 @@ impl Editor {
             return false;
         };
         let stamp = file_stamp(&path);
-        match Self::load_path(&path) {
+        match Self::load_path(&path, Some(self.sheet())) {
             Ok(doc) => {
                 let active = self.book.active.min(doc.pages.len().saturating_sub(1));
                 let was_empty = self.sheet().nodes.is_empty();
