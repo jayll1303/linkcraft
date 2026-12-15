@@ -553,6 +553,17 @@ fn mermaid_live_sync_and_minimap_pan() {
         w.e.minimap_rect(w.e.last_view)
             .expect("minimap should be visible on 1200x750 viewport");
     let pan_before = w.e.pan;
+    w.click(mm.center());
+    let view_center_world = w.e.world(w.e.last_view.center());
+    let diagram_bounds =
+        w.e.sheet()
+            .nodes
+            .iter()
+            .fold(Rect::NOTHING, |b, n| b.union(n.rect));
+    assert!(
+        diagram_bounds.expand(400.).contains(view_center_world),
+        "minimap click should center near diagram, got {view_center_world:?} vs {diagram_bounds:?}"
+    );
     w.click(mm.left_top() + vec2(18., 18.));
     assert_ne!(w.e.pan, pan_before, "clicking minimap should pan canvas");
 }

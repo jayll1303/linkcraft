@@ -865,6 +865,7 @@ impl Editor {
             } else if scroll_vec != Vec2::ZERO {
                 if scroll_vec.x.abs() >= 0.5 || mods.shift {
                     // Two-finger trackpad pan or Shift+wheel pan
+                    self.follow_page = false;
                     self.pan += scroll_vec;
                 } else {
                     self.zoom_at((scroll_vec.y * 0.0022).exp(), m);
@@ -922,7 +923,8 @@ impl Editor {
         self.paper(ui, outer);
         let z = self.zoom;
         let pan = self.pan;
-        let to_screen = |pt: Pos2| pt * z + pan;
+        let view_center = self.last_view.center();
+        let to_screen = |pt: Pos2| view_center + pan + pt.to_vec2() * z;
         let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));
         let active = self.book.active;
         let sh = &self.book.pages[active];
@@ -1299,7 +1301,8 @@ impl Editor {
         if (mm_resp.clicked() || mm_resp.dragged()) && !self.help && self.edit.is_none() {
             if let Some(p) = mm_resp.interact_pointer_pos() {
                 let target_world = world_bounds.min + (p - offset) / scale.max(1e-4);
-                self.pan = viewport.center() - target_world * self.zoom;
+                self.follow_page = false;
+                self.pan = -target_world.to_vec2() * self.zoom;
             }
         }
     }
