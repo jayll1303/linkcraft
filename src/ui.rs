@@ -753,7 +753,7 @@ impl Editor {
     }
     fn import_mermaid(&mut self, ctx: &Context) {
         self.mermaid_dirty_at = None;
-        match mermaid::decode(&self.mermaid_text) {
+        match mermaid::decode_with_prior(&self.mermaid_text, Some(self.sheet())) {
             Ok(sheet) => {
                 self.begin();
                 let active = self.book.active;
@@ -772,7 +772,7 @@ impl Editor {
     }
     fn import_mermaid_live(&mut self) {
         self.mermaid_dirty_at = None;
-        match mermaid::decode(&self.mermaid_text) {
+        match mermaid::decode_with_prior(&self.mermaid_text, Some(self.sheet())) {
             Ok(sheet) => {
                 let was_empty = self.sheet().nodes.is_empty();
                 self.begin();

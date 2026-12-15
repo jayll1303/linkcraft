@@ -62,7 +62,17 @@ pub fn encode(pages: &[Sheet]) -> String {
             } else {
                 ""
             };
-            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
+            // Only persist keys that cannot break the `k=v;` style syntax.
+            let key = if !n.key.is_empty()
+                && n.key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            {
+                format!("lcKey={};", n.key)
+            } else {
+                String::new()
+            };
+            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),key,below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
         }
         for e in &page.links {
             let start = if e.start_arrow { "block" } else { "none" };
@@ -308,6 +318,7 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             bold: number(val(s, "fontStyle"), 0.) as i32 & 1 != 0,
             width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
             label_below: val(s, "verticalLabelPosition") == Some("bottom") && k != Kind::Actor,
+            key: val(s, "lcKey").unwrap_or("").to_owned(),
         });
         valid.insert(*id);
     }

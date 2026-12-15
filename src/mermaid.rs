@@ -1,23 +1,44 @@
 //! Two-way Mermaid (`flowchart` / `graph`) code-to-diagram parser and serializer.
 //! Supports `TD`/`TB`/`LR`/`RL`/`BT`, common node shapes, `subgraph ... end`
 //! containers, edge labels/styles, and automatic hierarchical layout on import.
+//!
+//! Manual layout survives text round-trips: `encode` appends `%% @pos` and
+//! `%% @route` comment lines (ignored by Mermaid renderers), and `decode`
+//! restores them. Nodes without a saved position are placed next to their
+//! neighbours, so editing the text never scrambles a hand-tuned diagram.
 
 use crate::{
     layout::{self, Direction},
     model::{Id, Kind, Link, Node, Sheet},
 };
-use eframe::egui::pos2;
-use std::collections::HashMap;
+use eframe::egui::{pos2, vec2, Pos2, Rect};
+use std::collections::{HashMap, HashSet};
+
+const LAYOUT_NOTE: &str =
+    "%% linkcraft layout: restores manual positions on import; safe to delete";
+const PLACE_GAP: f32 = 70.0;
 
 /// Parse Mermaid `flowchart` or `graph` syntax into a laid-out `Sheet`.
 pub fn decode(source: &str) -> Result<Sheet, String> {
+    decode_with_prior(source, None)
+}
+
+/// Like [`decode`], but nodes whose key also exists in `prior` keep their
+/// position from `prior` unless the text carries its own `%% @pos` line.
+/// Used by live sync and repeated AI imports so edits never reset the layout.
+pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, String> {
     let mut sheet = Sheet::blank("Mermaid Diagram");
     let mut dir = Direction::TopDown;
     let mut key_to_id: HashMap<String, Id> = HashMap::new();
     let mut container_stack: Vec<Id> = Vec::new();
     let mut saw_header = false;
+    let mut saved = SavedLayout::default();
 
     for raw_line in source.lines() {
+        if let Some(directive) = raw_line.trim().strip_prefix("%%") {
+            saved.parse_line(directive.trim());
+            continue;
+        }
         // Strip Mermaid `%%` comments and trailing semicolons.
         let line = raw_line.split("%%").next().unwrap_or("").trim();
         let line = line.trim_end_matches(';').trim();
@@ -58,6 +79,7 @@ pub fn decode(source: &str) -> Result<Sheet, String> {
             cont.text = sg_title;
             cont.bold = true;
             cont.parent = container_stack.last().copied();
+            cont.key = sg_key.clone();
             sheet.nodes.push(cont);
             if !sg_key.is_empty() {
                 key_to_id.insert(sg_key, cid);
@@ -114,11 +136,246 @@ pub fn decode(source: &str) -> Result<Sheet, String> {
         );
     }
 
-    layout::apply(&mut sheet, dir);
+    if let Some(prior) = prior {
+        saved.merge_prior(prior);
+    }
+    if !restore_layout(&mut sheet, &saved, dir) {
+        layout::apply(&mut sheet, dir);
+    }
     Ok(sheet)
 }
 
-/// Serialize a LinkCraft `Sheet` into clean Mermaid `flowchart` syntax.
+/// Positions and routes recovered from `%% @pos` / `%% @route` lines or a prior sheet.
+#[derive(Default)]
+struct SavedLayout {
+    pos: HashMap<String, Rect>,
+    routes: Vec<(String, String, Vec<Pos2>)>,
+}
+
+impl SavedLayout {
+    fn parse_line(&mut self, line: &str) {
+        let mut parts = line.split_whitespace();
+        match parts.next() {
+            Some("@pos") => {
+                let Some(key) = parts.next() else { return };
+                let nums: Vec<f32> = parts.filter_map(parse_finite).collect();
+                if let [x, y, w, h] = nums[..] {
+                    if w > 0. && h > 0. {
+                        let r =
+                            Rect::from_min_size(pos2(x, y), vec2(w.min(10_000.), h.min(10_000.)));
+                        self.pos.insert(key.to_owned(), r);
+                    }
+                }
+            }
+            Some("@route") => {
+                let (Some(a), Some(b)) = (parts.next(), parts.next()) else {
+                    return;
+                };
+                let pts: Vec<Pos2> = parts
+                    .filter_map(|p| {
+                        let (x, y) = p.split_once(',')?;
+                        Some(pos2(parse_finite(x)?, parse_finite(y)?))
+                    })
+                    .collect();
+                if !pts.is_empty() {
+                    self.routes.push((a.to_owned(), b.to_owned(), pts));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Fill in anything the text did not specify from the diagram already on screen.
+    fn merge_prior(&mut self, prior: &Sheet) {
+        let text_routes: HashSet<(String, String)> = self
+            .routes
+            .iter()
+            .map(|(a, b, _)| (a.clone(), b.clone()))
+            .collect();
+        for n in prior.nodes.iter().filter(|n| !n.key.is_empty()) {
+            self.pos.entry(n.key.clone()).or_insert(n.rect);
+        }
+        for l in prior.links.iter().filter(|l| !l.waypoints.is_empty()) {
+            let (Some(a), Some(b)) = (prior.node(l.from), prior.node(l.to)) else {
+                continue;
+            };
+            if a.key.is_empty() || b.key.is_empty() {
+                continue;
+            }
+            let pair = (a.key.clone(), b.key.clone());
+            if !text_routes.contains(&pair) {
+                self.routes.push((pair.0, pair.1, l.waypoints.clone()));
+            }
+        }
+    }
+}
+
+fn parse_finite(s: &str) -> Option<f32> {
+    s.parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite() && v.abs() < 1_000_000.)
+}
+
+/// Apply saved positions; place unsaved nodes beside their neighbours and fit
+/// containers around their children. Returns `false` when nothing was saved,
+/// so the caller falls back to a full auto-layout.
+fn restore_layout(sheet: &mut Sheet, saved: &SavedLayout, dir: Direction) -> bool {
+    let mut fixed: HashSet<Id> = HashSet::new();
+    for n in &mut sheet.nodes {
+        if let Some(r) = saved.pos.get(&n.key).filter(|_| !n.key.is_empty()) {
+            n.rect = *r;
+            fixed.insert(n.id);
+        }
+    }
+    if fixed.is_empty() {
+        return false;
+    }
+    let restored = fixed.clone();
+
+    let parents: HashSet<Id> = sheet.nodes.iter().filter_map(|n| n.parent).collect();
+    let pending: Vec<Id> = sheet
+        .nodes
+        .iter()
+        .filter(|n| !fixed.contains(&n.id) && !parents.contains(&n.id))
+        .map(|n| n.id)
+        .collect();
+    for id in pending {
+        let rect = place_new_node(sheet, id, &fixed, dir);
+        if let Some(n) = sheet.nodes.iter_mut().find(|n| n.id == id) {
+            n.rect = rect;
+        }
+        fixed.insert(id);
+    }
+
+    fit_containers(sheet, &restored);
+
+    // Waypoints only make sense when both endpoints kept their saved positions.
+    let mut used = vec![false; saved.routes.len()];
+    let key_of: HashMap<Id, &str> = sheet.nodes.iter().map(|n| (n.id, n.key.as_str())).collect();
+    for l in &mut sheet.links {
+        if !restored.contains(&l.from) || !restored.contains(&l.to) {
+            continue;
+        }
+        let (Some(&a), Some(&b)) = (key_of.get(&l.from), key_of.get(&l.to)) else {
+            continue;
+        };
+        if let Some(i) = (0..saved.routes.len())
+            .find(|&i| !used[i] && saved.routes[i].0 == a && saved.routes[i].1 == b)
+        {
+            used[i] = true;
+            l.waypoints = saved.routes[i].2.clone();
+        }
+    }
+    true
+}
+
+fn place_new_node(sheet: &Sheet, id: Id, fixed: &HashSet<Id>, dir: Direction) -> Rect {
+    let size = sheet.node(id).map_or(vec2(156., 68.), |n| n.rect.size());
+    // Prefer the node it comes from, then the node it leads to.
+    let neighbour = sheet
+        .links
+        .iter()
+        .filter(|l| l.to == id && fixed.contains(&l.from))
+        .map(|l| (l.from, true))
+        .chain(
+            sheet
+                .links
+                .iter()
+                .filter(|l| l.from == id && fixed.contains(&l.to))
+                .map(|l| (l.to, false)),
+        )
+        .find_map(|(nid, after)| sheet.node(nid).map(|n| (n.rect, after)));
+
+    let mut r = match neighbour {
+        Some((a, after)) => {
+            let min = match (dir, after) {
+                (Direction::LeftRight, true) => {
+                    pos2(a.max.x + PLACE_GAP, a.center().y - size.y / 2.)
+                }
+                (Direction::LeftRight, false) => {
+                    pos2(a.min.x - PLACE_GAP - size.x, a.center().y - size.y / 2.)
+                }
+                (Direction::TopDown, true) => pos2(a.center().x - size.x / 2., a.max.y + PLACE_GAP),
+                (Direction::TopDown, false) => {
+                    pos2(a.center().x - size.x / 2., a.min.y - PLACE_GAP - size.y)
+                }
+            };
+            Rect::from_min_size(min, size)
+        }
+        None => {
+            let bounds = sheet
+                .nodes
+                .iter()
+                .filter(|n| fixed.contains(&n.id))
+                .fold(Rect::NOTHING, |b, n| b.union(n.rect));
+            Rect::from_min_size(pos2(bounds.min.x, bounds.max.y + PLACE_GAP), size)
+        }
+    };
+
+    // Slide along the cross axis until the new node no longer covers anything.
+    for _ in 0..256 {
+        let hit = sheet
+            .nodes
+            .iter()
+            .filter(|n| fixed.contains(&n.id) && n.id != id && !sheet.is_ancestor(n.id, id))
+            .find(|n| n.rect.expand(PLACE_GAP / 3.).intersects(r))
+            .map(|n| n.rect);
+        let Some(hit) = hit else { break };
+        r = match dir {
+            Direction::TopDown => r.translate(vec2(hit.max.x + PLACE_GAP / 2. - r.min.x, 0.)),
+            Direction::LeftRight => r.translate(vec2(0., hit.max.y + PLACE_GAP / 2. - r.min.y)),
+        };
+    }
+    Rect::from_min_size(pos2(snap(r.min.x), snap(r.min.y)), size)
+}
+
+/// Grow (or create) container rectangles so they enclose their children,
+/// deepest containers first. Saved container sizes are kept when they fit.
+fn fit_containers(sheet: &mut Sheet, restored: &HashSet<Id>) {
+    let mut containers: Vec<(usize, Id)> = sheet
+        .nodes
+        .iter()
+        .filter(|n| sheet.nodes.iter().any(|c| c.parent == Some(n.id)))
+        .map(|n| {
+            let mut depth = 0;
+            let mut cur = n.id;
+            while let Some(p) = sheet.node(cur).and_then(|c| c.parent) {
+                depth += 1;
+                cur = p;
+                if depth > 64 {
+                    break;
+                }
+            }
+            (depth, n.id)
+        })
+        .collect();
+    containers.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, cid) in containers {
+        let kids = sheet
+            .nodes
+            .iter()
+            .filter(|n| n.parent == Some(cid))
+            .fold(Rect::NOTHING, |b, n| b.union(n.rect));
+        if !kids.is_finite() {
+            continue;
+        }
+        let needed = Rect::from_min_max(kids.min - vec2(28., 52.), kids.max + vec2(28., 26.));
+        if let Some(c) = sheet.nodes.iter_mut().find(|n| n.id == cid) {
+            c.rect = if restored.contains(&cid) {
+                c.rect.union(needed)
+            } else {
+                needed
+            };
+        }
+    }
+}
+
+fn snap(v: f32) -> f32 {
+    (v / 10.0).round() * 10.0
+}
+
+/// Serialize a LinkCraft `Sheet` into clean Mermaid `flowchart` syntax,
+/// followed by `%% @pos` / `%% @route` lines that preserve the manual layout.
 pub fn encode(sheet: &Sheet) -> String {
     let mut out = String::new();
     // Infer LR vs TD from bounding box aspect ratio.
@@ -128,10 +385,7 @@ pub fn encode(sheet: &Sheet) -> String {
         Direction::TopDown => "flowchart TD\n",
     });
 
-    let mut id_to_key: HashMap<Id, String> = HashMap::new();
-    for (idx, n) in sheet.nodes.iter().enumerate() {
-        id_to_key.insert(n.id, format!("N{}", idx + 1));
-    }
+    let id_to_key = assign_keys(sheet);
 
     let mut children_by_parent: HashMap<Id, Vec<&Node>> = HashMap::new();
     let mut top_nodes: Vec<&Node> = Vec::new();
@@ -189,6 +443,101 @@ pub fn encode(sheet: &Sheet) -> String {
         }
     }
 
+    if !sheet.nodes.is_empty() {
+        out.push('\n');
+        out.push_str(LAYOUT_NOTE);
+        out.push('\n');
+        for n in &sheet.nodes {
+            let r = n.rect;
+            out.push_str(&format!(
+                "%% @pos {} {} {} {} {}\n",
+                id_to_key[&n.id],
+                fmt_num(r.min.x),
+                fmt_num(r.min.y),
+                fmt_num(r.width()),
+                fmt_num(r.height())
+            ));
+        }
+        for l in sheet.links.iter().filter(|l| !l.waypoints.is_empty()) {
+            let (Some(a), Some(b)) = (id_to_key.get(&l.from), id_to_key.get(&l.to)) else {
+                continue;
+            };
+            let pts: Vec<String> = l
+                .waypoints
+                .iter()
+                .map(|p| format!("{},{}", fmt_num(p.x), fmt_num(p.y)))
+                .collect();
+            out.push_str(&format!("%% @route {a} {b} {}\n", pts.join(" ")));
+        }
+    }
+
+    out
+}
+
+fn fmt_num(v: f32) -> String {
+    let r = (v * 10.).round() / 10.;
+    if r.fract() == 0. {
+        format!("{}", r as i64)
+    } else {
+        format!("{r:.1}")
+    }
+}
+
+const RESERVED_KEYS: &[&str] = &[
+    "end",
+    "subgraph",
+    "graph",
+    "flowchart",
+    "style",
+    "class",
+    "classdef",
+    "click",
+    "direction",
+    "linkstyle",
+    "default",
+];
+
+fn is_valid_key(k: &str) -> bool {
+    !k.is_empty()
+        && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !RESERVED_KEYS.contains(&k.to_ascii_lowercase().as_str())
+}
+
+/// Give every node a unique Mermaid key: its stored key when usable, else a
+/// slug of its label, else `N<index>`. Stable keys keep text diffs small.
+fn assign_keys(sheet: &Sheet) -> HashMap<Id, String> {
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut out = HashMap::new();
+    // Stored keys win first so they never get displaced by a slug.
+    for n in &sheet.nodes {
+        if is_valid_key(&n.key) && taken.insert(n.key.clone()) {
+            out.insert(n.id, n.key.clone());
+        }
+    }
+    for (idx, n) in sheet.nodes.iter().enumerate() {
+        if out.contains_key(&n.id) {
+            continue;
+        }
+        let slug: String = n
+            .text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .take(4)
+            .collect::<Vec<_>>()
+            .join("_");
+        let base = if is_valid_key(&slug) && !slug.starts_with(|c: char| c.is_ascii_digit()) {
+            slug
+        } else {
+            format!("N{}", idx + 1)
+        };
+        let mut key = base.clone();
+        let mut i = 2;
+        while !taken.insert(key.clone()) {
+            key = format!("{base}_{i}");
+            i += 1;
+        }
+        out.insert(n.id, key);
+    }
     out
 }
 
@@ -438,6 +787,7 @@ fn upsert_node(
     node.text = parsed_label.unwrap_or_else(|| key.clone());
     node.bold = true;
     node.parent = parent;
+    node.key = key.clone();
     sheet.nodes.push(node);
     key_to_id.insert(key, id);
     Ok(id)
@@ -629,5 +979,158 @@ flowchart LR
         let redecoded = decode(&exported).expect("re-decode nested subgraphs");
         assert_eq!(redecoded.nodes.len(), sheet.nodes.len());
         assert_eq!(redecoded.links.len(), sheet.links.len());
+    }
+
+    fn node_by_text<'a>(s: &'a Sheet, text: &str) -> &'a Node {
+        s.nodes.iter().find(|n| n.text == text).unwrap()
+    }
+
+    #[test]
+    fn manual_layout_survives_text_roundtrip() {
+        let mut sheet = decode("flowchart LR\n  A[Start] --> B[Work] --> C[Done]\n").unwrap();
+        // Simulate the user dragging B far away and bending the A->B connector.
+        let b = sheet.nodes.iter_mut().find(|n| n.text == "Work").unwrap();
+        b.rect = Rect::from_min_size(pos2(900., 420.), vec2(200., 90.));
+        let bid = b.id;
+        let link = sheet.links.iter_mut().find(|l| l.to == bid).unwrap();
+        link.waypoints = vec![pos2(500., 120.), pos2(500., 460.)];
+
+        let text = encode(&sheet);
+        assert!(
+            text.contains("A[\"Start\"]"),
+            "original keys are kept: {text}"
+        );
+        assert!(text.contains("%% @pos B 900 420 200 90"), "{text}");
+        assert!(text.contains("%% @route A B 500,120 500,460"), "{text}");
+
+        let back = decode(&text).unwrap();
+        for n in &sheet.nodes {
+            let m = node_by_text(&back, &n.text);
+            assert_eq!(m.rect, n.rect, "{} moved after round-trip", n.text);
+            assert_eq!(m.key, n.key);
+        }
+        let l = back
+            .links
+            .iter()
+            .find(|l| l.to == node_by_text(&back, "Work").id)
+            .unwrap();
+        assert_eq!(l.waypoints, vec![pos2(500., 120.), pos2(500., 460.)]);
+        // Encoding again is byte-for-byte stable.
+        assert_eq!(encode(&back), text);
+    }
+
+    #[test]
+    fn new_node_added_in_text_keeps_existing_layout() {
+        let sheet = decode("flowchart TD\n  A[Start] --> B[Review]\n  B --> C[Ship]\n").unwrap();
+        let mut text = encode(&sheet);
+        // An AI agent appends a branch without touching the layout comments.
+        text = text.replacen("    A --> B\n", "    A --> B\n    B --> D[Rework]\n", 1);
+        assert!(text.contains("D[Rework]"), "{text}");
+
+        let back = decode(&text).unwrap();
+        for label in ["Start", "Review", "Ship"] {
+            assert_eq!(
+                node_by_text(&back, label).rect,
+                node_by_text(&sheet, label).rect
+            );
+        }
+        let rework = node_by_text(&back, "Rework");
+        let review = node_by_text(&back, "Review");
+        assert!(
+            rework.rect.min.y > review.rect.max.y,
+            "placed after its source (TD)"
+        );
+        assert!(
+            validate_sheet(&back).overlapping_pairs.is_empty(),
+            "new node must not cover existing ones"
+        );
+    }
+
+    #[test]
+    fn live_sync_uses_prior_positions_without_layout_comments() {
+        let mut prior = decode("flowchart LR\n  A[One] --> B[Two]\n").unwrap();
+        let a = prior.nodes.iter_mut().find(|n| n.key == "A").unwrap();
+        a.rect = a.rect.translate(vec2(0., 300.));
+        let moved = a.rect;
+
+        let next = decode_with_prior(
+            "flowchart LR\n  A[One renamed] --> B[Two]\n  B --> C[Three]\n",
+            Some(&prior),
+        )
+        .unwrap();
+        assert_eq!(node_by_text(&next, "One renamed").rect, moved);
+        assert_eq!(
+            node_by_text(&next, "Two").rect,
+            node_by_text(&prior, "Two").rect
+        );
+        assert!(validate_sheet(&next).overlapping_pairs.is_empty());
+    }
+
+    #[test]
+    fn subgraph_grows_around_restored_children() {
+        let src = "flowchart LR\n  subgraph Core[\"Core\"]\n    A[Api]\n    W[Worker]\n  end\n  A --> W\n";
+        let mut sheet = decode(src).unwrap();
+        let w = sheet.nodes.iter_mut().find(|n| n.key == "W").unwrap();
+        w.rect = w.rect.translate(vec2(400., 0.));
+        let back = decode(&encode(&sheet)).unwrap();
+        let core = back.nodes.iter().find(|n| n.key == "Core").unwrap();
+        for k in ["A", "W"] {
+            let kid = back.nodes.iter().find(|n| n.key == k).unwrap();
+            assert!(
+                core.rect.contains_rect(kid.rect),
+                "{k} escaped its container"
+            );
+        }
+    }
+
+    #[test]
+    fn generated_keys_are_unique_valid_and_readable() {
+        let mut s = Sheet::blank("Keys");
+        for (i, label) in [
+            "API Gateway",
+            "API Gateway",
+            "end",
+            "Đăng nhập",
+            "2nd step",
+            "",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut n = Node::new(s.next(), Kind::Process, pos2(200. * i as f32, 0.), 1);
+            n.text = (*label).into();
+            s.nodes.push(n);
+        }
+        let keys = assign_keys(&s);
+        let vals: HashSet<&String> = keys.values().collect();
+        assert_eq!(vals.len(), s.nodes.len(), "keys must be unique: {keys:?}");
+        assert!(vals.contains(&"API_Gateway".to_string()));
+        assert!(vals.contains(&"API_Gateway_2".to_string()));
+        assert!(keys.values().all(|k| is_valid_key(k)), "{keys:?}");
+        // The reserved word `end` must never become a node key.
+        assert!(!vals.contains(&"end".to_string()));
+        assert!(decode(&encode(&s)).is_ok());
+    }
+
+    #[test]
+    fn keys_survive_drawio_save_and_reload() {
+        let sheet = decode("flowchart LR\n  Gateway[GW] --> Db[(Store)]\n").unwrap();
+        let xml = crate::drawio::encode(std::slice::from_ref(&sheet));
+        let loaded = crate::drawio::decode(&xml).unwrap();
+        let keys: HashSet<String> = loaded.pages[0]
+            .nodes
+            .iter()
+            .map(|n| n.key.clone())
+            .collect();
+        assert!(keys.contains("Gateway") && keys.contains("Db"), "{keys:?}");
+        assert!(encode(&loaded.pages[0]).contains("Gateway --> Db"));
+    }
+
+    #[test]
+    fn malformed_layout_comments_are_ignored() {
+        let src = "flowchart TD\n  A --> B\n%% @pos A nan 1 2 3\n%% @pos B 1 2\n%% @pos\n%% @route A\n%% @route A B x,y\n%% @pos A 1e30 0 10 10\n";
+        let sheet = decode(src).unwrap();
+        assert_eq!(sheet.nodes.len(), 2);
+        assert!(validate_sheet(&sheet).overlapping_pairs.is_empty());
     }
 }
