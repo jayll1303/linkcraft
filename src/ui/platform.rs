@@ -41,7 +41,11 @@ impl WebFileInbox {
 }
 
 pub fn alert(title: &str, body: &str) {
-    #[cfg(not(target_arch = "wasm32"))]
+    // Unit tests drive the editor off the main thread with no user to dismiss a
+    // modal; macOS panics and Windows blocks if a native dialog is opened there.
+    #[cfg(test)]
+    let _ = (title, body);
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     {
         rfd::MessageDialog::new()
             .set_title(title)

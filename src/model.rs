@@ -248,6 +248,9 @@ pub struct Node {
     pub bold: bool,
     pub width: f32,
     pub label_below: bool,
+    /// Stable textual identifier (e.g. the Mermaid node key) used to match nodes
+    /// across text round-trips. Empty when the node has no external name.
+    pub key: String,
 }
 impl Node {
     pub fn new(id: Id, kind: Kind, pos: Pos2, color: usize) -> Self {
@@ -265,6 +268,7 @@ impl Node {
             bold: false,
             width: 1.6,
             label_below: false,
+            key: String::new(),
         }
     }
     pub fn text_anchor(&self) -> Pos2 {

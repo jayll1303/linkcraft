@@ -870,7 +870,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "from_mermaid",
-            "Create a laid-out .drawio diagram directly from Mermaid flowchart/graph syntax (with subgraph containers and automatic non-overlapping layout).",
+            "Create or update a laid-out .drawio diagram from Mermaid flowchart/graph syntax (with subgraph containers). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout.",
             obj([
                 ("path", str_prop("Output .drawio file path")),
                 ("mermaid", str_prop("Mermaid flowchart or graph source text")),
@@ -881,7 +881,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid flowchart syntax.",
+            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid flowchart syntax. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
@@ -1117,7 +1117,16 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("mermaid")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'mermaid'")?;
-            let mut sheet = mermaid::decode(src)?;
+            // Re-importing onto an existing diagram keeps nodes the user already arranged,
+            // unless the caller explicitly asks for a fresh layout via `direction`.
+            let prior = if args.get("direction").is_none() {
+                load_any(Path::new(path))
+                    .ok()
+                    .and_then(|pages| pages.into_iter().next())
+            } else {
+                None
+            };
+            let mut sheet = mermaid::decode_with_prior(src, prior.as_ref())?;
             if let Some(name) = args.get("page_name").and_then(Json::as_str) {
                 if !name.trim().is_empty() {
                     sheet.name = name.trim().to_owned();
