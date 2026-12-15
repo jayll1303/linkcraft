@@ -5,7 +5,7 @@
 <h1 align="center">LinkCraft</h1>
 
 <p align="center">
-  <strong>Native, local-first diagram &amp; flowchart editor written in pure Rust (<code>eframe</code> / <code>egui</code>).</strong>
+  <strong>Lightweight, native pure-Rust <code>.drawio</code>-first &amp; AI-native diagram editor (<code>eframe</code> / <code>egui</code>).</strong>
 </p>
 
 <p align="center">
@@ -14,22 +14,27 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/architecture.jpg" alt="LinkCraft editing a System Architecture diagram with containers, cloud, databases, and orthogonal connectors" width="900">
+  <img src="docs/screenshots/architecture.jpg" alt="LinkCraft Fluent 365 UI editing a System Architecture diagram with containers, cloud, databases, and orthogonal connectors" width="900">
 </p>
 
-LinkCraft is designed as an open-source replacement for Microsoft Visio and draw.io, built as a candidate contribution to the [ArtCraft](https://getartcraft.com/) (`storytold`) creative tool suite. It runs natively on Linux, macOS, and Windows—and directly in your browser via WebAssembly at **[jayll1303.github.io/linkcraft](https://jayll1303.github.io/linkcraft/)**—with zero Electron/webview overhead, no account requirement, and native `.drawio` compatibility.
+LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K LOC pure Rust, single binary for GUI + CLI + MCP) built as a candidate contribution to the [ArtCraft](https://getartcraft.com/) (`storytold`) creative tool suite. It replaces ~300 MB Electron diagram apps with a crisp Fluent 365 native UI, **native `.drawio` XML** as its first-class format, **2-way Mermaid + hierarchical Auto-Layout**, **Live Reload for AI coding agents**, and zero-dependency Visio `.vsdx`/`.vdx` import—running locally on Linux, macOS, Windows, and in any browser via WebAssembly at **[jayll1303.github.io/linkcraft](https://jayll1303.github.io/linkcraft/)**.
 
 ## Features
 
-- **Visio-style Ribbon UI**: `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon, formatting pane, and built-in **Starter Templates** (`System Architecture`, `Approval Flowchart`, `Swimlane Process`).
+- **2-Way Mermaid & Hierarchical Auto-Layout**: Paste or edit Mermaid `flowchart`/`graph` code (including `subgraph` containers) in the docked `Ctrl+M` panel (`Insert > Mermaid`), import with automatic cycle-safe hierarchical layout (`Top-Down` / `Left-Right` in `Design > Auto Layout`), or export any diagram back to Mermaid (`.mmd` / `Copy Mermaid`).
+- **Live Reload for AI & Code Workflows**: Open any `.drawio`, `.mmd`, `.vsdx`, or `.vdx` file and watch LinkCraft auto-reload on the fly (`● Live` in the status bar, toggleable in `View > Live Reload`) whenever an external tool (Claude Code, Cursor, Codex, or `linkcraft mcp`) edits the file on disk—while safely protecting unsaved local edits with a one-click `Disk changed · Reload` prompt.
+- **Fluent 365 Ribbon UI**: Clean `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon, floating card chrome, live shape dimension readout, formatting pane, and built-in **Starter Templates** (`System Architecture`, `Approval Flowchart`, `Swimlane Process`).
 - **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases, AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, **first-class Groups & Containers** (`Ctrl+G` / `Ctrl+Shift+G` with relative child movement and drag-to-container auto-parenting), and **smart alignment & equal-spacing guides** while dragging.
-- **Native Desktop + Browser (WebAssembly)**: Compiles to `wasm32-unknown-unknown` via Trunk with full client-side `.drawio`/`.vsdx`/`.vdx`/`.mmd` file opening and `.drawio`/Mermaid/SVG/PNG/PDF downloads—no backend server required.
-- **2-Way Mermaid & Hierarchical Auto-Layout**: Paste or edit Mermaid `flowchart`/`graph` code (including `subgraph` containers) via `Ctrl+M` (`Insert > Mermaid`), import with automatic cycle-safe hierarchical layout (`Top-Down` / `Left-Right` in `Design > Auto Layout`), or export any diagram back to Mermaid (`.mmd` / `Copy Mermaid`).
+- **Native Desktop + Browser (WebAssembly)**: Compiles to `wasm32-unknown-unknown` via Trunk (~4.8 MB) with full client-side `.drawio`/`.vsdx`/`.vdx`/`.mmd` file opening and `.drawio`/Mermaid/SVG/PNG/PDF downloads—no backend server required.
 - **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG`, `Copy PNG`, and `Copy Mermaid`.
 - **Native `.drawio` + Visio `.vsdx` & Legacy `.vdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) drawings; saves clean `.drawio` XML.
 - **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, PDF 1.4, or Mermaid (`.mmd`) with automatic embedded font fallback for headless environments.
 - **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 12 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`) plus `linkcraft inspect`, `linkcraft export`, and `linkcraft layout`.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
+
+<p align="center">
+  <img src="docs/screenshots/mermaid.jpg" alt="LinkCraft 2-way Mermaid Code to Diagram panel with Auto-Layout and Live Reload indicator" width="900">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/flowchart.jpg" alt="LinkCraft editing an Approval Flowchart with decision branching and rework loop" width="900">

@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "linkcraft"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "console_error_panic_hook",

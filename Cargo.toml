@@ -1,8 +1,8 @@
 [package]
 name = "linkcraft"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "A native, cross-platform diagram and flowchart editor for draw.io and Visio workflows"
+description = "Lightweight native Rust .drawio-first diagram editor with 2-way Mermaid, Auto-Layout, and AI/MCP Live Reload"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jayll1303/linkcraft"
 homepage = "https://getartcraft.com/"

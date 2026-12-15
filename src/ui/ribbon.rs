@@ -1162,5 +1162,28 @@ impl Editor {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let b = bar.group(ui, 88., "Live Sync");
+            if command(
+                ui,
+                area(b, 0., 0., 86., 56.),
+                Icon::Redo,
+                "Live Reload",
+                "Auto-reload open file when modified externally (AI / MCP)",
+                self.live_reload,
+                true,
+            )
+            .clicked()
+            {
+                self.live_reload = !self.live_reload;
+                if self.live_reload {
+                    self.watch_last_check = 0.;
+                    self.hint(ui.ctx(), "Live Reload enabled");
+                } else {
+                    self.hint(ui.ctx(), "Live Reload paused");
+                }
+            }
+        }
     }
 }

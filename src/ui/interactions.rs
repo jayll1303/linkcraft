@@ -637,3 +637,64 @@ fn visio_right_click_context_menus_work_for_shape_link_canvas_and_page_tab() {
     assert_eq!(w.e.book.active, 1);
     assert!(w.e.context_menu.is_none());
 }
+
+#[test]
+fn live_reload_tracks_external_edits_and_protects_dirty_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ai_flow.drawio");
+    let mut s1 = Sheet::blank("Page 1");
+    s1.nodes
+        .push(Node::new(2, Kind::Process, pos2(120., 120.), 1));
+    s1.nodes[0].text = "Initial Node".into();
+    drawio::write(&path, drawio::encode(&[s1]).as_bytes()).unwrap();
+
+    let mut w = Window::new(1200., 750.);
+    w.e.open(path.clone());
+    assert_eq!(w.e.watch_file.as_deref(), Some(path.as_path()));
+    assert_eq!(w.e.sheet().nodes.len(), 1);
+    assert_eq!(w.e.sheet().nodes[0].text, "Initial Node");
+    assert!(!w.e.dirty());
+
+    // Simulate an AI agent updating the file on disk while the editor is clean.
+    let mut s2 = Sheet::blank("Page 1");
+    s2.nodes
+        .push(Node::new(2, Kind::Process, pos2(120., 120.), 1));
+    s2.nodes[0].text = "AI Updated Node".into();
+    s2.nodes
+        .push(Node::new(3, Kind::Store, pos2(340., 120.), 2));
+    s2.nodes[1].text = "Vector DB".into();
+    drawio::write(&path, drawio::encode(&[s2]).as_bytes()).unwrap();
+
+    // Advance virtual clock beyond the 0.45s poll interval and poll.
+    w.time += 1.0;
+    w.frame(vec![]);
+    w.e.poll_live_reload(&w.ctx);
+    assert_eq!(w.e.sheet().nodes.len(), 2);
+    assert_eq!(w.e.sheet().nodes[0].text, "AI Updated Node");
+    assert_eq!(w.e.sheet().nodes[1].text, "Vector DB");
+    assert!(!w.e.external_change);
+
+    // Make a local unsaved edit, then have the AI update disk again: must NOT clobber user work.
+    w.e.insert(Kind::Decision, pos2(520., 120.));
+    assert!(w.e.dirty());
+    assert_eq!(w.e.sheet().nodes.len(), 3);
+
+    let mut s3 = Sheet::blank("Page 1");
+    s3.nodes
+        .push(Node::new(2, Kind::Cloud, pos2(180., 180.), 3));
+    s3.nodes[0].text = "External Third Version".into();
+    drawio::write(&path, drawio::encode(&[s3]).as_bytes()).unwrap();
+
+    w.time += 1.0;
+    w.frame(vec![]);
+    w.e.poll_live_reload(&w.ctx);
+    assert!(w.e.external_change);
+    assert_eq!(w.e.sheet().nodes.len(), 3);
+
+    // Explicit reload applies the external version and clears external_change.
+    assert!(w.e.reload_from_disk(&w.ctx, false));
+    assert!(!w.e.external_change);
+    assert!(!w.e.dirty());
+    assert_eq!(w.e.sheet().nodes.len(), 1);
+    assert_eq!(w.e.sheet().nodes[0].text, "External Third Version");
+}

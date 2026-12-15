@@ -65,6 +65,19 @@ enum Snapshot {
     Sheet { page: usize, sheet: Sheet },
     Book(Book),
 }
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    std::fs::metadata(path).ok().map(|m| FileStamp {
+        modified: m.modified().ok(),
+        len: m.len(),
+    })
+}
 struct Editor {
     book: Book,
     saved: Vec<Sheet>,
@@ -111,6 +124,16 @@ struct Editor {
     follow_page: bool,
     elbow: bool,
     context_menu: Option<ContextMenu>,
+    #[cfg(not(target_arch = "wasm32"))]
+    live_reload: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    watch_file: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    watch_stamp: Option<FileStamp>,
+    #[cfg(not(target_arch = "wasm32"))]
+    watch_last_check: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    external_change: bool,
     #[cfg(target_arch = "wasm32")]
     web_inbox: platform::WebFileInbox,
 }
@@ -175,6 +198,16 @@ impl Editor {
             follow_page: true,
             elbow: true,
             context_menu: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            live_reload: true,
+            #[cfg(not(target_arch = "wasm32"))]
+            watch_file: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            watch_stamp: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            watch_last_check: 0.,
+            #[cfg(not(target_arch = "wasm32"))]
+            external_change: false,
             #[cfg(target_arch = "wasm32")]
             web_inbox: platform::WebFileInbox::default(),
         }
@@ -654,6 +687,13 @@ impl Editor {
     }
     fn replace(&mut self, pages: Vec<Sheet>, name: &str, file: Option<PathBuf>) {
         self.reset_view();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.watch_stamp = file.as_deref().and_then(file_stamp);
+            self.watch_file = file.clone();
+            self.watch_last_check = 0.;
+            self.external_change = false;
+        }
         self.file = file;
         self.name = name.into();
         self.book = Book {
@@ -773,6 +813,8 @@ impl Editor {
         if !self.allow_discard() {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let watch = file.clone();
         if doc.imported {
             let extra = if doc.skipped == 0 {
                 String::new()
@@ -783,18 +825,23 @@ impl Editor {
             name.push_str(" - copy");
         }
         self.replace(doc.pages, &name, (!doc.imported).then_some(file).flatten());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = watch {
+            self.watch_stamp = file_stamp(&path);
+            self.watch_file = Some(path);
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn open(&mut self, p: PathBuf) {
+    fn load_path(p: &Path) -> Result<drawio::Loaded, String> {
         let ext = p
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        let doc = match ext.as_str() {
-            "vsdx" => vsdx::load(&p),
-            "vdx" => vsdx::load_vdx(&p),
-            "mmd" | "mermaid" => std::fs::read_to_string(&p)
+        match ext.as_str() {
+            "vsdx" => vsdx::load(p),
+            "vdx" => vsdx::load_vdx(p),
+            "mmd" | "mermaid" => std::fs::read_to_string(p)
                 .map_err(|e| e.to_string())
                 .and_then(|s| mermaid::decode(&s))
                 .map(|sheet| drawio::Loaded {
@@ -802,9 +849,12 @@ impl Editor {
                     imported: true,
                     skipped: 0,
                 }),
-            _ => drawio::load(&p),
-        };
-        let doc = match doc {
+            _ => drawio::load(p),
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open(&mut self, p: PathBuf) {
+        let doc = match Self::load_path(&p) {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
@@ -813,6 +863,75 @@ impl Editor {
         };
         let name = stem(&p);
         self.apply_loaded(doc, name, Some(p));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reload_from_disk(&mut self, ctx: &Context, silent_on_err: bool) -> bool {
+        let Some(path) = self.watch_file.clone() else {
+            return false;
+        };
+        let stamp = file_stamp(&path);
+        match Self::load_path(&path) {
+            Ok(doc) => {
+                let active = self.book.active.min(doc.pages.len().saturating_sub(1));
+                let was_empty = self.sheet().nodes.is_empty();
+                self.cancel();
+                self.book = Book {
+                    pages: doc.pages.clone(),
+                    active,
+                };
+                self.saved = doc.pages;
+                let sheet = &self.book.pages[self.book.active];
+                self.selected
+                    .retain(|id| sheet.node(*id).is_some() || sheet.link(*id).is_some());
+                self.watch_stamp = stamp;
+                self.external_change = false;
+                if was_empty {
+                    self.fit = true;
+                }
+                if self.mermaid_open {
+                    self.mermaid_text = mermaid::encode(self.sheet());
+                    self.mermaid_error = None;
+                }
+                self.hint(ctx, "Live reloaded from disk");
+                true
+            }
+            Err(e) => {
+                if !silent_on_err {
+                    message("Couldn't reload diagram", e);
+                }
+                false
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_live_reload(&mut self, ctx: &Context) {
+        if !self.live_reload {
+            return;
+        }
+        let Some(path) = self.watch_file.as_ref() else {
+            return;
+        };
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        let now = ctx.input(|i| i.time);
+        if self.watch_last_check > 0.
+            && now >= self.watch_last_check
+            && now - self.watch_last_check < 0.45
+        {
+            return;
+        }
+        self.watch_last_check = now;
+        let Some(stamp) = file_stamp(path) else {
+            return;
+        };
+        if Some(stamp) == self.watch_stamp {
+            return;
+        }
+        if !self.dirty() && self.edit.is_none() && matches!(self.gesture, Gesture::Idle) {
+            let _ = self.reload_from_disk(ctx, true);
+        } else {
+            self.watch_stamp = Some(stamp);
+            self.external_change = true;
+        }
     }
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn open_bytes(&mut self, filename: &str, bytes: &[u8]) {
@@ -882,6 +1001,9 @@ impl Editor {
             }
             self.saved = self.book.pages.clone();
             self.name = stem(&path);
+            self.watch_stamp = file_stamp(&path);
+            self.watch_file = Some(path.clone());
+            self.external_change = false;
             self.file = Some(path);
             true
         }
@@ -1130,6 +1252,8 @@ impl eframe::App for Editor {
         {
             self.open(path)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_live_reload(ctx);
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(pending) = self.web_inbox.take_next() {

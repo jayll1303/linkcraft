@@ -127,6 +127,62 @@ impl Editor {
                         );
                         ui.add_space(7.);
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(watched) = self.watch_file.clone() {
+                        let fname = watched
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        if self.external_change {
+                            if ui
+                                .add(
+                                    Button::new(rich(
+                                        "Disk changed · Reload",
+                                        11.5,
+                                        true,
+                                        WHITE,
+                                    ))
+                                    .fill(rgb(ACC))
+                                    .corner_radius(3.),
+                                )
+                                .on_hover_text(format!(
+                                    "{fname} changed on disk while you have unsaved edits. Click to reload."
+                                ))
+                                .clicked()
+                            {
+                                let _ = self.reload_from_disk(ctx, false);
+                            }
+                        } else {
+                            let (color, label) = if self.live_reload {
+                                (0x168648, "● Live")
+                            } else {
+                                (MUTED, "○ Live off")
+                            };
+                            let resp = ui
+                                .add(
+                                    Button::new(
+                                        RichText::new(label)
+                                            .font(font(11.5, self.live_reload))
+                                            .color(rgb(color)),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text(format!(
+                                    "Watching {fname} for external AI/MCP edits. Click to toggle."
+                                ));
+                            if resp.clicked() {
+                                self.live_reload = !self.live_reload;
+                                self.watch_last_check = 0.;
+                            }
+                        }
+                        ui.painter().vline(
+                            ui.cursor().left() + 3.,
+                            ui.max_rect().top() + 5. ..=ui.max_rect().bottom() - 5.,
+                            Stroke::new(1_f32, rgb(BORDER)),
+                        );
+                        ui.add_space(7.);
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if action(ui, Icon::Fit, "", "Fit page to current window   F", false, true)
                         {
