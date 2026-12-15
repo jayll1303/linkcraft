@@ -1,0 +1,27 @@
+---
+title: Order example
+---
+erDiagram
+    %% customers place orders
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    CUSTOMER }|..|{ DELIVERY-ADDRESS : uses
+    CUSTOMER {
+        string name
+        string custNumber PK "unique id"
+        string sector
+    }
+    ORDER {
+        int orderNumber PK
+        string deliveryAddress FK "ref, see address"
+    }
+    LINE-ITEM {
+        string productCode PK, FK
+        int quantity
+        decimal(10,2) pricePerUnit
+    }
+    p[Person] {
+        string firstName
+    }
+    CAR 1 to zero or more NAMED-DRIVER : allows
+    p }o..o| CAR : "drives sometimes"

@@ -1,5 +1,5 @@
 use crate::{drawio::escape, model::*};
-use eframe::egui::{Pos2, Rect};
+use eframe::egui::{pos2, Pos2, Rect};
 use resvg::{tiny_skia, usvg};
 use std::{collections::HashMap, fmt::Write, path::PathBuf};
 
@@ -93,6 +93,37 @@ pub struct Decor {
     pub legend: Vec<(u32, String)>,
 }
 
+/// Class / entity with members: dividers, centred title, left-aligned members.
+fn draw_class(s: &mut String, n: &Node, cl: &ClassLayout) {
+    for y in &cl.dividers {
+        writeln!(
+            s,
+            r##"<line x1="{}" y1="{y}" x2="{}" y2="{y}" stroke="#{:06x}" stroke-width="{}"/>"##,
+            n.rect.min.x, n.rect.max.x, n.stroke, n.width
+        )
+        .unwrap();
+    }
+    let title_mid = pos2(n.rect.center().x, n.rect.min.y + cl.header_h * 0.5);
+    text(s, title_mid, &cl.title, n.size, true, n.ink);
+    let x = n.rect.min.x + 10.;
+    let mut y = n.rect.min.y + cl.header_h + 4. + cl.line_h * 0.75;
+    for (i, group) in [&cl.attrs, &cl.methods].iter().enumerate() {
+        if i == 1 {
+            y = cl.dividers.get(1).copied().unwrap_or(y) + 4. + cl.line_h * 0.75;
+        }
+        for line in group.iter() {
+            writeln!(
+                s,
+                r##"<text x="{x}" y="{y}" font-size="{}" fill="#{:06x}">{}</text>"##,
+                n.size * 0.9,
+                n.ink,
+                escape(line)
+            )
+            .unwrap();
+            y += cl.line_h;
+        }
+    }
+}
 pub fn svg(page: &Sheet) -> Result<String, String> {
     svg_decorated(page, &Decor::default())
 }
@@ -188,7 +219,12 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
                 extra
             )
             .unwrap();
-            for pts in n.kind.details(n.rect) {
+            for pts in n
+                .kind
+                .details(n.rect)
+                .into_iter()
+                .filter(|_| class_layout(n).is_none())
+            {
                 writeln!(
                     s,
                     r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}"{}/>"##,
@@ -203,6 +239,10 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
                 )
                 .unwrap();
             }
+        }
+        if let Some(cl) = class_layout(n) {
+            draw_class(s, n, &cl);
+            return;
         }
         let ls = lines(n);
         let at = if n.label_below {
@@ -252,23 +292,53 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
         )
         .unwrap();
         let e = &Link { color, ..e.clone() };
-        if e.start_arrow {
-            writeln!(
-                s,
-                r##"<polygon fill="#{:06x}" points="{}"/>"##,
-                e.color,
-                points(&start_head(&pts))
-            )
-            .unwrap();
-        }
-        if e.arrow {
-            writeln!(
-                s,
-                r##"<polygon fill="#{:06x}" points="{}"/>"##,
-                e.color,
-                points(&head(&pts))
-            )
-            .unwrap();
+        let n = pts.len();
+        let ends = [(pts[0], pts[1]), (pts[n - 1], pts[n - 2])];
+        for (i, &(tip, from)) in ends.iter().enumerate() {
+            let on = if i == 0 { e.start_arrow } else { e.arrow };
+            if e.heads[i] == Head::Auto {
+                if on {
+                    let tri = if i == 0 { start_head(&pts) } else { head(&pts) };
+                    writeln!(
+                        s,
+                        r##"<polygon fill="#{:06x}" points="{}"/>"##,
+                        e.color,
+                        points(&tri)
+                    )
+                    .unwrap();
+                }
+            } else {
+                for part in head_marks(e.heads[i], tip, from) {
+                    let fill = match part.fill {
+                        Some(true) => format!("#{:06x}", e.color),
+                        Some(false) => "#ffffff".into(),
+                        None => "none".into(),
+                    };
+                    writeln!(
+                        s,
+                        r##"<{} points="{}" fill="{}" stroke="#{:06x}" stroke-width="{}"/>"##,
+                        if part.closed { "polygon" } else { "polyline" },
+                        points(&part.pts),
+                        fill,
+                        e.color,
+                        e.width
+                    )
+                    .unwrap();
+                }
+            }
+            let label = e.end_labels[i].trim();
+            if !label.is_empty() {
+                let at = end_label_at(tip, from);
+                writeln!(
+                    s,
+                    r##"<text x="{}" y="{}" font-size="12" text-anchor="middle" fill="#{:06x}">{}</text>"##,
+                    at.x,
+                    at.y + 4.,
+                    e.color,
+                    escape(label)
+                )
+                .unwrap();
+            }
         }
     }
     for (r, lines) in labels {

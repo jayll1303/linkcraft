@@ -983,16 +983,57 @@ impl Editor {
                     painter.extend(Shape::dashed_line(&edge, sel_stroke, 4., 3.));
                 }
             }
-            if n.kind != Kind::Text {
-                draw_shape(
-                    &painter,
-                    n.kind,
-                    rect,
+            let class = class_layout(n);
+            let node_stroke = Stroke::new((n.width * z).max(0.8), rgb(n.stroke));
+            if let Some(cl) = &class {
+                // Members fill the box, so draw the outline and our own dividers.
+                painter.add(Shape::convex_polygon(
+                    n.kind.outline(rect),
                     rgb(n.fill),
-                    Stroke::new((n.width * z).max(0.8), rgb(n.stroke)),
-                );
+                    node_stroke,
+                ));
+                for y in &cl.dividers {
+                    let y = to_screen(pos2(0., *y)).y;
+                    painter.line_segment([pos2(rect.min.x, y), pos2(rect.max.x, y)], node_stroke);
+                }
+            } else if n.kind != Kind::Text {
+                draw_shape(&painter, n.kind, rect, rgb(n.fill), node_stroke);
             }
-            if edit_id != Some(n.id) {
+            if let (Some(cl), true) = (&class, edit_id != Some(n.id)) {
+                painter.text(
+                    pos2(rect.center().x, rect.min.y + cl.header_h * 0.5 * z),
+                    Align2::CENTER_CENTER,
+                    cl.title.join("\n"),
+                    font(n.size * z, true),
+                    rgb(n.ink),
+                );
+                let x = rect.min.x + 10. * z;
+                let member = font(n.size * 0.9 * z, false);
+                let mut y = rect.min.y + (cl.header_h + 4.) * z;
+                for line in &cl.attrs {
+                    painter.text(
+                        pos2(x, y),
+                        Align2::LEFT_TOP,
+                        line,
+                        member.clone(),
+                        rgb(n.ink),
+                    );
+                    y += cl.line_h * z;
+                }
+                if let Some(d) = cl.dividers.get(1) {
+                    y = to_screen(pos2(0., *d)).y + 4. * z;
+                }
+                for line in &cl.methods {
+                    painter.text(
+                        pos2(x, y),
+                        Align2::LEFT_TOP,
+                        line,
+                        member.clone(),
+                        rgb(n.ink),
+                    );
+                    y += cl.line_h * z;
+                }
+            } else if edit_id != Some(n.id) {
                 let text = text_cache.formatted_for(n);
                 let (at, align) = if n.label_below {
                     (
@@ -1077,19 +1118,46 @@ impl Editor {
             } else {
                 painter.add(Shape::line(pts, stroke));
             }
-            if edge.start_arrow {
-                painter.add(Shape::convex_polygon(
-                    start_head(path).iter().map(|p| to_screen(*p)).collect(),
-                    c,
-                    Stroke::NONE,
-                ));
-            }
-            if edge.arrow {
-                painter.add(Shape::convex_polygon(
-                    head(path).iter().map(|p| to_screen(*p)).collect(),
-                    c,
-                    Stroke::NONE,
-                ));
+            let last = path.len() - 1;
+            for (i, (tip, from)) in [(path[0], path[1]), (path[last], path[last - 1])]
+                .into_iter()
+                .enumerate()
+            {
+                let on = if i == 0 { edge.start_arrow } else { edge.arrow };
+                if edge.heads[i] == Head::Auto {
+                    if on {
+                        let tri = if i == 0 { start_head(path) } else { head(path) };
+                        painter.add(Shape::convex_polygon(
+                            tri.iter().map(|p| to_screen(*p)).collect(),
+                            c,
+                            Stroke::NONE,
+                        ));
+                    }
+                } else {
+                    let line = Stroke::new((edge.width * z).max(1.), c);
+                    for part in head_marks(edge.heads[i], tip, from) {
+                        let pts: Vec<Pos2> = part.pts.iter().map(|p| to_screen(*p)).collect();
+                        match part.fill {
+                            Some(filled) => {
+                                let fill = if filled { c } else { Color32::WHITE };
+                                painter.add(Shape::convex_polygon(pts, fill, line));
+                            }
+                            None => {
+                                painter.add(Shape::line(pts, line));
+                            }
+                        }
+                    }
+                }
+                let label = edge.end_labels[i].trim();
+                if !label.is_empty() {
+                    painter.text(
+                        to_screen(end_label_at(tip, from)),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font(12. * z, false),
+                        c,
+                    );
+                }
             }
             if !edge.text.is_empty() && edit_id != Some(edge.id) {
                 let at = to_screen(midpoint(path));

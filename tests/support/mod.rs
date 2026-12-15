@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use eframe::egui::{pos2, vec2, Pos2, Rect};
-use linkcraft::model::{Id, Kind, Link, Node, Sheet, KINDS};
+use linkcraft::model::{Head, Id, Kind, Link, Node, Sheet, HEADS, KINDS};
 use proptest::prelude::*;
 
 /// Container margins `mermaid::decode` keeps around children (left/top, right/bottom).
@@ -220,4 +220,232 @@ pub fn pts_close(a: &[Pos2], b: &[Pos2]) -> bool {
         && a.iter()
             .zip(b)
             .all(|(p, q)| close(p.x, q.x) && close(p.y, q.y))
+}
+
+/// Link ends for `.drawio` round-trips: any marker and short multiplicity text,
+/// including the `,` / `%` / `;` that the style attribute has to escape.
+pub fn link_end() -> impl Strategy<Value = (Head, String)> {
+    (
+        prop::sample::select(HEADS.to_vec()),
+        prop_oneof![
+            3 => Just(String::new()),
+            1 => Just("1".to_string()),
+            1 => Just("0..*".to_string()),
+            1 => Just("a,b;c=50%".to_string()),
+            1 => "[a-z0-9*.]{1,4}",
+        ],
+    )
+}
+
+/// One-line titles for class / entity boxes (no line breaks, no `<<`).
+pub fn title() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => "[A-Za-z0-9 ]{1,10}",
+        1 => Just("Đăng ký".to_string()),
+        1 => Just("\"quoted\" name".to_string()),
+        1 => Just("50%% off".to_string()),
+        1 => Just("ünïcödé 日本 🚀".to_string()),
+        1 => Just("(paren) [sq]".to_string()),
+        1 => Just(String::new()),
+    ]
+}
+
+fn er_attribute() -> impl Strategy<Value = String> {
+    (
+        "[a-z][a-zA-Z0-9_]{0,6}",
+        prop::sample::select(vec!["string", "int", "uuid", "decimal(10,2)", "string[]"]),
+        prop::sample::select(vec!["", " PK", " FK", " UK", " PK, FK"]),
+        prop_oneof![2 => Just(String::new()), 1 => "[a-zA-Z0-9 ,.]{1,10}".prop_map(|c| format!(" \"{c}\""))],
+    )
+        .prop_map(|(name, ty, keys, comment)| format!("{name}: {ty}{keys}{comment}"))
+}
+
+fn rect() -> impl Strategy<Value = Rect> {
+    (
+        tenth(-1500, 1500),
+        tenth(-1500, 1500),
+        tenth(40, 400),
+        tenth(30, 300),
+    )
+        .prop_map(|(x, y, w, h)| Rect::from_min_size(pos2(x, y), vec2(w, h)))
+}
+
+/// Random relation endpoints (never a self-loop) over `count` nodes.
+fn pairs(count: usize, raw: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    raw.iter()
+        .filter(|_| count > 1)
+        .map(|&(a, b)| {
+            let a = a % count;
+            let b = if b % count == a {
+                (a + 1) % count
+            } else {
+                b % count
+            };
+            (a, b)
+        })
+        .collect()
+}
+
+/// A valid `erDiagram` sheet: entity boxes with attribute lines, linked by
+/// crow's-foot relationships.
+pub fn er_sheet() -> impl Strategy<Value = Sheet> {
+    let entity = (
+        "[A-Z][A-Z0-9]{0,3}(-[A-Z0-9]{1,3})?",
+        prop_oneof![2 => Just(None), 1 => title().prop_map(Some)],
+        prop::collection::vec(er_attribute(), 0..5),
+        rect(),
+    );
+    let card = prop::sample::select(vec![
+        Head::One,
+        Head::ZeroOrOne,
+        Head::OneOrMany,
+        Head::ZeroOrMany,
+    ]);
+    let rel = (
+        (any::<usize>(), any::<usize>()),
+        card.clone(),
+        card,
+        any::<bool>(),
+        "[a-z0-9 ]{0,10}",
+    );
+    (
+        prop::collection::vec(entity, 1..=12),
+        prop::collection::vec(rel, 0..=16),
+    )
+        .prop_map(|(entities, rels)| {
+            let mut s = Sheet::blank("Page 1");
+            for (i, (base, title, attrs, rect)) in entities.into_iter().enumerate() {
+                let mut n = Node::new(i as Id + 2, Kind::Class, pos2(0., 0.), 1);
+                n.key = format!("{base}_{i}");
+                n.text = title.unwrap_or_else(|| n.key.clone());
+                for a in attrs {
+                    n.text.push('\n');
+                    n.text.push_str(&a);
+                }
+                n.rect = rect;
+                s.nodes.push(n);
+            }
+            let raw: Vec<(usize, usize)> = rels.iter().map(|r| r.0).collect();
+            let count = s.nodes.len();
+            for (i, ((a, b), r)) in pairs(count, &raw).into_iter().zip(rels).enumerate() {
+                let mut l = Link::new((count + 2 + i) as Id, s.nodes[a].id, s.nodes[b].id);
+                l.heads = [r.1, r.2];
+                l.dashed = r.3;
+                l.text = r.4;
+                l.arrow = false;
+                s.links.push(l);
+            }
+            s
+        })
+}
+
+/// A valid `classDiagram` sheet: classes with annotations and members, some
+/// inside namespaces, linked by UML relations with multiplicities.
+pub fn class_sheet() -> impl Strategy<Value = Sheet> {
+    let class = (
+        "[A-Z][a-zA-Z0-9]{0,6}",
+        prop_oneof![
+            3 => Just(0u8),
+            1 => Just(1u8),
+            1 => Just(2u8),
+        ],
+        title(),
+        prop::sample::select(vec![None, Some("<<interface>>"), Some("<<abstract>>")]),
+        prop::collection::vec(
+            prop::sample::select(vec![
+                "+String name",
+                "-int count",
+                "#List~int~ ids",
+                "+run()",
+                "+eat(food: Food) bool",
+                "+total()$ int",
+                "~speed: float",
+            ]),
+            0..5,
+        ),
+        rect(),
+        prop::option::of(any::<usize>()),
+    );
+    let end = (
+        prop::sample::select(vec![
+            Head::Auto,
+            Head::Triangle,
+            Head::Diamond,
+            Head::FilledDiamond,
+        ]),
+        any::<bool>(),
+        prop::sample::select(vec!["", "1", "*", "0..1", "1..*", "many"]),
+    );
+    let rel = (
+        (any::<usize>(), any::<usize>()),
+        end.clone(),
+        end,
+        any::<bool>(),
+        "[a-zA-Z0-9 ]{0,8}",
+    );
+    (
+        0..3usize,
+        prop::collection::vec(class, 1..=12),
+        prop::collection::vec(rel, 0..=16),
+    )
+        .prop_map(|(spaces, classes, rels)| {
+            let mut s = Sheet::blank("Page 1");
+            for i in 0..spaces {
+                let mut ns = Node::new(i as Id + 2, Kind::Container, pos2(0., 0.), 1);
+                ns.key = format!("Pkg_{i}");
+                ns.text = ns.key.clone();
+                ns.rect = Rect::from_min_size(pos2(i as f32 * 2000., -3000.), vec2(200., 120.));
+                s.nodes.push(ns);
+            }
+            for (i, (base, title_kind, title, note, members, rect, ns)) in
+                classes.into_iter().enumerate()
+            {
+                let mut n = Node::new((spaces + i) as Id + 2, Kind::Class, pos2(0., 0.), 1);
+                n.key = format!("{base}{i}");
+                let title = match title_kind {
+                    0 => n.key.clone(),
+                    1 => format!("{}~T~", n.key),
+                    _ => title,
+                };
+                n.text = note.map(|a| format!("{a}\n")).unwrap_or_default() + &title;
+                for m in members {
+                    n.text.push('\n');
+                    n.text.push_str(m);
+                }
+                n.rect = rect;
+                n.parent = ns.filter(|_| spaces > 0).map(|p| s.nodes[p % spaces].id);
+                s.nodes.push(n);
+            }
+            // Namespaces enclose their classes with the margins the importer keeps.
+            for i in 0..spaces {
+                let id = s.nodes[i].id;
+                let kids = s
+                    .nodes
+                    .iter()
+                    .filter(|n| n.parent == Some(id))
+                    .fold(Rect::NOTHING, |r, n| r.union(n.rect));
+                if kids.is_finite() {
+                    s.nodes[i].rect = Rect::from_min_max(
+                        kids.min - vec2(PAD_MIN.0, PAD_MIN.1),
+                        kids.max + vec2(PAD_MAX.0, PAD_MAX.1),
+                    );
+                }
+            }
+            // Relations join classes only, never namespaces.
+            let classes: Vec<Id> = s.nodes[spaces..].iter().map(|n| n.id).collect();
+            let raw: Vec<(usize, usize)> = rels.iter().map(|r| r.0).collect();
+            let base = s.nodes.len() + 2;
+            for (i, ((a, b), r)) in pairs(classes.len(), &raw).into_iter().zip(rels).enumerate() {
+                let mut l = Link::new((base + i) as Id, classes[a], classes[b]);
+                let ((h0, a0, e0), (h1, a1, e1)) = (r.1, r.2);
+                l.heads = [h0, h1];
+                l.start_arrow = a0 && h0 == Head::Auto;
+                l.arrow = a1 && h1 == Head::Auto;
+                l.end_labels = [e0.to_string(), e1.to_string()];
+                l.dashed = r.3;
+                l.text = r.4;
+                s.links.push(l);
+            }
+            s
+        })
 }

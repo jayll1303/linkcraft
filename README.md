@@ -22,6 +22,7 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 ## Features
 
 - **2-Way Mermaid & Hierarchical Auto-Layout**: Paste or edit Mermaid `flowchart`/`graph` code (including `subgraph` containers) in the docked `Ctrl+M` panel (`Insert > Mermaid`), import with automatic cycle-safe hierarchical layout (`Top-Down` / `Left-Right` in `Design > Auto Layout`), or export any diagram back to Mermaid (`.mmd` / `Copy Mermaid`). Manual layout survives the round-trip: exported Mermaid keeps the original node keys plus `%% @pos` / `%% @route` comment lines, so you can drag nodes, let an AI edit the text, and re-import without losing positions (new nodes are placed beside their neighbours).
+- **Mermaid ER & Class Diagrams**: Paste an `erDiagram` (entities with `PK`/`FK`/`UK` attributes and comments, crow's-foot cardinalities, dashed non-identifying relationships) or a `classDiagram` (members, `<<interface>>` annotations, inheritance, composition, aggregation, `"1" --> "*"` multiplicities, namespaces) and get an editable, laid-out diagram; it exports back to the same diagram type with the layout kept. For example `CUSTOMER ||--o{ ORDER : places` becomes two entity boxes joined by a one-to-zero-or-many crow's foot.
 - **Live Reload for AI & Code Workflows**: Open any `.drawio`, `.mmd`, `.vsdx`, or `.vdx` file and watch LinkCraft auto-reload on the fly (`● Live` in the status bar, toggleable in `View > Live Reload`) whenever an external tool (Claude Code, Cursor, Codex, or `linkcraft mcp`) edits the file on disk—while safely protecting unsaved local edits with a one-click `Disk changed · Reload` prompt.
 - **Fluent 365 Ribbon UI**: Clean `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon, floating card chrome, live shape dimension readout, formatting pane, and built-in **Starter Templates** (`System Architecture`, `Approval Flowchart`, `Swimlane Process`).
 - **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases, AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, **first-class Groups & Containers** (`Ctrl+G` / `Ctrl+Shift+G` with relative child movement and drag-to-container auto-parenting), and **smart alignment & equal-spacing guides** while dragging.
@@ -160,7 +161,7 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/drawio.rs` | `.drawio` XML encoding and decoding (plain, compressed, containers, waypoints) |
 | `src/vsdx.rs` | Zero-dependency Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) importer |
 | `src/layout.rs` | Deterministic hierarchical Auto-Layout (`TopDown`/`LeftRight`) and diagram validator |
-| `src/mermaid.rs` | Two-way Mermaid `flowchart`/`graph` + `subgraph` parser and serializer |
+| `src/mermaid.rs` | Two-way Mermaid `flowchart`/`graph` + `subgraph` parser and serializer; dispatches `erDiagram` to `src/mermaid/er.rs` and `classDiagram` to `src/mermaid/class.rs` |
 | `src/templates.rs` | Built-in starter diagram templates (`System Architecture`, `Approval Flowchart`, `Swimlane Process`) |
 | `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
 | `src/diff.rs` | Diagram diff (`linkcraft diff`, `diff_diagrams`) and its SVG overlay |

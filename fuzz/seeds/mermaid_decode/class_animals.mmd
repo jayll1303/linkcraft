@@ -1,0 +1,42 @@
+classDiagram
+    note "From Duck till Zebra"
+    Animal <|-- Duck
+    note for Duck "can fly\ncan swim"
+    Animal <|-- Fish
+    Animal <|-- Zebra
+    Animal : +int age
+    Animal : +String gender
+    Animal: +isMammal()
+    Animal: +mate()
+    class Duck{
+        +String beakColor
+        +swim()
+        +quack()
+    }
+    class Fish{
+        -int sizeInFeet
+        -canEat()
+    }
+    class Zebra{
+        +bool is_wild
+        +run()
+    }
+    %% annotations and generics
+    class Shape~T~
+    <<interface>> Shape
+    class Bank["Bank of Rust"] {
+        <<service>>
+        +deposit(amount: Money) bool
+    }
+    Customer "1" --> "*" Ticket : buys
+    Student "1" --o "1..*" Course
+    Galaxy *-- Star : contains
+    Plugin ..|> Shape
+    Client ..> Bank : uses
+    A -- B
+    C .. D
+    namespace Shop {
+        class Cart
+        class Item
+    }
+    Cart o-- Item

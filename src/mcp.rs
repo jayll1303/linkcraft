@@ -901,10 +901,10 @@ fn tools_schema() -> Json {
         ),
         tool(
             "from_mermaid",
-            "Best way to draw a new diagram: write Mermaid flowchart/graph text (subgraphs become containers) and get a laid-out, non-overlapping .drawio file. No coordinates needed. When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
+            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities) and classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
             obj([
                 ("path", str_prop("Output .drawio file path")),
-                ("mermaid", str_prop("Mermaid flowchart or graph source text")),
+                ("mermaid", str_prop("Mermaid flowchart, graph, erDiagram or classDiagram source text")),
                 ("page_name", str_prop("Optional page title")),
                 ("direction", str_prop("Optional layout direction override: top_down or left_right")),
             ]),
@@ -912,10 +912,11 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid flowchart syntax. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
+            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
+                ("flavor", str_prop("Optional diagram type: auto (default), flowchart, er or class")),
             ]),
             &["path"],
         ),
@@ -1205,7 +1206,17 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             let path = &sb.resolve(path)?;
             let pages = load_any(Path::new(path))?;
             let pi = resolve_page_index(&pages, args.get("page"))?;
-            Ok(obj([("mermaid", Json::Str(mermaid::encode(&pages[pi])))]))
+            let sheet = &pages[pi];
+            let flavor = match args.get("flavor").and_then(Json::as_str).map(str::trim) {
+                None | Some("") | Some("auto") => mermaid::flavor_of(sheet),
+                Some(f) => mermaid::Flavor::parse(f).ok_or_else(|| {
+                    format!("Unknown flavor '{f}': use auto, flowchart, er or class")
+                })?,
+            };
+            Ok(obj([
+                ("mermaid", Json::Str(mermaid::encode_as(sheet, flavor))),
+                ("flavor", Json::Str(flavor.as_str().into())),
+            ]))
         }
         "auto_layout" => {
             let path = args
@@ -1745,6 +1756,53 @@ mod tests {
         assert_eq!(code, Some(0));
         let svg = std::fs::read_to_string(&svg_path).unwrap();
         assert!(svg.contains("Postgres") && svg.contains("Backend"));
+    }
+
+    #[test]
+    fn mcp_mermaid_er_and_class_round_trip_with_flavor() {
+        let dir = tempfile::tempdir().unwrap();
+        let sb = Sandbox::open();
+        let path = dir.path().join("schema.drawio").display().to_string();
+        let er =
+            "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string name PK\n  }\n";
+        call_tool(
+            "from_mermaid",
+            &obj([
+                ("path", Json::Str(path.clone())),
+                ("mermaid", Json::Str(er.into())),
+            ]),
+            &sb,
+        )
+        .unwrap();
+        let auto = call_tool("to_mermaid", &obj([("path", Json::Str(path.clone()))]), &sb).unwrap();
+        assert_eq!(auto.get("flavor").and_then(Json::as_str), Some("er"));
+        let text = auto.get("mermaid").and_then(Json::as_str).unwrap();
+        assert!(text.contains("CUSTOMER ||--o{ ORDER : \"places\""));
+        assert!(text.contains("string name PK"));
+
+        let flow = call_tool(
+            "to_mermaid",
+            &obj([
+                ("path", Json::Str(path.clone())),
+                ("flavor", Json::Str("flowchart".into())),
+            ]),
+            &sb,
+        )
+        .unwrap();
+        assert!(flow
+            .get("mermaid")
+            .and_then(Json::as_str)
+            .unwrap()
+            .starts_with("flowchart"));
+        let bad = call_tool(
+            "to_mermaid",
+            &obj([
+                ("path", Json::Str(path)),
+                ("flavor", Json::Str("sequence".into())),
+            ]),
+            &sb,
+        );
+        assert!(bad.unwrap_err().contains("Unknown flavor"));
     }
 
     #[test]
