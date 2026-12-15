@@ -31,6 +31,7 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 - **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, PDF 1.4, or Mermaid (`.mmd`) with automatic embedded font fallback for headless environments.
 - **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 12 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`) plus `linkcraft inspect`, `linkcraft export`, and `linkcraft layout`.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
+- **Fuzzed, Property-Tested Parsers**: Mermaid, `.drawio`, `.vsdx`/`.vdx` and MCP JSON-RPC parsers are fuzzed weekly with `cargo fuzz` (`fuzz/`), and `proptest` round-trip properties check that encode/decode and auto-layout keep nodes, links, nesting and positions intact.
 
 <p align="center">
   <img src="docs/screenshots/mermaid.jpg" alt="LinkCraft 2-way Mermaid Code to Diagram panel with Auto-Layout and Live Reload indicator" width="900">

@@ -1,0 +1,15 @@
+flowchart LR
+    U([User]) -->|HTTPS| GW[API Gateway]
+    subgraph Core["Core Services"]
+        AUTH(Auth Service)
+        API[Diagram Engine]
+    end
+    GW -->|JWT| AUTH
+    GW -->|REST| API
+    API -.->|Cache| DB[(PostgreSQL)]
+    API --> CHK{Valid?}
+    CHK <-.-> H{{Hex}} --- D[/Data/] ==> E((Ell)) <--> S[[Step]];
+    classDef hot fill:#f00
+    style API fill:#fff
+    click API "https://x"
+    linkStyle 0 stroke:#f00

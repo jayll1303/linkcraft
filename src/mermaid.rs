@@ -177,9 +177,8 @@ impl SavedLayout {
                         Some(pos2(parse_finite(x)?, parse_finite(y)?))
                     })
                     .collect();
-                if !pts.is_empty() {
-                    self.routes.push((a.to_owned(), b.to_owned(), pts));
-                }
+                // An empty route keeps the order of parallel links between the same pair.
+                self.routes.push((a.to_owned(), b.to_owned(), pts));
             }
             _ => {}
         }
@@ -195,7 +194,12 @@ impl SavedLayout {
         for n in prior.nodes.iter().filter(|n| !n.key.is_empty()) {
             self.pos.entry(n.key.clone()).or_insert(n.rect);
         }
-        for l in prior.links.iter().filter(|l| !l.waypoints.is_empty()) {
+        let routed = routed_pairs(&prior.links);
+        for l in prior
+            .links
+            .iter()
+            .filter(|l| routed.contains(&(l.from, l.to)))
+        {
             let (Some(a), Some(b)) = (prior.node(l.from), prior.node(l.to)) else {
                 continue;
             };
@@ -399,6 +403,9 @@ pub fn encode(sheet: &Sheet) -> String {
     }
 
     let mut visited: std::collections::HashSet<Id> = std::collections::HashSet::new();
+    // Nodes in the order they appear in the text, which is also the order `decode`
+    // creates them in; `%% @pos` follows it so re-encoding is stable.
+    let mut order: Vec<Id> = Vec::with_capacity(sheet.nodes.len());
     for n in &top_nodes {
         emit_node(
             n,
@@ -406,6 +413,7 @@ pub fn encode(sheet: &Sheet) -> String {
             &id_to_key,
             &children_by_parent,
             &mut visited,
+            &mut order,
             &mut out,
         );
     }
@@ -418,6 +426,7 @@ pub fn encode(sheet: &Sheet) -> String {
                 &id_to_key,
                 &children_by_parent,
                 &mut visited,
+                &mut order,
                 &mut out,
             );
         }
@@ -427,13 +436,16 @@ pub fn encode(sheet: &Sheet) -> String {
         let (Some(a), Some(b)) = (id_to_key.get(&l.from), id_to_key.get(&l.to)) else {
             continue;
         };
-        let op = match (l.start_arrow, l.dashed, l.arrow) {
-            (true, false, true) => "<-->",
-            (true, true, true) => "<-.->",
+        // Mermaid has no start-only arrow; it becomes a plain arrow but keeps its dash style.
+        let both = l.start_arrow && l.arrow;
+        let head = l.start_arrow || l.arrow;
+        let op = match (both, l.dashed, head) {
+            (true, false, _) => "<-->",
+            (true, true, _) => "<-.->",
             (false, true, true) => "-.->",
             (false, true, false) => "-.-",
+            (false, false, true) => "-->",
             (false, false, false) => "---",
-            _ => "-->",
         };
         let lbl = clean_label(&l.text).replace('|', "/");
         if lbl.is_empty() {
@@ -447,7 +459,7 @@ pub fn encode(sheet: &Sheet) -> String {
         out.push('\n');
         out.push_str(LAYOUT_NOTE);
         out.push('\n');
-        for n in &sheet.nodes {
+        for n in order.iter().filter_map(|&id| sheet.node(id)) {
             let r = n.rect;
             out.push_str(&format!(
                 "%% @pos {} {} {} {} {}\n",
@@ -458,20 +470,35 @@ pub fn encode(sheet: &Sheet) -> String {
                 fmt_num(r.height())
             ));
         }
-        for l in sheet.links.iter().filter(|l| !l.waypoints.is_empty()) {
+        let routed = routed_pairs(&sheet.links);
+        for l in sheet
+            .links
+            .iter()
+            .filter(|l| routed.contains(&(l.from, l.to)))
+        {
             let (Some(a), Some(b)) = (id_to_key.get(&l.from), id_to_key.get(&l.to)) else {
                 continue;
             };
-            let pts: Vec<String> = l
-                .waypoints
-                .iter()
-                .map(|p| format!("{},{}", fmt_num(p.x), fmt_num(p.y)))
-                .collect();
-            out.push_str(&format!("%% @route {a} {b} {}\n", pts.join(" ")));
+            let mut line = format!("%% @route {a} {b}");
+            for p in &l.waypoints {
+                line.push_str(&format!(" {},{}", fmt_num(p.x), fmt_num(p.y)));
+            }
+            out.push_str(&line);
+            out.push('\n');
         }
     }
 
     out
+}
+
+/// Endpoint pairs with at least one routed link. Every link of such a pair gets a
+/// `%% @route` line (possibly empty) so parallel links keep their own waypoints.
+fn routed_pairs(links: &[Link]) -> HashSet<(Id, Id)> {
+    links
+        .iter()
+        .filter(|l| !l.waypoints.is_empty())
+        .map(|l| (l.from, l.to))
+        .collect()
 }
 
 fn fmt_num(v: f32) -> String {
@@ -547,11 +574,13 @@ fn emit_node(
     id_to_key: &HashMap<Id, String>,
     children_by_parent: &HashMap<Id, Vec<&Node>>,
     visited: &mut std::collections::HashSet<Id>,
+    order: &mut Vec<Id>,
     out: &mut String,
 ) {
     if !visited.insert(n.id) {
         return;
     }
+    order.push(n.id);
     let indent = "    ".repeat(depth);
     let key = &id_to_key[&n.id];
     if n.kind == Kind::Container || children_by_parent.contains_key(&n.id) {
@@ -559,7 +588,15 @@ fn emit_node(
         out.push_str(&format!("{indent}subgraph {key}[\"{title}\"]\n"));
         if let Some(kids) = children_by_parent.get(&n.id) {
             for kid in kids {
-                emit_node(kid, depth + 1, id_to_key, children_by_parent, visited, out);
+                emit_node(
+                    kid,
+                    depth + 1,
+                    id_to_key,
+                    children_by_parent,
+                    visited,
+                    order,
+                    out,
+                );
             }
         }
         out.push_str(&format!("{indent}end\n"));
@@ -591,13 +628,31 @@ fn infer_direction(sheet: &Sheet) -> Direction {
     }
 }
 
+/// Mermaid label text: no `"` (Mermaid has no escape for it inside quotes),
+/// line breaks spelled `<br>` and `%%` spelled `#37;#37;`; `decode` reverses both.
 fn clean_label(s: &str) -> String {
-    s.replace('"', "'").replace('\n', " ").trim().to_string()
+    s.replace("<br/>", "\n")
+        .replace("<br>", "\n")
+        .replace('"', "'")
+        .trim()
+        .replace('\n', "<br>")
+        // `%%` starts a comment that would cut the line; spell it as entities.
+        .replace("%%", "#37;#37;")
+}
+
+fn decode_label(s: &str) -> String {
+    s.trim()
+        .trim_matches('"')
+        .replace("<br/>", "\n")
+        .replace("<br>", "\n")
+        .replace("#37;", "%")
+        .trim()
+        .to_string()
 }
 
 fn format_node(key: &str, n: &Node) -> String {
-    let lbl = clean_label(&n.text);
-    let text = if lbl.is_empty() { key } else { &lbl };
+    // An empty label stays empty (`A[""]`) instead of turning into the key.
+    let text = clean_label(&n.text);
     match n.kind {
         Kind::Terminal => format!("{key}([\"{text}\"])"),
         Kind::Round => format!("{key}(\"{text}\")"),
@@ -617,13 +672,14 @@ fn parse_subgraph_header(rest: &str) -> (String, String) {
     }
     if let Some((key, bracket)) = rest.split_once('[') {
         let key = key.trim().to_string();
-        let title = bracket
-            .trim()
-            .trim_end_matches(']')
-            .trim()
-            .trim_matches('"')
-            .to_string();
-        let title = if title.is_empty() { key.clone() } else { title };
+        let raw = bracket.trim().trim_end_matches(']').trim();
+        let title = decode_label(raw);
+        // `K[""]` is an intentionally empty title; a bare `K[]` falls back to the key.
+        let title = if title.is_empty() && raw.is_empty() {
+            key.clone()
+        } else {
+            title
+        };
         return (key, title);
     }
     let cleaned = rest.trim_matches('"').to_string();
@@ -724,8 +780,8 @@ fn find_next_edge(s: &str) -> Option<(&str, EdgeMeta, &str)> {
                         let (label, remainder) =
                             if let Some(after_pipe) = after_trim.strip_prefix('|') {
                                 if let Some(end_pipe) = after_pipe.find('|') {
-                                    let lbl = after_pipe[..end_pipe].trim().trim_matches('"');
-                                    (lbl.to_string(), &after_pipe[end_pipe + 1..])
+                                    let lbl = decode_label(&after_pipe[..end_pipe]);
+                                    (lbl, &after_pipe[end_pipe + 1..])
                                 } else {
                                     (String::new(), after_op)
                                 }
@@ -750,11 +806,14 @@ fn find_next_edge(s: &str) -> Option<(&str, EdgeMeta, &str)> {
     None
 }
 
+/// `A[Label]`, `A(Label)`, `A{Label}` or a bare node id such as `A`.
 fn looks_like_node_decl(s: &str) -> bool {
-    s.chars()
+    let starts_ok = s
+        .chars()
         .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        && (s.contains('[') || s.contains('(') || s.contains('{'))
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let bare_id = s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    starts_ok && (bare_id || s.contains('[') || s.contains('(') || s.contains('{'))
 }
 
 fn upsert_node(
@@ -839,11 +898,7 @@ fn parse_node_expr(expr: &str) -> Result<(String, Option<Kind>, Option<String>),
         (Kind::Round, rest)
     };
 
-    let label = raw_label
-        .trim()
-        .trim_matches('"')
-        .replace("<br/>", "\n")
-        .replace("<br>", "\n");
+    let label = decode_label(raw_label);
     let key = if key.is_empty() {
         label
             .chars()
@@ -1132,5 +1187,121 @@ flowchart LR
         let sheet = decode(src).unwrap();
         assert_eq!(sheet.nodes.len(), 2);
         assert!(validate_sheet(&sheet).overlapping_pairs.is_empty());
+    }
+
+    fn two_nodes(a: &str, b: &str) -> Sheet {
+        let mut s = Sheet::blank("P");
+        for (i, t) in [a, b].iter().enumerate() {
+            let mut n = Node::new(
+                i as Id + 1,
+                Kind::Process,
+                pos2(100. + 300. * i as f32, 100.),
+                1,
+            );
+            n.text = (*t).into();
+            n.key = format!("K{i}");
+            s.nodes.push(n);
+        }
+        s
+    }
+
+    #[test]
+    fn empty_labels_stay_empty() {
+        let mut s = two_nodes("", "");
+        s.nodes[1].kind = Kind::Container;
+        let text = encode(&s);
+        assert!(text.contains("K0[\"\"]"), "{text}");
+        assert!(text.contains("subgraph K1[\"\"]"), "{text}");
+        let back = decode(&text).unwrap();
+        assert!(back.nodes.iter().all(|n| n.text.is_empty()));
+        // A bare `subgraph K[]` still falls back to its key.
+        let bare = decode("flowchart LR\n subgraph G[]\n A\n end\n").unwrap();
+        assert_eq!(bare.nodes[0].text, "G");
+    }
+
+    #[test]
+    fn multi_line_labels_round_trip_through_br() {
+        let mut s = two_nodes("line one\nline two", "<br>lead");
+        s.links.push(Link::new(9, 1, 2));
+        s.links[0].text = "yes\nno".into();
+        let text = encode(&s);
+        assert!(text.contains("line one<br>line two"), "{text}");
+        let back = decode(&text).unwrap();
+        assert_eq!(back.nodes[0].text, "line one\nline two");
+        assert_eq!(back.nodes[1].text, "lead");
+        assert_eq!(back.links[0].text, "yes\nno");
+        assert_eq!(encode(&back), text);
+    }
+
+    #[test]
+    fn dashed_start_only_arrow_keeps_its_dash() {
+        let mut s = two_nodes("a", "b");
+        let mut l = Link::new(9, 1, 2);
+        l.dashed = true;
+        l.start_arrow = true;
+        l.arrow = false;
+        s.links.push(l);
+        let text = encode(&s);
+        assert!(text.contains("K0 -.-> K1"), "{text}");
+        assert!(decode(&text).unwrap().links[0].dashed);
+    }
+
+    #[test]
+    fn parallel_links_keep_their_own_waypoints() {
+        let mut s = two_nodes("a", "b");
+        s.links.push(Link::new(9, 1, 2));
+        let mut routed = Link::new(10, 1, 2);
+        routed.waypoints = vec![pos2(250., 300.)];
+        s.links.push(routed);
+        let text = encode(&s);
+        assert!(text.contains("%% @route K0 K1\n"), "{text}");
+        let back = decode(&text).unwrap();
+        assert!(back.links[0].waypoints.is_empty());
+        assert_eq!(back.links[1].waypoints, vec![pos2(250., 300.)]);
+        // Same through a prior sheet when the text lost its layout comments.
+        let bare: String = text
+            .lines()
+            .filter(|l| !l.starts_with("%%"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let again = decode_with_prior(&bare, Some(&back)).unwrap();
+        assert!(again.links[0].waypoints.is_empty());
+        assert_eq!(again.links[1].waypoints, vec![pos2(250., 300.)]);
+    }
+
+    #[test]
+    fn layout_lines_follow_text_order_so_reencoding_is_stable() {
+        let mut s = Sheet::blank("P");
+        let mut group = Node::new(1, Kind::Container, pos2(0., 0.), 1);
+        group.key = "G".into();
+        group.rect = Rect::from_min_max(pos2(-100., -100.), pos2(400., 300.));
+        let mut top = Node::new(2, Kind::Process, pos2(800., 0.), 1);
+        top.key = "Top".into();
+        let mut kid = Node::new(3, Kind::Process, pos2(100., 100.), 1);
+        kid.key = "Kid".into();
+        kid.parent = Some(1);
+        s.nodes = vec![group, top, kid];
+        let text = encode(&s);
+        let order: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("%% @pos "))
+            .map(|l| l.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(order, ["G", "Kid", "Top"]);
+        assert_eq!(encode(&decode(&text).unwrap()), text);
+    }
+
+    #[test]
+    fn double_percent_in_labels_is_not_read_as_a_comment() {
+        let mut s = two_nodes("50%% done", "100% sure");
+        s.links.push(Link::new(9, 1, 2));
+        s.links[0].text = "%%x".into();
+        let text = encode(&s);
+        assert!(text.contains("K0[\"50#37;#37; done\"]"), "{text}");
+        assert!(text.contains("100% sure"), "single percent stays readable");
+        let back = decode(&text).unwrap();
+        assert_eq!(back.nodes[0].text, "50%% done");
+        assert_eq!(back.nodes[1].text, "100% sure");
+        assert_eq!(back.links[0].text, "%%x");
     }
 }

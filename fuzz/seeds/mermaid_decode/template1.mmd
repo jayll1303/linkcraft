@@ -1,0 +1,24 @@
+flowchart LR
+    Proposal_Draft(["Proposal Draft"])
+    Technical_Review("Technical Review")
+    Approved{"Approved?"}
+    Revise_Update("Revise & Update")
+    Release_Assets[("Release Assets")]
+    Publish_Release["Publish Release"]
+    Live_in_Production(["Live in Production"])
+    Proposal_Draft --> Technical_Review
+    Technical_Review --> Approved
+    Approved -->|"Changes"| Revise_Update
+    Revise_Update -.->|"Resubmit"| Technical_Review
+    Approved -->|"Yes"| Publish_Release
+    Release_Assets -.->|"Checksums"| Publish_Release
+    Publish_Release --> Live_in_Production
+
+%% linkcraft layout: restores manual positions on import; safe to delete
+%% @pos Proposal_Draft 88 76 152 54
+%% @pos Technical_Review 328 68 176 70
+%% @pos Approved 338 206 156 104
+%% @pos Revise_Update 596 223 172 70
+%% @pos Release_Assets 88 382 152 84
+%% @pos Publish_Release 328 390 176 68
+%% @pos Live_in_Production 596 397 172 54

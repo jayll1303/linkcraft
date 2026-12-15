@@ -1,0 +1,30 @@
+flowchart LR
+    subgraph Product["Product"]
+        Write_Spec["Write Spec"]
+        Prioritize_Scope("Prioritize Scope")
+    end
+    subgraph Engineering["Engineering"]
+        Architecture("Architecture")
+        Implement_Test[["Implement & Test"]]
+    end
+    subgraph QA_Release["QA & Release"]
+        Checks_Pass{"Checks Pass?"}
+        Ship_Release(["Ship Release"])
+    end
+    Write_Spec --> Prioritize_Scope
+    Prioritize_Scope -->|"Handoff"| Architecture
+    Architecture --> Implement_Test
+    Implement_Test -->|"PR"| Checks_Pass
+    Checks_Pass -.->|"Fix"| Implement_Test
+    Checks_Pass -->|"Pass"| Ship_Release
+
+%% linkcraft layout: restores manual positions on import; safe to delete
+%% @pos Product 56 56 252 412
+%% @pos Write_Spec 92 122 180 78
+%% @pos Prioritize_Scope 92 256 180 68
+%% @pos Engineering 344 56 252 412
+%% @pos Architecture 380 126 180 68
+%% @pos Implement_Test 380 256 180 68
+%% @pos QA_Release 632 56 252 412
+%% @pos Checks_Pass 680 238 156 104
+%% @pos Ship_Release 672 382 172 54

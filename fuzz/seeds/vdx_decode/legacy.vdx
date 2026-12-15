@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns="http://schemas.microsoft.com/visio/2003/core">
+  <Pages>
+    <Page ID="0" Name="Legacy Process">
+      <PageSheet>
+        <PageProps><PageWidth>11</PageWidth><PageHeight>8.5</PageHeight></PageProps>
+      </PageSheet>
+      <Shapes>
+        <Shape ID="1" NameU="Terminator" Type="Shape">
+          <XForm><PinX>2.0</PinX><PinY>6.5</PinY><Width>2.0</Width><Height>0.75</Height></XForm>
+          <Fill><FillForegnd>#d9f5ea</FillForegnd></Fill>
+          <Line><LineColor>#2b9b78</LineColor><LineWeight>0.025</LineWeight></Line>
+          <Text>Receive Order</Text>
+        </Shape>
+        <Shape ID="2" NameU="Database" Type="Shape">
+          <XForm><PinX>6.0</PinX><PinY>6.5</PinY><Width>1.8</Width><Height>1.0</Height></XForm>
+          <Fill><FillForegnd>#e1edff</FillForegnd></Fill>
+          <Text>ERP Store</Text>
+        </Shape>
+        <Shape ID="3" NameU="Dynamic connector" Type="Shape">
+          <XForm1D><BeginX>3.0</BeginX><EndX>5.1</EndX></XForm1D>
+          <Line><LinePattern>2</LinePattern><BeginArrow>0</BeginArrow><EndArrow>4</EndArrow></Line>
+          <Text>Sync</Text>
+        </Shape>
+      </Shapes>
+      <Connects>
+        <Connect FromSheet="3" FromCell="BeginX" ToSheet="1"/>
+        <Connect FromSheet="3" FromCell="EndX" ToSheet="2"/>
+      </Connects>
+    </Page>
+    <Page ID="1" Name="Background" Background="1">
+      <Shapes>
+        <Shape ID="9" NameU="Process"><XForm><PinX>1</PinX><PinY>1</PinY></XForm><Text>BG</Text></Shape>
+      </Shapes>
+    </Page>
+    <Page ID="2" NameU="Overview">
+      <Shapes>
+        <Shape ID="10" NameU="Cloud"><XForm><PinX>4.0</PinX><PinY>4.0</PinY></XForm><Text>Edge</Text></Shape>
+      </Shapes>
+    </Page>
+  </Pages>
+</VisioDocument>

@@ -79,3 +79,6 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+[dev-dependencies]
+proptest = "1"

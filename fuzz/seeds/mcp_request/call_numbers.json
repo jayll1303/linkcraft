@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"to_mermaid","arguments":{"path":"in.drawio","page":1e400}}}
