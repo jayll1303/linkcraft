@@ -803,17 +803,52 @@ impl Editor {
             )
         });
         // Button-down and the entire drag can arrive in one frame.
-        let origin = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                Event::PointerButton {
+        let (origin, secondary_pos) = ctx.input(|i| {
+            let mut pri_mid = None;
+            let mut sec = None;
+            for e in &i.events {
+                if let Event::PointerButton {
                     pos,
-                    button: PointerButton::Primary | PointerButton::Middle,
+                    button,
                     pressed: true,
                     ..
-                } => Some(*pos),
-                _ => None,
-            })
+                } = e
+                {
+                    match button {
+                        PointerButton::Primary | PointerButton::Middle if pri_mid.is_none() => {
+                            pri_mid = Some(*pos);
+                        }
+                        PointerButton::Secondary if sec.is_none() => {
+                            sec = Some(*pos);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (pri_mid, sec)
         });
+        if let Some(sec_pos) =
+            secondary_pos.filter(|p| r.contains(*p) && !self.help && self.edit.is_none())
+        {
+            let world = self.world(sec_pos);
+            if let Some(id) = self.node_at(world) {
+                if !self.selected.contains(&id) {
+                    self.selected = vec![id];
+                }
+                self.open_context_menu(sec_pos, ContextTarget::Shape(id));
+            } else if let Some(link_id) = self
+                .sheet()
+                .links
+                .iter()
+                .find(|l| path_hit(l, self.sheet(), world, 8. / self.zoom))
+                .map(|l| l.id)
+            {
+                self.selected = vec![link_id];
+                self.open_context_menu(sec_pos, ContextTarget::Link(link_id));
+            } else {
+                self.open_context_menu(sec_pos, ContextTarget::Canvas(world));
+            }
+        }
         if let Some(start) = origin.filter(|p| {
             r.contains(*p)
                 && ctx.layer_id_at(*p) == Some(ui.layer_id())

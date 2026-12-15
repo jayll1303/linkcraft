@@ -456,3 +456,72 @@ fn mermaid_modal_click_import_and_auto_layout() {
     assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Backend"));
     assert!(w.e.sheet().nodes.iter().any(|n| n.text == "DB"));
 }
+
+#[test]
+fn visio_right_click_context_menus_work_for_shape_link_canvas_and_page_tab() {
+    let mut w = Window::new(1310., 752.);
+    let right_click = |w: &mut Window, p: Pos2| {
+        let ev = |pressed| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        w.frame(vec![Event::PointerMoved(p), ev(true)]);
+        w.frame(vec![ev(false)]);
+        w.frame(vec![]);
+    };
+
+    // 1. Right-click on a Shape opens Shape context menu + selects it
+    let node_id = w.e.sheet().nodes[0].id;
+    let shape_pos = w.e.screen(w.e.sheet().nodes[0].rect.center());
+    right_click(&mut w, shape_pos);
+    assert_eq!(w.e.selected, [node_id]);
+    assert!(matches!(
+        w.e.context_menu.map(|m| m.target),
+        Some(ContextTarget::Shape(id)) if id == node_id
+    ));
+    // Click "Duplicate" (3rd row: 0=Cut, 1=Copy, 2=Duplicate)
+    let before_nodes = w.e.sheet().nodes.len();
+    w.click(shape_pos + vec2(40., 4. + 2. * 29. + 14.));
+    assert_eq!(w.e.sheet().nodes.len(), before_nodes + 1);
+    assert!(w.e.context_menu.is_none());
+
+    // 2. Right-click on a Connector opens Link context menu
+    let link_id = w.e.sheet().links[0].id;
+    let pts = w.e.sheet().links[0].path(w.e.sheet());
+    let link_pos = w.e.screen(pts[0].lerp(pts[1], 0.5));
+    right_click(&mut w, link_pos);
+    assert_eq!(w.e.selected, [link_id]);
+    assert!(matches!(
+        w.e.context_menu.map(|m| m.target),
+        Some(ContextTarget::Link(id)) if id == link_id
+    ));
+    // Click "Straight Connector" (2nd row)
+    w.click(link_pos + vec2(40., 4. + 29. + 14.));
+    assert!(!w.e.sheet().link(link_id).unwrap().elbow);
+    assert!(w.e.context_menu.is_none());
+
+    // 3. Right-click on Empty Canvas opens Canvas context menu and Esc closes it
+    let empty_pos = pos2(300., 220.);
+    right_click(&mut w, empty_pos);
+    assert!(matches!(
+        w.e.context_menu.map(|m| m.target),
+        Some(ContextTarget::Canvas(_))
+    ));
+    w.key(Key::Escape, false);
+    assert!(w.e.context_menu.is_none());
+
+    // 4. Right-click on Page Tab opens PageTab context menu & duplicates page
+    let tab_pos = pos2(36., 712.);
+    right_click(&mut w, tab_pos);
+    assert!(matches!(
+        w.e.context_menu.map(|m| m.target),
+        Some(ContextTarget::PageTab(0))
+    ));
+    // PageTab menu flips upward (y = 712 - 136 = 576); 2nd row is "Duplicate Page"
+    w.click(pos2(36. + 40., 576. + 4. + 29. + 14.));
+    assert_eq!(w.e.book.pages.len(), 2);
+    assert_eq!(w.e.book.active, 1);
+    assert!(w.e.context_menu.is_none());
+}

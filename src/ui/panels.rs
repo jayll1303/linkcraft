@@ -278,6 +278,15 @@ impl Editor {
                                                 self.book.active = idx;
                                                 self.reset_view();
                                             }
+                                            if tab.secondary_clicked() {
+                                                let pos = tab
+                                                    .interact_pointer_pos()
+                                                    .unwrap_or(tab.rect.center());
+                                                self.open_context_menu(
+                                                    pos,
+                                                    ContextTarget::PageTab(idx),
+                                                );
+                                            }
                                             if repeated_click(&tab, tab.id) {
                                                 self.format_open = true
                                             }
@@ -511,6 +520,7 @@ impl Editor {
         if self.edit.is_some() {
             self.edit_inline(ctx)
         }
+        self.show_context_menu(ctx);
         if self.help {
             self.help_dialog(ctx)
         }
