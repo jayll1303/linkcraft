@@ -512,7 +512,7 @@ impl Editor {
                 );
             });
     }
-    fn format_nodes(&mut self, apply: impl Fn(&mut Node)) {
+    pub(super) fn format_nodes(&mut self, apply: impl Fn(&mut Node)) {
         self.finish_edit();
         self.begin();
         let ids = self.selected.clone();

@@ -9,11 +9,13 @@ use std::path::{Path, PathBuf};
 
 mod cache;
 mod canvas;
+mod context_menu;
 mod panels;
 mod paper;
 mod platform;
 mod ribbon;
 mod widgets;
+use context_menu::{ContextMenu, ContextTarget};
 use ribbon::Tab;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -108,6 +110,7 @@ struct Editor {
     auto_connect: bool,
     follow_page: bool,
     elbow: bool,
+    context_menu: Option<ContextMenu>,
     #[cfg(target_arch = "wasm32")]
     web_inbox: platform::WebFileInbox,
 }
@@ -171,6 +174,7 @@ impl Editor {
             auto_connect: true,
             follow_page: true,
             elbow: true,
+            context_menu: None,
             #[cfg(target_arch = "wasm32")]
             web_inbox: platform::WebFileInbox::default(),
         }
@@ -235,6 +239,7 @@ impl Editor {
         self.drop_container = None;
         self.source = None;
         self.edit = None;
+        self.context_menu = None;
         self.tool = Tool::Select;
     }
     fn reset_view(&mut self) {
@@ -488,6 +493,83 @@ impl Editor {
         };
         let clip = self.clipboard.clone();
         self.paste_sheet(&clip, offset);
+    }
+    fn paste_at(&mut self, world: Pos2) {
+        let clip = self.clipboard.clone();
+        if clip.nodes.is_empty() {
+            return;
+        }
+        let bounds = clip.bounds();
+        if !bounds.is_finite() {
+            self.paste();
+            return;
+        }
+        let target = if self.snap { snap_pos(world) } else { world };
+        let delta = target - bounds.center();
+        let mut shifted = clip;
+        for n in &mut shifted.nodes {
+            n.rect = n.rect.translate(delta);
+        }
+        for l in &mut shifted.links {
+            for pt in &mut l.waypoints {
+                *pt += delta;
+            }
+        }
+        self.paste_sheet(&shifted, 0.);
+    }
+    fn reorder_selection(&mut self, front: bool) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.begin();
+        let ids = self.sheet().descendants(&self.selected);
+        self.sheet_mut()
+            .nodes
+            .sort_by_key(|n| ids.contains(&n.id) == front);
+        self.sheet_mut().ensure_parent_order();
+        self.commit();
+    }
+    fn duplicate_page(&mut self, idx: usize) {
+        if self.book.pages.len() >= 64 || idx >= self.book.pages.len() {
+            return;
+        }
+        self.finish_edit();
+        self.commit();
+        self.begin_book();
+        let mut copy = self.book.pages[idx].clone();
+        let base = if copy.name.is_empty() {
+            format!("Page {}", idx + 1)
+        } else {
+            copy.name.clone()
+        };
+        let mut suffix = 2usize;
+        let mut name = format!("{base} ({suffix})");
+        while self.book.pages.iter().any(|p| p.name == name) {
+            suffix += 1;
+            name = format!("{base} ({suffix})");
+        }
+        copy.name = name;
+        let insert_at = idx + 1;
+        self.book.pages.insert(insert_at, copy);
+        self.book.active = insert_at;
+        self.commit();
+        self.reset_view();
+    }
+    fn delete_page(&mut self, idx: usize) {
+        if self.book.pages.len() <= 1 || idx >= self.book.pages.len() {
+            return;
+        }
+        self.finish_edit();
+        self.commit();
+        self.begin_book();
+        self.book.pages.remove(idx);
+        if self.book.active >= self.book.pages.len() {
+            self.book.active = self.book.pages.len() - 1;
+        } else if idx < self.book.active {
+            self.book.active -= 1;
+        }
+        self.commit();
+        self.reset_view();
     }
     fn paste_text(&mut self, raw: &str) {
         let trimmed = raw.trim();

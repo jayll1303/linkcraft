@@ -7,7 +7,7 @@
   <meta name="description" content="Local-first diagram and flowchart editor written in pure Rust (eframe/egui) with native .drawio read/write, Visio .vsdx/.vdx import, 2-way Mermaid, Auto-Layout, and SVG/PNG/PDF export." />
   <link data-trunk rel="icon" href="assets/icons/linkcraft-512.png" />
   <link data-trunk rel="copy-file" href="assets/icons/linkcraft-512.png" />
-  <link data-trunk rel="rust" data-wasm-opt="0" data-cargo-profile="wasm-release" />
+  <link data-trunk rel="rust" data-wasm-opt="0" data-cargo-profile-release="wasm-release" />
   <style>
     html, body {
       margin: 0;
@@ -54,6 +54,6 @@
     <strong>LinkCraft</strong>
     <p>Loading WebAssembly editor…</p>
   </div>
-  <canvas id="linkcraft_canvas"></canvas>
+  <canvas id="linkcraft_canvas" oncontextmenu="return false;"></canvas>
 </body>
 </html>

@@ -278,6 +278,15 @@ impl Editor {
                                                 self.book.active = idx;
                                                 self.reset_view();
                                             }
+                                            if tab.secondary_clicked() {
+                                                let pos = tab
+                                                    .interact_pointer_pos()
+                                                    .unwrap_or(tab.rect.center());
+                                                self.open_context_menu(
+                                                    pos,
+                                                    ContextTarget::PageTab(idx),
+                                                );
+                                            }
                                             if repeated_click(&tab, tab.id) {
                                                 self.format_open = true
                                             }
@@ -511,6 +520,7 @@ impl Editor {
         if self.edit.is_some() {
             self.edit_inline(ctx)
         }
+        self.show_context_menu(ctx);
         if self.help {
             self.help_dialog(ctx)
         }
@@ -625,6 +635,8 @@ impl Editor {
                     .clicked()
                 && super::platform::confirm_yes_no("Remove this page and all its contents?")
             {
+                self.finish_edit();
+                self.commit();
                 self.begin_book();
                 self.book.pages.remove(self.book.active);
                 self.book.active = self.book.active.saturating_sub(1);
