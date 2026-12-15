@@ -42,3 +42,10 @@ jobs:
 
       - name: Run tests
         run: cargo test --release --locked -- --test-threads=1
+
+      - name: Check MCP bundle packaging
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked
+          packaging/mcpb.sh target/release/linkcraft linux-x86_64 linux 0.0.0 dist-mcpb
+          packaging/server-json.sh 0.0.0 dist-mcpb > /dev/null
