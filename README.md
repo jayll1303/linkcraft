@@ -29,7 +29,7 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 - **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG`, `Copy PNG`, and `Copy Mermaid`.
 - **Native `.drawio` + Visio `.vsdx` & Legacy `.vdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) drawings; saves clean `.drawio` XML.
 - **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, PDF 1.4, or Mermaid (`.mmd`) with automatic embedded font fallback for headless environments.
-- **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 12 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`) plus `linkcraft inspect`, `linkcraft export`, and `linkcraft layout`.
+- **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 13 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`, `diff_diagrams`) plus `linkcraft inspect`, `linkcraft export`, `linkcraft layout`, and `linkcraft diff`.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
 - **Fuzzed, Property-Tested Parsers**: Mermaid, `.drawio`, `.vsdx`/`.vdx` and MCP JSON-RPC parsers are fuzzed weekly with `cargo fuzz` (`fuzz/`), and `proptest` round-trip properties check that encode/decode and auto-layout keep nodes, links, nesting and positions intact.
 
@@ -73,6 +73,19 @@ Claude Desktop users can instead double-click the `linkcraft-<os>-<arch>.mcpb` b
 <p align="center"><img src="docs/screenshots/ai-demo.gif" alt="An agent drawing a diagram with LinkCraft MCP" width="900"></p>
 -->
 
+## Review diagrams in pull requests
+
+`linkcraft diff old.drawio new.drawio --png diff.png` lists the nodes and links that were added, removed or changed and draws them in green, amber and dashed red. The bundled GitHub Action posts that summary as one comment on every PR that touches a `.drawio`, `.mmd`, `.vsdx` or `.vdx` file:
+
+```yaml
+permissions: { contents: read, pull-requests: write }
+steps:
+  - uses: actions/checkout@v4
+  - uses: jayll1303/linkcraft@main
+```
+
+Details, inputs and the matching rules: [docs/diagram-diff-action.md](docs/diagram-diff-action.md).
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -107,7 +120,10 @@ linkcraft export workflow.drawio workflow.mmd
 # Apply hierarchical auto-layout (td = top-down, lr = left-right)
 linkcraft layout messy.drawio clean.drawio --direction lr
 
-# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (12 tools);
+# Compare two versions of a diagram (exit code 0 even when they differ)
+linkcraft diff old.drawio new.drawio --svg diff.svg --markdown
+
+# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (13 tools);
 # --root (repeatable) confines every tool path to the given folder(s)
 linkcraft mcp --root .
 ```
@@ -143,7 +159,8 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/mermaid.rs` | Two-way Mermaid `flowchart`/`graph` + `subgraph` parser and serializer |
 | `src/templates.rs` | Built-in starter diagram templates (`System Architecture`, `Approval Flowchart`, `Swimlane Process`) |
 | `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
-| `src/mcp.rs` | Zero-dependency CLI and 12-tool MCP JSON-RPC 2.0 server |
+| `src/diff.rs` | Diagram diff (`linkcraft diff`, `diff_diagrams`) and its SVG overlay |
+| `src/mcp.rs` | Zero-dependency CLI and 13-tool MCP JSON-RPC 2.0 server |
 | `src/sandbox.rs` | `linkcraft mcp --root` folder sandbox (canonical paths, symlink-aware) |
 | `mcpb/manifest.json`, `server.json` | MCP Bundle manifest and MCP Registry entry |
 | `src/ui.rs` | Document state, undo/redo, clipboard interop, shortcuts, and file I/O |

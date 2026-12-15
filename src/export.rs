@@ -1,7 +1,7 @@
 use crate::{drawio::escape, model::*};
 use eframe::egui::{Pos2, Rect};
 use resvg::{tiny_skia, usvg};
-use std::{fmt::Write, path::PathBuf};
+use std::{collections::HashMap, fmt::Write, path::PathBuf};
 
 pub fn font(bold: bool) -> Option<(String, Vec<u8>)> {
     let mut list = Vec::<(&str, PathBuf)>::new();
@@ -77,11 +77,39 @@ fn text(s: &mut String, at: Pos2, lines: &[String], size: f32, bold: bool, color
         writeln!(s,r##"<text x="{}" y="{}" font-size="{}" font-weight="{}" text-anchor="middle" fill="#{:06x}">{}</text>"##,at.x,y,size,if bold{700}else{400},color,escape(line)).unwrap();
     }
 }
+/// Extra marks drawn on top of a normal export, used by diagram diffs.
+#[derive(Clone, Debug, Default)]
+pub struct Decor {
+    /// Outline drawn around a node: (`data-diff` tag, colour).
+    pub node_marks: HashMap<Id, (&'static str, u32)>,
+    /// Colour override for a link: (`data-diff` tag, colour).
+    pub link_marks: HashMap<Id, (&'static str, u32)>,
+    /// Shapes that no longer exist, drawn dashed in `ghost_color`.
+    pub ghost_nodes: Vec<Node>,
+    /// Connector paths that no longer exist, drawn dashed in `ghost_color`.
+    pub ghost_links: Vec<Vec<Pos2>>,
+    pub ghost_color: u32,
+    /// Colour swatch and caption rows for a legend in the top-left corner.
+    pub legend: Vec<(u32, String)>,
+}
+
 pub fn svg(page: &Sheet) -> Result<String, String> {
-    if page.nodes.is_empty() {
+    svg_decorated(page, &Decor::default())
+}
+
+/// [`svg`] plus the highlights, ghosts and legend in `decor`.
+pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
+    if page.nodes.is_empty() && decor.ghost_nodes.is_empty() {
         return Err("Add at least one shape before exporting.".into());
     }
-    let mut bounds = page.bounds();
+    let mut bounds = page
+        .nodes
+        .iter()
+        .chain(&decor.ghost_nodes)
+        .fold(Rect::NOTHING, |b, n| b.union(n.rect.expand(6.)));
+    for p in decor.ghost_links.iter().flatten() {
+        bounds.extend_with(*p);
+    }
     for n in &page.nodes {
         if n.label_below && !n.text.is_empty() {
             let ls = lines(n);
@@ -113,7 +141,16 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         bounds = bounds.union(rect);
         labels.push((rect, lines));
     }
-    let b = bounds.expand(34.);
+    let mut b = bounds.expand(34.);
+    let legend_h = if decor.legend.is_empty() {
+        0.
+    } else {
+        decor.legend.len() as f32 * 22. + 16.
+    };
+    if legend_h > 0. {
+        b.min.y -= legend_h + 8.;
+        b.max.x = b.max.x.max(b.min.x + 190.);
+    }
     let mut s = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="{} {} {} {}" font-family="Segoe UI, Arial, DejaVu Sans, sans-serif" stroke-linejoin="round" stroke-linecap="round">
 <rect x="{}" y="{}" width="{}" height="{}" fill="#ffffff"/>
@@ -129,24 +166,40 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         b.width(),
         b.height()
     );
-    let draw_node = |s: &mut String, n: &Node| {
-        if n.kind != Kind::Text {
+    // `ghost` draws a removed shape: no fill, dashed outline, faded text.
+    let draw_node = |s: &mut String, n: &Node, ghost: Option<u32>| {
+        let (fill, stroke, ink, extra) = match ghost {
+            Some(c) => (
+                "none".to_string(),
+                c,
+                c,
+                r#" stroke-dasharray="7 5" opacity="0.75" data-diff="removed""#,
+            ),
+            None => (format!("#{:06x}", n.fill), n.stroke, n.ink, ""),
+        };
+        if n.kind != Kind::Text || ghost.is_some() {
             writeln!(
                 s,
-                r##"<polygon points="{}" fill="#{:06x}" stroke="#{:06x}" stroke-width="{}"/>"##,
+                r##"<polygon points="{}" fill="{}" stroke="#{:06x}" stroke-width="{}"{}/>"##,
                 points(&n.kind.outline(n.rect)),
-                n.fill,
-                n.stroke,
-                n.width
+                fill,
+                stroke,
+                n.width.max(if ghost.is_some() { 2. } else { 0. }),
+                extra
             )
             .unwrap();
             for pts in n.kind.details(n.rect) {
                 writeln!(
                     s,
-                    r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}"/>"##,
+                    r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}"{}/>"##,
                     points(&pts),
-                    n.stroke,
-                    n.width
+                    stroke,
+                    n.width,
+                    if ghost.is_some() {
+                        r#" stroke-dasharray="7 5" opacity="0.75""#
+                    } else {
+                        ""
+                    }
                 )
                 .unwrap();
             }
@@ -158,29 +211,47 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         } else {
             n.kind.text_center(n.rect)
         };
-        text(s, at, &ls, n.size, n.bold, n.ink);
+        text(s, at, &ls, n.size, n.bold, ink);
+        if let Some(&(tag, c)) = decor.node_marks.get(&n.id).filter(|_| ghost.is_none()) {
+            let r = n.rect.expand(5.);
+            writeln!(
+                s,
+                r##"<rect x="{}" y="{}" width="{}" height="{}" rx="6" fill="none" stroke="#{:06x}" stroke-width="3" data-diff="{}"/>"##,
+                r.min.x, r.min.y, r.width(), r.height(), c, tag
+            )
+            .unwrap();
+        }
     };
     for n in page.nodes.iter().filter(|n| n.kind == Kind::Container) {
-        draw_node(&mut s, n);
+        draw_node(&mut s, n, None);
     }
     for e in &page.links {
         let pts = e.path(page);
         if pts.len() < 2 {
             continue;
         }
+        let mark = decor.link_marks.get(&e.id);
+        let color = mark.map_or(e.color, |m| m.1);
         writeln!(
             s,
-            r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}" {}/>"##,
+            r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}" {}{}/>"##,
             points(&pts),
-            e.color,
-            e.width,
+            color,
+            if mark.is_some() {
+                e.width + 1.2
+            } else {
+                e.width
+            },
             if e.dashed {
                 r#"stroke-dasharray="6 6""#
             } else {
                 ""
-            }
+            },
+            mark.map(|m| format!(r#" data-diff="{}""#, m.0))
+                .unwrap_or_default()
         )
         .unwrap();
+        let e = &Link { color, ..e.clone() };
         if e.start_arrow {
             writeln!(
                 s,
@@ -213,7 +284,53 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
         text(&mut s, r.center(), &lines, 14., true, INK);
     }
     for n in page.nodes.iter().filter(|n| n.kind != Kind::Container) {
-        draw_node(&mut s, n);
+        draw_node(&mut s, n, None);
+    }
+    // Removed items go on top, unfilled, so they stay visible where something new now sits.
+    for n in &decor.ghost_nodes {
+        draw_node(&mut s, n, Some(decor.ghost_color));
+    }
+    for pts in &decor.ghost_links {
+        writeln!(
+            s,
+            r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="2.5" stroke-dasharray="7 5" opacity="0.75" data-diff="removed"/>"##,
+            points(pts),
+            decor.ghost_color
+        )
+        .unwrap();
+        writeln!(
+            s,
+            r##"<polygon fill="#{:06x}" opacity="0.75" points="{}"/>"##,
+            decor.ghost_color,
+            points(&head(pts))
+        )
+        .unwrap();
+    }
+    if legend_h > 0. {
+        let (x, y) = (b.min.x + 10., b.min.y + 10.);
+        writeln!(
+            s,
+            r##"<rect x="{x}" y="{y}" width="170" height="{}" rx="6" fill="#ffffff" stroke="#d0d7de"/>"##,
+            legend_h - 4.
+        )
+        .unwrap();
+        for (i, (c, caption)) in decor.legend.iter().enumerate() {
+            let ry = y + 10. + i as f32 * 22.;
+            writeln!(
+                s,
+                r##"<rect x="{}" y="{ry}" width="14" height="14" rx="3" fill="none" stroke="#{c:06x}" stroke-width="3"/>"##,
+                x + 10.
+            )
+            .unwrap();
+            writeln!(
+                s,
+                r##"<text x="{}" y="{}" font-size="13" fill="#1f2328">{}</text>"##,
+                x + 32.,
+                ry + 12.,
+                escape(caption)
+            )
+            .unwrap();
+        }
     }
     s.push_str("</svg>");
     Ok(s)
