@@ -430,6 +430,9 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
 
 /// Decode a legacy Visio 2003–2010 XML Drawing (`.vdx`).
 pub fn decode_vdx(xml: &str) -> Result<Loaded, String> {
+    if xml.len() > LIMIT {
+        return Err("This .vdx file exceeds the 32 MiB limit.".into());
+    }
     let clean = xml.trim_start_matches('\u{feff}').trim();
     let parsed = Document::parse(clean).map_err(|e| format!("Invalid Visio .vdx XML: {e}"))?;
     let root = parsed.root_element();

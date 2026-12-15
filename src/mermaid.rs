@@ -144,23 +144,28 @@ pub fn encode(sheet: &Sheet) -> String {
         }
     }
 
+    let mut visited: std::collections::HashSet<Id> = std::collections::HashSet::new();
     for n in &top_nodes {
-        if n.kind == Kind::Container || children_by_parent.contains_key(&n.id) {
-            let key = &id_to_key[&n.id];
-            let title = clean_label(&n.text);
-            out.push_str(&format!("    subgraph {key}[\"{title}\"]\n"));
-            if let Some(kids) = children_by_parent.get(&n.id) {
-                for kid in kids {
-                    out.push_str("        ");
-                    out.push_str(&format_node(&id_to_key[&kid.id], kid));
-                    out.push('\n');
-                }
-            }
-            out.push_str("    end\n");
-        } else {
-            out.push_str("    ");
-            out.push_str(&format_node(&id_to_key[&n.id], n));
-            out.push('\n');
+        emit_node(
+            n,
+            1,
+            &id_to_key,
+            &children_by_parent,
+            &mut visited,
+            &mut out,
+        );
+    }
+    // Emit any remaining nodes (e.g. if a malformed parent cycle existed).
+    for n in &sheet.nodes {
+        if !visited.contains(&n.id) {
+            emit_node(
+                n,
+                1,
+                &id_to_key,
+                &children_by_parent,
+                &mut visited,
+                &mut out,
+            );
         }
     }
 
@@ -176,7 +181,7 @@ pub fn encode(sheet: &Sheet) -> String {
             (false, false, false) => "---",
             _ => "-->",
         };
-        let lbl = clean_label(&l.text);
+        let lbl = clean_label(&l.text).replace('|', "/");
         if lbl.is_empty() {
             out.push_str(&format!("    {a} {op} {b}\n"));
         } else {
@@ -185,6 +190,35 @@ pub fn encode(sheet: &Sheet) -> String {
     }
 
     out
+}
+
+fn emit_node(
+    n: &Node,
+    depth: usize,
+    id_to_key: &HashMap<Id, String>,
+    children_by_parent: &HashMap<Id, Vec<&Node>>,
+    visited: &mut std::collections::HashSet<Id>,
+    out: &mut String,
+) {
+    if !visited.insert(n.id) {
+        return;
+    }
+    let indent = "    ".repeat(depth);
+    let key = &id_to_key[&n.id];
+    if n.kind == Kind::Container || children_by_parent.contains_key(&n.id) {
+        let title = clean_label(&n.text);
+        out.push_str(&format!("{indent}subgraph {key}[\"{title}\"]\n"));
+        if let Some(kids) = children_by_parent.get(&n.id) {
+            for kid in kids {
+                emit_node(kid, depth + 1, id_to_key, children_by_parent, visited, out);
+            }
+        }
+        out.push_str(&format!("{indent}end\n"));
+    } else {
+        out.push_str(&indent);
+        out.push_str(&format_node(key, n));
+        out.push('\n');
+    }
 }
 
 fn infer_direction(sheet: &Sheet) -> Direction {
@@ -542,5 +576,58 @@ flowchart LR
         assert_eq!(sheet.links.len(), 2);
         assert!(sheet.nodes.iter().any(|n| n.text == "Đăng nhập"));
         assert!(sheet.links.iter().any(|l| l.text == "Hợp lệ"));
+    }
+
+    #[test]
+    fn mermaid_nested_subgraphs_roundtrip_cleanly() {
+        let src = r#"
+flowchart LR
+    Client([Browser]) --> API
+    subgraph Cloud["Cloud Platform"]
+        subgraph Core["Core Cluster"]
+            API[API Server]
+            Worker[Export Worker]
+        end
+        DB[(PostgreSQL)]
+    end
+    API --> Worker
+    API --> DB
+"#;
+        let sheet = decode(src).expect("decode nested subgraphs");
+        let report = validate_sheet(&sheet);
+        assert!(
+            report.is_clean(),
+            "nested subgraph layout should be clean, got {report:?}"
+        );
+
+        let cloud = sheet
+            .nodes
+            .iter()
+            .find(|n| n.text == "Cloud Platform")
+            .unwrap();
+        let core = sheet
+            .nodes
+            .iter()
+            .find(|n| n.text == "Core Cluster")
+            .unwrap();
+        let api = sheet.nodes.iter().find(|n| n.text == "API Server").unwrap();
+        let worker = sheet
+            .nodes
+            .iter()
+            .find(|n| n.text == "Export Worker")
+            .unwrap();
+        assert!(cloud.rect.contains_rect(core.rect));
+        assert!(core.rect.contains_rect(api.rect));
+        assert!(core.rect.contains_rect(worker.rect));
+
+        let exported = encode(&sheet);
+        assert!(exported.contains("Cloud Platform"));
+        assert!(exported.contains("Core Cluster"));
+        assert!(exported.contains("API Server"));
+        assert!(exported.contains("Export Worker"));
+
+        let redecoded = decode(&exported).expect("re-decode nested subgraphs");
+        assert_eq!(redecoded.nodes.len(), sheet.nodes.len());
+        assert_eq!(redecoded.links.len(), sheet.links.len());
     }
 }

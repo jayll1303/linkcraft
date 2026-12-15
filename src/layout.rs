@@ -50,20 +50,58 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
     }
 
     let existing_ids: HashSet<Id> = sheet.nodes.iter().map(|n| n.id).collect();
+    let raw_parent: HashMap<Id, Option<Id>> =
+        sheet.nodes.iter().map(|n| (n.id, n.parent)).collect();
+
+    // Build an acyclic parent map (breaking any malformed parent cycles deterministically).
+    let mut parent_of: HashMap<Id, Option<Id>> = HashMap::with_capacity(sheet.nodes.len());
+    for n in &sheet.nodes {
+        let mut valid_parent = n.parent.filter(|p| *p != n.id && existing_ids.contains(p));
+        if let Some(p) = valid_parent {
+            let mut cur = Some(p);
+            let mut seen = HashSet::from([n.id]);
+            while let Some(c) = cur {
+                if !seen.insert(c) {
+                    // Cycle detected: detach this edge so both nodes remain reachable.
+                    valid_parent = None;
+                    break;
+                }
+                cur = raw_parent
+                    .get(&c)
+                    .copied()
+                    .flatten()
+                    .filter(|gp| existing_ids.contains(gp));
+            }
+        }
+        parent_of.insert(n.id, valid_parent);
+    }
+
     let mut children_by_parent: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     let mut top_level: Vec<Id> = Vec::new();
-
     for n in &sheet.nodes {
-        match n.parent {
-            Some(pid) if pid != n.id && existing_ids.contains(&pid) => {
-                children_by_parent.entry(pid).or_default().push(n.id);
-            }
-            _ => top_level.push(n.id),
+        match parent_of.get(&n.id).copied().flatten() {
+            Some(pid) => children_by_parent.entry(pid).or_default().push(n.id),
+            None => top_level.push(n.id),
         }
     }
 
-    // 1. Lay out children inside each container (bottom-up for any nested containers).
-    let container_ids: Vec<Id> = children_by_parent.keys().copied().collect();
+    // Compute depth for each container and process in descending depth order (true bottom-up).
+    let depth_of = |mut id: Id| -> usize {
+        let mut d = 0;
+        let mut seen = HashSet::from([id]);
+        while let Some(p) = parent_of.get(&id).copied().flatten() {
+            if !seen.insert(p) {
+                break;
+            }
+            d += 1;
+            id = p;
+        }
+        d
+    };
+    let mut container_ids: Vec<Id> = children_by_parent.keys().copied().collect();
+    container_ids.sort_by(|&a, &b| depth_of(b).cmp(&depth_of(a)).then_with(|| a.cmp(&b)));
+
+    // 1. Lay out children inside each container bottom-up, resizing each container around its children.
     for cid in container_ids {
         let kids = children_by_parent.get(&cid).cloned().unwrap_or_default();
         if kids.is_empty() {
@@ -77,7 +115,6 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
             .map(|l| (l.from, l.to))
             .collect();
 
-        // Inside containers, prefer TopDown for vertical readability unless the whole graph is TD and small.
         let inner_dir = match dir {
             Direction::LeftRight => Direction::TopDown,
             Direction::TopDown => Direction::LeftRight,
@@ -85,14 +122,17 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
         let sizes = collect_sizes(sheet, &kids);
         let placed = layout_subset(&kids, &internal_edges, &sizes, inner_dir, 48.0, 44.0);
 
-        // Compute bounding box of placed children and resize the container around them.
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         for (&id, &rect) in &placed {
-            if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == id) {
-                node.rect = rect;
+            if let Some(old_min) = sheet.nodes.iter().find(|n| n.id == id).map(|n| n.rect.min) {
+                let delta = rect.min - old_min;
+                if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == id) {
+                    node.rect = rect;
+                }
+                translate_descendants(sheet, &children_by_parent, id, delta);
             }
             min_x = min_x.min(rect.left());
             min_y = min_y.min(rect.top());
@@ -107,27 +147,22 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
         if let Some(container) = sheet.nodes.iter_mut().find(|n| n.id == cid) {
             let origin = container.rect.min;
             container.rect = Rect::from_min_size(origin, vec2(cw, ch));
-            // Shift children relative to container origin.
-            let dx = origin.x + CONTAINER_PAD_X - min_x;
-            let dy = origin.y + CONTAINER_PAD_TOP - min_y;
-            for &kid_id in &kids {
-                if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == kid_id) {
-                    node.rect = node.rect.translate(vec2(dx, dy));
-                }
-            }
+            let delta = vec2(
+                origin.x + CONTAINER_PAD_X - min_x,
+                origin.y + CONTAINER_PAD_TOP - min_y,
+            );
+            translate_descendants(sheet, &children_by_parent, cid, delta);
         }
     }
 
     // 2. Build top-level edges by lifting child endpoints to their top-level ancestor container.
-    let parent_of: HashMap<Id, Option<Id>> = sheet.nodes.iter().map(|n| (n.id, n.parent)).collect();
     let root_ancestor = |mut id: Id| -> Id {
-        let mut guard = 0;
-        while let Some(Some(p)) = parent_of.get(&id) {
-            if !existing_ids.contains(p) || *p == id || guard > 32 {
+        let mut seen = HashSet::from([id]);
+        while let Some(p) = parent_of.get(&id).copied().flatten() {
+            if !seen.insert(p) {
                 break;
             }
-            id = *p;
-            guard += 1;
+            id = p;
         }
         id
     };
@@ -146,7 +181,7 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
     let sizes = collect_sizes(sheet, &top_level);
     let placed = layout_subset(&top_level, &top_edges, &sizes, dir, GAP_X, GAP_Y);
 
-    // Move each top-level node (and translate its subtree by the same delta).
+    // Move each top-level node and translate its entire descendant subtree by the same delta.
     for (&id, &new_rect) in &placed {
         let Some(old_min) = sheet.nodes.iter().find(|n| n.id == id).map(|n| n.rect.min) else {
             continue;
@@ -155,10 +190,33 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
         if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == id) {
             node.rect = new_rect;
         }
+        translate_descendants(sheet, &children_by_parent, id, delta);
+    }
+}
+
+fn translate_descendants(
+    sheet: &mut Sheet,
+    children_by_parent: &BTreeMap<Id, Vec<Id>>,
+    root: Id,
+    delta: eframe::egui::Vec2,
+) {
+    let mut queue = VecDeque::new();
+    let mut visited = HashSet::from([root]);
+    if let Some(kids) = children_by_parent.get(&root) {
+        for &k in kids {
+            if visited.insert(k) {
+                queue.push_back(k);
+            }
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == id) {
+            node.rect = node.rect.translate(delta);
+        }
         if let Some(kids) = children_by_parent.get(&id) {
-            for &kid_id in kids {
-                if let Some(kid) = sheet.nodes.iter_mut().find(|n| n.id == kid_id) {
-                    kid.rect = kid.rect.translate(delta);
+            for &k in kids {
+                if visited.insert(k) {
+                    queue.push_back(k);
                 }
             }
         }
@@ -362,6 +420,21 @@ pub fn validate_sheet(sheet: &Sheet) -> ValidationReport {
         connected.insert(l.to);
     }
     let has_children: HashSet<Id> = sheet.nodes.iter().filter_map(|n| n.parent).collect();
+    let parent_map: HashMap<Id, Option<Id>> =
+        sheet.nodes.iter().map(|n| (n.id, n.parent)).collect();
+    let is_ancestor = |anc: Id, mut node: Id| -> bool {
+        let mut seen = HashSet::from([node]);
+        while let Some(p) = parent_map.get(&node).copied().flatten() {
+            if p == anc {
+                return true;
+            }
+            if !seen.insert(p) {
+                break;
+            }
+            node = p;
+        }
+        false
+    };
 
     for (i, a) in sheet.nodes.iter().enumerate() {
         if a.text.trim().is_empty() {
@@ -379,8 +452,8 @@ pub fn validate_sheet(sheet: &Sheet) -> ValidationReport {
             report.isolated_nodes.push(a.id);
         }
         for b in sheet.nodes.iter().skip(i + 1) {
-            // Skip parent-child overlap (containers intentionally enclose children).
-            if a.parent == Some(b.id) || b.parent == Some(a.id) {
+            // Skip ancestor-descendant overlap (containers intentionally enclose descendants).
+            if is_ancestor(a.id, b.id) || is_ancestor(b.id, a.id) {
                 continue;
             }
             if a.rect.intersects(b.rect) {
