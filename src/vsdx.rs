@@ -102,10 +102,39 @@ fn read_zip_entries(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
 }
 
 fn cell_val<'a>(shape: Xml<'a, 'a>, name: &str) -> Option<&'a str> {
-    shape
+    // .vsdx format: <Cell N="PinX" V="2.5"/>
+    if let Some(v) = shape
         .children()
         .find(|c| c.has_tag_name("Cell") && c.attribute("N") == Some(name))
         .and_then(|c| c.attribute("V"))
+    {
+        return Some(v);
+    }
+    // Legacy .vdx format: direct child or 1-level nested section child
+    // (e.g. <XForm><PinX>2.5</PinX></XForm>, <Fill><FillForegnd>#E1EDFF</FillForegnd></Fill>,
+    // <Line><LineColor>#487FDA</LineColor></Line>, <PageProps><PageHeight>11</PageHeight></PageProps>).
+    for child in shape.children().filter(|c| c.is_element()) {
+        if child.has_tag_name(name) {
+            if let Some(txt) = child.text().map(str::trim).filter(|t| !t.is_empty()) {
+                return Some(txt);
+            }
+        }
+        if matches!(
+            child.tag_name().name(),
+            "XForm" | "XForm1D" | "Fill" | "Line" | "PageProps" | "Char" | "Misc"
+        ) {
+            if let Some(txt) = child
+                .children()
+                .find(|g| g.has_tag_name(name))
+                .and_then(|g| g.text())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                return Some(txt);
+            }
+        }
+    }
+    None
 }
 
 fn cell_f32(shape: Xml<'_, '_>, name: &str) -> Option<f32> {
@@ -173,7 +202,10 @@ fn infer_kind(name: &str) -> Kind {
 
 fn parse_page(xml: &str, name: &str, doc: &mut Loaded) -> Result<(), String> {
     let parsed = Document::parse(xml).map_err(|e| format!("Invalid Visio page XML: {e}"))?;
-    let root = parsed.root_element();
+    parse_page_element(parsed.root_element(), name, doc)
+}
+
+fn parse_page_element(root: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> {
     let page_h_in = root
         .children()
         .find(|c| c.has_tag_name("PageSheet"))
@@ -384,9 +416,72 @@ pub fn decode(bytes: &[u8]) -> Result<Loaded, String> {
 pub fn load(path: &Path) -> Result<Loaded, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if bytes.len() > LIMIT {
-        return Err("This .vsdx file exceeds the 32 MiB limit.".into());
+        return Err("This Visio file exceeds the 32 MiB limit.".into());
+    }
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("vdx"))
+    {
+        let xml = std::str::from_utf8(&bytes).map_err(|e| format!("Invalid UTF-8 in .vdx: {e}"))?;
+        return decode_vdx(xml);
     }
     decode(&bytes)
+}
+
+/// Decode a legacy Visio 2003–2010 XML Drawing (`.vdx`).
+pub fn decode_vdx(xml: &str) -> Result<Loaded, String> {
+    if xml.len() > LIMIT {
+        return Err("This .vdx file exceeds the 32 MiB limit.".into());
+    }
+    let clean = xml.trim_start_matches('\u{feff}').trim();
+    let parsed = Document::parse(clean).map_err(|e| format!("Invalid Visio .vdx XML: {e}"))?;
+    let root = parsed.root_element();
+    if !root.has_tag_name("VisioDocument") {
+        return Err("Expected <VisioDocument> root element in .vdx file.".into());
+    }
+
+    let mut out = Loaded {
+        pages: Vec::new(),
+        imported: true,
+        skipped: 0,
+    };
+
+    if let Some(pages_el) = root.children().find(|c| c.has_tag_name("Pages")) {
+        for (idx, page_el) in pages_el
+            .children()
+            .filter(|c| c.has_tag_name("Page"))
+            .enumerate()
+        {
+            if out.pages.len() >= 64 {
+                break;
+            }
+            // Skip background template pages when marked Background="1".
+            if page_el.attribute("Background") == Some("1") {
+                continue;
+            }
+            let name = page_el
+                .attribute("Name")
+                .or_else(|| page_el.attribute("NameU"))
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Page {}", idx + 1));
+            parse_page_element(page_el, &name, &mut out)?;
+        }
+    }
+
+    if out.pages.is_empty() {
+        return Err("No supported Visio shapes found in this .vdx file.".into());
+    }
+    Ok(out)
+}
+
+pub fn load_vdx(path: &Path) -> Result<Loaded, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if bytes.len() > LIMIT {
+        return Err("This .vdx file exceeds the 32 MiB limit.".into());
+    }
+    let xml = std::str::from_utf8(&bytes).map_err(|e| format!("Invalid UTF-8 in .vdx: {e}"))?;
+    decode_vdx(xml)
 }
 
 #[cfg(test)]
@@ -505,5 +600,71 @@ mod tests {
         assert_eq!(p.links[0].text, "Check");
         assert!(p.links[0].start_arrow);
         assert!(p.links[0].arrow);
+    }
+
+    #[test]
+    fn imports_legacy_visio_vdx_multipage_shapes_and_connectors() {
+        let vdx = r##"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns="http://schemas.microsoft.com/visio/2003/core">
+  <Pages>
+    <Page ID="0" Name="Legacy Process">
+      <PageSheet>
+        <PageProps><PageWidth>11</PageWidth><PageHeight>8.5</PageHeight></PageProps>
+      </PageSheet>
+      <Shapes>
+        <Shape ID="1" NameU="Terminator" Type="Shape">
+          <XForm><PinX>2.0</PinX><PinY>6.5</PinY><Width>2.0</Width><Height>0.75</Height></XForm>
+          <Fill><FillForegnd>#d9f5ea</FillForegnd></Fill>
+          <Line><LineColor>#2b9b78</LineColor><LineWeight>0.025</LineWeight></Line>
+          <Text>Receive Order</Text>
+        </Shape>
+        <Shape ID="2" NameU="Database" Type="Shape">
+          <XForm><PinX>6.0</PinX><PinY>6.5</PinY><Width>1.8</Width><Height>1.0</Height></XForm>
+          <Fill><FillForegnd>#e1edff</FillForegnd></Fill>
+          <Text>ERP Store</Text>
+        </Shape>
+        <Shape ID="3" NameU="Dynamic connector" Type="Shape">
+          <XForm1D><BeginX>3.0</BeginX><EndX>5.1</EndX></XForm1D>
+          <Line><LinePattern>2</LinePattern><BeginArrow>0</BeginArrow><EndArrow>4</EndArrow></Line>
+          <Text>Sync</Text>
+        </Shape>
+      </Shapes>
+      <Connects>
+        <Connect FromSheet="3" FromCell="BeginX" ToSheet="1"/>
+        <Connect FromSheet="3" FromCell="EndX" ToSheet="2"/>
+      </Connects>
+    </Page>
+    <Page ID="1" Name="Background" Background="1">
+      <Shapes>
+        <Shape ID="9" NameU="Process"><XForm><PinX>1</PinX><PinY>1</PinY></XForm><Text>BG</Text></Shape>
+      </Shapes>
+    </Page>
+    <Page ID="2" NameU="Overview">
+      <Shapes>
+        <Shape ID="10" NameU="Cloud"><XForm><PinX>4.0</PinX><PinY>4.0</PinY></XForm><Text>Edge</Text></Shape>
+      </Shapes>
+    </Page>
+  </Pages>
+</VisioDocument>"##;
+
+        let loaded = decode_vdx(vdx).expect("decode legacy .vdx");
+        assert!(loaded.imported);
+        assert_eq!(loaded.pages.len(), 2);
+        let p0 = &loaded.pages[0];
+        assert_eq!(p0.name, "Legacy Process");
+        assert_eq!(p0.nodes.len(), 2);
+        assert_eq!(p0.nodes[0].kind, Kind::Terminal);
+        assert_eq!(p0.nodes[0].text, "Receive Order");
+        assert_eq!(p0.nodes[0].fill, 0xd9f5ea);
+        assert_eq!(p0.nodes[1].kind, Kind::Store);
+        assert_eq!(p0.links.len(), 1);
+        assert_eq!(p0.links[0].text, "Sync");
+        assert!(p0.links[0].dashed);
+        assert!(p0.links[0].arrow);
+        assert!(!p0.links[0].start_arrow);
+
+        let p1 = &loaded.pages[1];
+        assert_eq!(p1.name, "Overview");
+        assert_eq!(p1.nodes[0].kind, Kind::Cloud);
     }
 }

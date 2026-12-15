@@ -1,6 +1,6 @@
 use eframe::egui::{self as eg, *};
 use linkcraft::{
-    drawio, export,
+    drawio, export, layout, mermaid,
     model::{Id as Item, Link, *},
     templates::TemplateKind,
     vsdx,
@@ -27,6 +27,7 @@ enum ExportFormat {
     Svg,
     Png,
     Pdf,
+    Mermaid,
 }
 #[derive(Clone)]
 enum Gesture {
@@ -81,6 +82,9 @@ struct Editor {
     snap: bool,
     color: usize,
     help: bool,
+    mermaid_open: bool,
+    mermaid_text: String,
+    mermaid_error: Option<String>,
     notice: Option<(String, f64)>,
     last_view: Rect,
     tab: Tab,
@@ -136,6 +140,9 @@ impl Editor {
             snap: true,
             color: 1,
             help: false,
+            mermaid_open: false,
+            mermaid_text: String::new(),
+            mermaid_error: None,
             notice: None,
             last_view: Rect::NOTHING,
             tab: Tab::Home,
@@ -540,12 +547,64 @@ impl Editor {
             self.replace(kind.build(), kind.name(), None);
         }
     }
+    fn auto_layout(&mut self, ctx: &Context, dir: layout::Direction) {
+        self.finish_edit();
+        if self.sheet().nodes.is_empty() {
+            return;
+        }
+        self.begin();
+        layout::apply(self.sheet_mut(), dir);
+        self.commit();
+        self.fit = true;
+        self.hint(
+            ctx,
+            match dir {
+                layout::Direction::TopDown => "Auto-layout applied (Top-Down)",
+                layout::Direction::LeftRight => "Auto-layout applied (Left-Right)",
+            },
+        );
+    }
+    fn copy_mermaid(&mut self, ctx: &Context) {
+        self.finish_edit();
+        let target = self.selection_or_page_sheet();
+        ctx.copy_text(mermaid::encode(&target));
+        self.hint(ctx, "Mermaid copied");
+    }
+    fn open_mermaid_modal(&mut self) {
+        self.finish_edit();
+        if self.mermaid_text.trim().is_empty() {
+            self.mermaid_text = mermaid::encode(self.sheet());
+        }
+        self.mermaid_error = None;
+        self.mermaid_open = true;
+    }
+    fn import_mermaid(&mut self, ctx: &Context) {
+        match mermaid::decode(&self.mermaid_text) {
+            Ok(sheet) => {
+                self.begin();
+                let active = self.book.active;
+                self.book.pages[active] = sheet;
+                self.selected.clear();
+                self.commit();
+                self.fit = true;
+                self.mermaid_error = None;
+                self.mermaid_open = false;
+                self.hint(ctx, "Mermaid imported");
+            }
+            Err(e) => {
+                self.mermaid_error = Some(e);
+            }
+        }
+    }
     fn browse(&mut self, ctx: &Context) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = ctx;
             if let Some(p) = rfd::FileDialog::new()
-                .add_filter("Diagrams (draw.io, Visio)", &["drawio", "xml", "vsdx"])
+                .add_filter(
+                    "Diagrams (draw.io, Visio, Mermaid)",
+                    &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid"],
+                )
                 .pick_file()
             {
                 self.open(p);
@@ -573,14 +632,25 @@ impl Editor {
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn open(&mut self, p: PathBuf) {
-        let is_vsdx = p
+        let ext = p
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("vsdx"));
-        let doc = match if is_vsdx {
-            vsdx::load(&p)
-        } else {
-            drawio::load(&p)
-        } {
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let doc = match ext.as_str() {
+            "vsdx" => vsdx::load(&p),
+            "vdx" => vsdx::load_vdx(&p),
+            "mmd" | "mermaid" => std::fs::read_to_string(&p)
+                .map_err(|e| e.to_string())
+                .and_then(|s| mermaid::decode(&s))
+                .map(|sheet| drawio::Loaded {
+                    pages: vec![sheet],
+                    imported: true,
+                    skipped: 0,
+                }),
+            _ => drawio::load(&p),
+        };
+        let doc = match doc {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
@@ -593,16 +663,29 @@ impl Editor {
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn open_bytes(&mut self, filename: &str, bytes: &[u8]) {
         let path = Path::new(filename);
-        let is_vsdx = path
+        let ext = path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("vsdx"));
-        let doc = match if is_vsdx {
-            vsdx::decode(bytes)
-        } else {
-            std::str::from_utf8(bytes)
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let doc = match ext.as_str() {
+            "vsdx" => vsdx::decode(bytes),
+            "vdx" => std::str::from_utf8(bytes)
+                .map_err(|e| format!("Invalid UTF-8 in .vdx: {e}"))
+                .and_then(vsdx::decode_vdx),
+            "mmd" | "mermaid" => std::str::from_utf8(bytes)
+                .map_err(|e| format!("Invalid UTF-8 in Mermaid file: {e}"))
+                .and_then(mermaid::decode)
+                .map(|sheet| drawio::Loaded {
+                    pages: vec![sheet],
+                    imported: true,
+                    skipped: 0,
+                }),
+            _ => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 XML: {e}"))
-                .and_then(drawio::decode)
-        } {
+                .and_then(drawio::decode),
+        };
+        let doc = match doc {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
@@ -664,17 +747,24 @@ impl Editor {
     }
     fn export(&mut self, ctx: &Context, fmt: ExportFormat) {
         self.finish_edit();
-        let svg = match export::svg(self.sheet()) {
-            Ok(s) => s,
-            Err(e) => {
-                message("Export", e);
-                return;
-            }
-        };
         let (ext, mime) = match fmt {
             ExportFormat::Svg => ("svg", "image/svg+xml"),
             ExportFormat::Png => ("png", "image/png"),
             ExportFormat::Pdf => ("pdf", "application/pdf"),
+            ExportFormat::Mermaid => ("mmd", "text/plain"),
+        };
+        let payload: Result<Vec<u8>, String> = match fmt {
+            ExportFormat::Mermaid => Ok(mermaid::encode(self.sheet()).into_bytes()),
+            ExportFormat::Svg => export::svg(self.sheet()).map(String::into_bytes),
+            ExportFormat::Png => export::svg(self.sheet()).and_then(|s| export::png(&s)),
+            ExportFormat::Pdf => export::svg(self.sheet()).and_then(|s| export::pdf(&s)),
+        };
+        let bytes = match payload {
+            Ok(b) => b,
+            Err(e) => {
+                message("Export", e);
+                return;
+            }
         };
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -691,16 +781,7 @@ impl Editor {
                     message("Export", format!("Choose a .{ext} file."));
                     return;
                 }
-                let result = match fmt {
-                    ExportFormat::Png => {
-                        export::png(&svg).and_then(|bytes| drawio::write(&p, &bytes))
-                    }
-                    ExportFormat::Pdf => {
-                        export::pdf(&svg).and_then(|bytes| drawio::write(&p, &bytes))
-                    }
-                    ExportFormat::Svg => drawio::write(&p, svg.as_bytes()),
-                };
-                match result {
+                match drawio::write(&p, &bytes) {
                     Ok(_) => self.hint(ctx, "Diagram exported"),
                     Err(e) => message("Export failed", e),
                 }
@@ -709,19 +790,14 @@ impl Editor {
         #[cfg(target_arch = "wasm32")]
         {
             let filename = format!("{}.{}", self.name, ext);
-            let bytes = match fmt {
-                ExportFormat::Png => export::png(&svg),
-                ExportFormat::Pdf => export::pdf(&svg),
-                ExportFormat::Svg => Ok(svg.into_bytes()),
-            };
-            match bytes.and_then(|b| platform::trigger_web_download(&filename, mime, &b)) {
+            match platform::trigger_web_download(&filename, mime, &bytes) {
                 Ok(_) => self.hint(ctx, "Diagram exported"),
                 Err(e) => message("Export failed", e),
             }
         }
     }
     fn shortcuts(&mut self, ctx: &Context) {
-        if self.help || self.edit.is_some() || ctx.wants_keyboard_input() {
+        if self.help || self.mermaid_open || self.edit.is_some() || ctx.wants_keyboard_input() {
             return;
         }
         let modifiers = ctx.input(|i| {
@@ -757,6 +833,8 @@ impl Editor {
                 self.browse(ctx)
             } else if key(Key::N) {
                 self.new_doc(false)
+            } else if key(Key::M) {
+                self.open_mermaid_modal()
             } else if key(Key::Z) {
                 self.history(shift)
             } else if key(Key::Y) {

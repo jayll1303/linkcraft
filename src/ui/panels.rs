@@ -292,6 +292,9 @@ impl Editor {
                         .show(ui, |ui| self.inspector(ui));
                 });
         }
+        if self.mermaid_open {
+            self.mermaid_dialog(ctx)
+        }
         CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.canvas(ui));
@@ -791,6 +794,7 @@ impl Editor {
                     ("Undo / redo", "Ctrl + Z / Y"),
                     ("Save / save as", "Ctrl + S / Ctrl + Shift + S"),
                     ("Export SVG / PNG", "Ctrl + E / Ctrl + Shift + E"),
+                    ("Mermaid code", "Ctrl + M"),
                     ("Cancel", "Esc"),
                 ] {
                     pair(ui, name, key)
@@ -802,6 +806,138 @@ impl Editor {
             });
         if result.should_close() {
             self.help = false
+        }
+    }
+    fn mermaid_dialog(&mut self, ctx: &Context) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.mermaid_open = false;
+            return;
+        }
+        let ctrl_enter =
+            ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(Key::Enter));
+        if ctrl_enter {
+            self.import_mermaid(ctx);
+            return;
+        }
+
+        let mut do_import = false;
+        let mut do_load = false;
+        let mut do_copy = false;
+        let mut do_close = false;
+
+        SidePanel::right("mermaid_panel")
+            .exact_width(360.)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(rgb(WHITE))
+                    .inner_margin(Margin::symmetric(14, 12))
+                    .stroke(Stroke::new(1_f32, rgb(BORDER))),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    glyph(ui, Icon::Layers, ACC);
+                    ui.label(rich("Mermaid Code ↔ Diagram", 15., true, INK));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (r, res) = ui.allocate_exact_size(vec2(24., 24.), Sense::click());
+                        if res.hovered() {
+                            ui.painter().rect_filled(r, 4., rgb(WASH));
+                        }
+                        icon(ui.painter(), r.center(), Icon::Close, rgb(MUTED));
+                        if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            do_close = true;
+                        }
+                    });
+                });
+                ui.add_space(4.);
+                ui.label(rich(
+                    "Paste Mermaid flowchart/graph code (supports subgraph containers) or load from canvas. Press Ctrl+Enter to import.",
+                    12.,
+                    false,
+                    MUTED,
+                ));
+                ui.add_space(8.);
+
+                // Primary action bar above editor so buttons are always visible and clickable.
+                ui.horizontal(|ui| {
+                    let (r, res) = ui.allocate_exact_size(vec2(144., 32.), Sense::click());
+                    let bg = if res.hovered() { 0x184480 } else { ACC };
+                    ui.painter().rect_filled(r, 5., rgb(bg));
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "Import to Canvas",
+                        font(13., true),
+                        Color32::WHITE,
+                    );
+                    if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        do_import = true;
+                    }
+
+                    let (r, res) = ui.allocate_exact_size(vec2(112., 32.), Sense::click());
+                    ui.painter().rect(
+                        r,
+                        5.,
+                        rgb(if res.hovered() { WASH } else { SOFT }),
+                        Stroke::new(1_f32, rgb(BORDER)),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "From Canvas",
+                        font(12.5, false),
+                        rgb(INK),
+                    );
+                    if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        do_load = true;
+                    }
+
+                    let (r, res) = ui.allocate_exact_size(vec2(60., 32.), Sense::click());
+                    ui.painter().rect(
+                        r,
+                        5.,
+                        rgb(if res.hovered() { WASH } else { SOFT }),
+                        Stroke::new(1_f32, rgb(BORDER)),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "Copy",
+                        font(12.5, false),
+                        rgb(INK),
+                    );
+                    if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        do_copy = true;
+                    }
+                });
+
+                if let Some(err) = &self.mermaid_error {
+                    ui.add_space(6.);
+                    ui.label(rich(err, 12., false, 0xbc3c50));
+                }
+                ui.add_space(8.);
+                ScrollArea::vertical().show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(&mut self.mermaid_text)
+                            .code_editor()
+                            .desired_rows(22)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+            });
+
+        if do_import {
+            self.import_mermaid(ctx);
+        } else if do_load {
+            self.mermaid_text = mermaid::encode(self.sheet());
+            self.mermaid_error = None;
+        } else if do_copy {
+            ctx.copy_text(self.mermaid_text.clone());
+            self.hint(ctx, "Mermaid copied");
+        } else if do_close {
+            self.mermaid_open = false;
         }
     }
 }

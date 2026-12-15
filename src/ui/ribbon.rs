@@ -360,16 +360,20 @@ impl Editor {
                         ("SVG vector", "Ctrl+E"),
                         ("PNG image  2×", "Ctrl+Shift+E"),
                         ("PDF document", ""),
+                        ("Mermaid (.mmd)", ""),
                         ("Copy SVG", ""),
                         ("Copy PNG", ""),
+                        ("Copy Mermaid", ""),
                     ],
                 ) {
                     match i {
                         0 => self.export(ctx, ExportFormat::Svg),
                         1 => self.export(ctx, ExportFormat::Png),
                         2 => self.export(ctx, ExportFormat::Pdf),
-                        3 => self.copy_svg(ctx),
-                        _ => self.copy_png(ctx),
+                        3 => self.export(ctx, ExportFormat::Mermaid),
+                        4 => self.copy_svg(ctx),
+                        5 => self.copy_png(ctx),
+                        _ => self.copy_mermaid(ctx),
                     }
                 }
                 if header_button(
@@ -836,6 +840,20 @@ impl Editor {
                 self.insert_near_center(k);
             }
         }
+        let b = bar.group(ui, 82., "Code");
+        if command(
+            ui,
+            area(b, 0., 0., 80., 56.),
+            Icon::Layers,
+            "Mermaid",
+            "Import / edit Mermaid code   Ctrl+M",
+            self.mermaid_open,
+            true,
+        )
+        .clicked()
+        {
+            self.open_mermaid_modal()
+        }
     }
     fn design(&mut self, ui: &Ui, bar: &mut Strip) {
         let b = bar.group(ui, 376., "Page Colors");
@@ -922,6 +940,33 @@ impl Editor {
                 }
                 self.commit()
             }
+        }
+        let b = bar.group(ui, 168., "Auto Layout");
+        if command(
+            ui,
+            area(b, 0., 0., 82., 56.),
+            Icon::Down,
+            "Top-Down",
+            "Arrange shapes hierarchically top to bottom",
+            false,
+            !self.sheet().nodes.is_empty(),
+        )
+        .clicked()
+        {
+            self.auto_layout(ui.ctx(), layout::Direction::TopDown);
+        }
+        if command(
+            ui,
+            area(b, 84., 0., 82., 56.),
+            Icon::Align,
+            "Left-Right",
+            "Arrange shapes hierarchically left to right",
+            false,
+            !self.sheet().nodes.is_empty(),
+        )
+        .clicked()
+        {
+            self.auto_layout(ui.ctx(), layout::Direction::LeftRight);
         }
     }
     fn view(&mut self, ui: &mut Ui, bar: &mut Strip) {

@@ -23,11 +23,12 @@ LinkCraft is designed as an open-source replacement for Microsoft Visio and draw
 
 - **Visio-style Ribbon UI**: `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon, formatting pane, and built-in **Starter Templates** (`System Architecture`, `Approval Flowchart`, `Swimlane Process`).
 - **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases, AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, **first-class Groups & Containers** (`Ctrl+G` / `Ctrl+Shift+G` with relative child movement and drag-to-container auto-parenting), and **smart alignment & equal-spacing guides** while dragging.
-- **Native Desktop + Browser (WebAssembly)**: Compiles to `wasm32-unknown-unknown` via Trunk with full client-side `.drawio`/`.vsdx` file opening and `.drawio`/SVG/PNG/PDF downloads—no backend server required.
-- **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG` and `Copy PNG`.
-- **Native `.drawio` + Visio `.vsdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` diagrams; saves clean `.drawio` XML.
-- **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, or PDF 1.4 with automatic embedded font fallback for headless environments.
-- **CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server for AI agents (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`) plus `linkcraft inspect` and `linkcraft export`.
+- **Native Desktop + Browser (WebAssembly)**: Compiles to `wasm32-unknown-unknown` via Trunk with full client-side `.drawio`/`.vsdx`/`.vdx`/`.mmd` file opening and `.drawio`/Mermaid/SVG/PNG/PDF downloads—no backend server required.
+- **2-Way Mermaid & Hierarchical Auto-Layout**: Paste or edit Mermaid `flowchart`/`graph` code (including `subgraph` containers) via `Ctrl+M` (`Insert > Mermaid`), import with automatic cycle-safe hierarchical layout (`Top-Down` / `Left-Right` in `Design > Auto Layout`), or export any diagram back to Mermaid (`.mmd` / `Copy Mermaid`).
+- **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG`, `Copy PNG`, and `Copy Mermaid`.
+- **Native `.drawio` + Visio `.vsdx` & Legacy `.vdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) drawings; saves clean `.drawio` XML.
+- **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, PDF 1.4, or Mermaid (`.mmd`) with automatic embedded font fallback for headless environments.
+- **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 12 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`) plus `linkcraft inspect`, `linkcraft export`, and `linkcraft layout`.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
 
 <p align="center">
@@ -42,6 +43,7 @@ LinkCraft is designed as an open-source replacement for Microsoft Visio and draw
 | `V` / `T` / `C` / `H` | Pointer, text, connector, and pan tools |
 | `F2` / `F3` | Edit selected label / toggle formatting pane |
 | `Ctrl+G` / `Ctrl+Shift+G` | Group into container / ungroup or detach |
+| `Ctrl+M` | Open Mermaid Code ↔ Diagram modal |
 | `Ctrl+B` | Toggle bold on selected shapes |
 | `Ctrl+F1` / `F1` | Collapse ribbon / show shortcut help |
 | `Space+drag` / Wheel / `F` | Pan, zoom at pointer, or fit page |
@@ -56,14 +58,18 @@ LinkCraft is designed as an open-source replacement for Microsoft Visio and draw
 ## CLI & MCP Server
 
 ```bash
-# Inspect any .drawio or .vsdx file as structured JSON
+# Inspect any .drawio, .vsdx, .vdx, or .mmd file as structured JSON
 linkcraft inspect workflow.drawio
 
-# Export to SVG, 2x PNG, PDF, or convert .vsdx -> .drawio
-linkcraft export diagram.vsdx diagram.drawio
+# Export to SVG, 2x PNG, PDF, Mermaid (.mmd), or convert .vsdx/.vdx/.mmd -> .drawio
+linkcraft export diagram.vdx diagram.drawio
 linkcraft export workflow.drawio output.pdf --page "Page 1"
+linkcraft export workflow.drawio workflow.mmd
 
-# Start the MCP JSON-RPC 2.0 server over stdio for AI agents
+# Apply hierarchical auto-layout (td = top-down, lr = left-right)
+linkcraft layout messy.drawio clean.drawio --direction lr
+
+# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (12 tools)
 linkcraft mcp
 ```
 
@@ -78,7 +84,11 @@ cargo test --release --locked -- --test-threads=1
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo fmt --all -- --check
 
-# Optional wgpu GPU backend (for cross-platform / WASM readiness)
+# WebAssembly (browser) build
+rustup target add wasm32-unknown-unknown
+trunk build --release
+
+# Optional wgpu GPU backend
 cargo check --no-default-features --features wgpu
 LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 ```
@@ -89,15 +99,19 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | --- | --- |
 | `src/model.rs` | Shapes, connectors, containers/groups, geometry, obstacle-aware routing |
 | `src/drawio.rs` | `.drawio` XML encoding and decoding (plain, compressed, containers, waypoints) |
-| `src/vsdx.rs` | Zero-dependency Microsoft Visio `.vsdx` archive importer |
+| `src/vsdx.rs` | Zero-dependency Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) importer |
+| `src/layout.rs` | Deterministic hierarchical Auto-Layout (`TopDown`/`LeftRight`) and diagram validator |
+| `src/mermaid.rs` | Two-way Mermaid `flowchart`/`graph` + `subgraph` parser and serializer |
+| `src/templates.rs` | Built-in starter diagram templates (`System Architecture`, `Approval Flowchart`, `Swimlane Process`) |
 | `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
-| `src/mcp.rs` | Zero-dependency CLI and MCP JSON-RPC 2.0 server |
+| `src/mcp.rs` | Zero-dependency CLI and 12-tool MCP JSON-RPC 2.0 server |
 | `src/ui.rs` | Document state, undo/redo, clipboard interop, shortcuts, and file I/O |
+| `src/ui/platform.rs` | Desktop (`rfd`/OS) and WebAssembly (`web-sys`) platform bridge |
 | `src/ui/ribbon.rs` | Ribbon tabs and commands |
-| `src/ui/panels.rs` | Shape stencils, formatting pane, and inline label editor |
+| `src/ui/panels.rs` | Shape stencils, formatting pane, inline label editor, and Mermaid modal |
 | `src/ui/canvas.rs` | Canvas gestures, AutoConnect, smart guides, container drop, and rendering |
 | `src/ui/paper.rs` | Page sheet, rulers, and grid |
-| `src/ui/widgets.rs` | Fonts, custom icons, and shared UI controls |
+| `src/ui/widgets.rs` | Embedded icon, fonts, custom icons, and shared UI controls |
 | `src/ui/interactions.rs` | Headless end-to-end UI interaction tests |
 | `packaging/com.artcraft.linkcraft.desktop` | Linux desktop integration metadata (`com.artcraft.linkcraft`) |
 
