@@ -13,19 +13,6 @@ fn corners(r: Rect) -> [Pos2; 4] {
 fn ports(n: &Node) -> [Pos2; 4] {
     [Vec2::RIGHT, Vec2::DOWN, Vec2::LEFT, Vec2::UP].map(|d| n.anchor(n.rect.center() + d))
 }
-fn near(p: Pos2, a: Pos2, b: Pos2, r: f32) -> bool {
-    let v = b - a;
-    let t = (p - a).dot(v) / v.length_sq().max(0.00001);
-    p.distance(a + v * t.clamp(0., 1.)) < r
-}
-fn path_hit(e: &Link, s: &Sheet, p: Pos2, r: f32) -> bool {
-    let pts = e.path(s);
-    if pts.len() < 2 {
-        return false;
-    }
-    pts.windows(2).any(|v| near(p, v[0], v[1], r))
-        || (!e.text.is_empty() && midpoint(&pts).distance(p) < 17.)
-}
 fn snap_move_with_guides(
     raw_d: Vec2,
     originals: &[(Item, Rect)],
@@ -617,20 +604,24 @@ impl Editor {
                 .collect();
             self.begin();
             self.gesture = Gesture::Move(at, orig);
-        } else if let Some(edge) = self
-            .sheet()
-            .links
-            .iter()
-            .rev()
-            .find(|e| path_hit(e, self.sheet(), at, 7. / self.zoom))
-        {
-            self.selected = vec![edge.id];
+        } else if let Some(edge_id) = self.link_at(at, 7. / self.zoom) {
+            self.selected = vec![edge_id];
         } else {
             if !add {
                 self.selected.clear()
             }
             self.gesture = Gesture::Box(at, self.selected.clone());
         }
+    }
+    fn link_at(&mut self, world: Pos2, radius: f32) -> Option<Item> {
+        let active = self.book.active;
+        let sh = &self.book.pages[active];
+        self.route_cache.sync(active, sh);
+        sh.links
+            .iter()
+            .rev()
+            .find(|e| self.route_cache.hit_test(e, sh, world, radius))
+            .map(|e| e.id)
     }
     fn drag(&mut self, mouse: Pos2, delta: Vec2, release: bool, unsnap: bool) {
         let at = self.world(mouse);
@@ -790,18 +781,21 @@ impl Editor {
         let r = self.viewport(outer);
         let painter = ui.painter_at(r);
         let ctx = ui.ctx();
-        let (mouse, pri, middle, down, delta, scroll, mods, space) = ctx.input(|i| {
-            (
-                i.pointer.interact_pos(),
-                i.pointer.primary_pressed(),
-                i.pointer.button_pressed(PointerButton::Middle),
-                i.pointer.primary_down() || i.pointer.middle_down(),
-                i.pointer.delta(),
-                i.raw_scroll_delta.y,
-                i.modifiers,
-                i.key_down(Key::Space),
-            )
-        });
+        let mm_rect = self.minimap_rect(r);
+        let (mouse, pri, middle, down, delta, scroll_vec, zoom_delta, mods, space) =
+            ctx.input(|i| {
+                (
+                    i.pointer.interact_pos(),
+                    i.pointer.primary_pressed(),
+                    i.pointer.button_pressed(PointerButton::Middle),
+                    i.pointer.primary_down() || i.pointer.middle_down(),
+                    i.pointer.delta(),
+                    i.smooth_scroll_delta,
+                    i.zoom_delta(),
+                    i.modifiers,
+                    i.key_down(Key::Space),
+                )
+            });
         // Button-down and the entire drag can arrive in one frame.
         let (origin, secondary_pos) = ctx.input(|i| {
             let mut pri_mid = None;
@@ -836,13 +830,7 @@ impl Editor {
                     self.selected = vec![id];
                 }
                 self.open_context_menu(sec_pos, ContextTarget::Shape(id));
-            } else if let Some(link_id) = self
-                .sheet()
-                .links
-                .iter()
-                .find(|l| path_hit(l, self.sheet(), world, 8. / self.zoom))
-                .map(|l| l.id)
-            {
+            } else if let Some(link_id) = self.link_at(world, 8. / self.zoom) {
                 self.selected = vec![link_id];
                 self.open_context_menu(sec_pos, ContextTarget::Link(link_id));
             } else {
@@ -851,6 +839,7 @@ impl Editor {
         }
         if let Some(start) = origin.filter(|p| {
             r.contains(*p)
+                && !mm_rect.is_some_and(|mm| mm.contains(*p))
                 && ctx.layer_id_at(*p) == Some(ui.layer_id())
                 && !self.help
                 && self.edit.is_none()
@@ -863,21 +852,31 @@ impl Editor {
             }
         }
         let hover = mouse.filter(|q| {
-            r.contains(*q) && !self.help && self.edit.is_none() && resp.contains_pointer()
+            r.contains(*q)
+                && !mm_rect.is_some_and(|mm| mm.contains(*q))
+                && !self.help
+                && self.edit.is_none()
+                && resp.contains_pointer()
         });
         if let Some(m) = hover {
-            if scroll != 0. {
-                self.zoom_at((scroll * 0.002).exp(), m);
+            if (zoom_delta - 1.0).abs() > 1e-4 {
+                // Native trackpad pinch-to-zoom or Ctrl/Cmd + wheel
+                self.zoom_at(zoom_delta, m);
+            } else if scroll_vec != Vec2::ZERO {
+                if scroll_vec.x.abs() >= 0.5 || mods.shift {
+                    // Two-finger trackpad pan or Shift+wheel pan
+                    self.pan += scroll_vec;
+                } else {
+                    self.zoom_at((scroll_vec.y * 0.0022).exp(), m);
+                }
             }
 
             if resp.clicked() && self.tool == Tool::Select && self.source.is_none() {
-                if let Some(id) = self.node_at(self.world(m)).or_else(|| {
-                    self.sheet()
-                        .links
-                        .iter()
-                        .find(|l| path_hit(l, self.sheet(), self.world(m), 7. / self.zoom))
-                        .map(|e| e.id)
-                }) {
+                let wpos = self.world(m);
+                let hit_id = self
+                    .node_at(wpos)
+                    .or_else(|| self.link_at(wpos, 7. / self.zoom));
+                if let Some(id) = hit_id {
                     if self.selected == [id] && repeated_click(&resp, resp.id.with(id)) {
                         self.commit();
                         self.gesture = Gesture::Idle;
@@ -922,7 +921,12 @@ impl Editor {
         }
         self.paper(ui, outer);
         let z = self.zoom;
-        let sh = self.sheet();
+        let pan = self.pan;
+        let to_screen = |pt: Pos2| pt * z + pan;
+        let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));
+        let active = self.book.active;
+        let sh = &self.book.pages[active];
+        self.route_cache.sync(active, sh);
         if sh.nodes.is_empty() && matches!(self.gesture, Gesture::Idle) {
             painter.text(
                 r.center() - vec2(0., 14.),
@@ -939,15 +943,20 @@ impl Editor {
                 rgb(MUTED),
             );
         }
-        let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));
-        let draw_canvas_node = |n: &Node| {
-            let rect = Rect::from_min_max(self.screen(n.rect.min), self.screen(n.rect.max));
+        let selected = &self.selected;
+        let drop_container = self.drop_container;
+        let source = self.source;
+        let edit_id = self.edit.as_ref().map(|e| e.id);
+        let tool = self.tool;
+        let text_cache = &mut self.text_cache;
+        let mut draw_canvas_node = |n: &Node| {
+            let rect = Rect::from_min_max(to_screen(n.rect.min), to_screen(n.rect.max));
             if !rect.expand(15.).intersects(r) {
                 return;
             }
-            let sel = self.selected.contains(&n.id);
-            let focus = hot == Some(n.id) && self.source.is_some() && self.source != Some(n.id);
-            if self.drop_container == Some(n.id) {
+            let sel = selected.contains(&n.id);
+            let focus = hot == Some(n.id) && source.is_some() && source != Some(n.id);
+            if drop_container == Some(n.id) {
                 painter.rect(
                     rect.expand(4.),
                     4.,
@@ -981,8 +990,8 @@ impl Editor {
                     Stroke::new((n.width * z).max(0.8), rgb(n.stroke)),
                 );
             }
-            if self.edit.as_ref().is_none_or(|e| e.id != n.id) {
-                let text = export::lines(n).join("\n");
+            if edit_id != Some(n.id) {
+                let text = text_cache.formatted_for(n);
                 let (at, align) = if n.label_below {
                     (
                         pos2(rect.center().x, rect.max.y + 4. * z),
@@ -993,7 +1002,7 @@ impl Editor {
                 };
                 painter.text(at, align, text, font(n.size * z, n.bold), rgb(n.ink));
             }
-            if sel && self.selected.len() == 1 {
+            if sel && selected.len() == 1 {
                 // Signature MS Visio white square handles with green border
                 for pt in corners(rect) {
                     painter.rect(
@@ -1005,10 +1014,10 @@ impl Editor {
                     );
                 }
             }
-            if (sel || hot == Some(n.id) || self.source == Some(n.id)) && self.tool != Tool::Pan {
+            if (sel || hot == Some(n.id) || source == Some(n.id)) && tool != Tool::Pan {
                 // Signature MS Visio connection points (×) with green glue-snap hover box
                 for at in ports(n) {
-                    let sp = self.screen(at);
+                    let sp = to_screen(at);
                     let port_hot = hover.is_some_and(|m| sp.distance(m) < 8.);
                     if port_hot {
                         painter.rect(
@@ -1032,19 +1041,30 @@ impl Editor {
             draw_canvas_node(n);
         }
         for edge in &sh.links {
-            let path = edge.path(sh);
-            if path.len() < 2 {
+            let cached = self.route_cache.path_for(edge, sh);
+            if cached.pts.len() < 2 {
                 continue;
             }
-            let pts: Vec<_> = path.iter().map(|p| self.screen(*p)).collect();
-            let selected = self.selected.contains(&edge.id);
-            let c = if selected {
+            let is_selected = selected.contains(&edge.id);
+            let screen_bounds =
+                Rect::from_min_max(to_screen(cached.bounds.min), to_screen(cached.bounds.max));
+            let cull_margin = if edge.text.is_empty() {
+                24. + edge.width * z
+            } else {
+                140. + edge.width * z
+            };
+            if !is_selected && !screen_bounds.expand(cull_margin).intersects(r) {
+                continue;
+            }
+            let path = &cached.pts;
+            let pts: Vec<_> = path.iter().map(|p| to_screen(*p)).collect();
+            let c = if is_selected {
                 rgb(VISIO_GREEN)
             } else {
                 rgb(edge.color)
             };
             let stroke = Stroke::new((edge.width * z).max(1.), c);
-            if selected {
+            if is_selected {
                 painter.add(Shape::line(
                     pts.clone(),
                     Stroke::new(7_f32, Color32::from_rgba_unmultiplied(16, 124, 16, 36)),
@@ -1057,31 +1077,31 @@ impl Editor {
             }
             if edge.start_arrow {
                 painter.add(Shape::convex_polygon(
-                    start_head(&path).iter().map(|p| self.screen(*p)).collect(),
+                    start_head(path).iter().map(|p| to_screen(*p)).collect(),
                     c,
                     Stroke::NONE,
                 ));
             }
             if edge.arrow {
                 painter.add(Shape::convex_polygon(
-                    head(&path).iter().map(|p| self.screen(*p)).collect(),
+                    head(path).iter().map(|p| to_screen(*p)).collect(),
                     c,
                     Stroke::NONE,
                 ));
             }
-            if !edge.text.is_empty() && self.edit.as_ref().is_none_or(|v| v.id != edge.id) {
-                let at = self.screen(midpoint(&path));
+            if !edge.text.is_empty() && edit_id != Some(edge.id) {
+                let at = to_screen(midpoint(path));
                 let galley = painter.layout_no_wrap(edge.text.clone(), font(14. * z, true), c);
                 let bounds = Rect::from_center_size(at, galley.size());
                 painter.rect_filled(bounds.expand2(vec2(6., 2.)), 3., Color32::WHITE);
                 painter.galley(bounds.min, galley, c);
             }
-            if selected && self.selected.len() == 1 && self.tool == Tool::Select {
+            if is_selected && selected.len() == 1 && tool == Tool::Select {
                 for seg in path.windows(2) {
                     if seg[0].distance(seg[1]) * z < 24. {
                         continue;
                     }
-                    let mid = self.screen(seg[0].lerp(seg[1], 0.5));
+                    let mid = to_screen(seg[0].lerp(seg[1], 0.5));
                     painter.circle(
                         mid,
                         3.6,
@@ -1091,7 +1111,7 @@ impl Editor {
                 }
                 for wp in &edge.waypoints {
                     painter.rect(
-                        Rect::from_center_size(self.screen(*wp), Vec2::splat(7.5)),
+                        Rect::from_center_size(to_screen(*wp), Vec2::splat(7.5)),
                         1.,
                         Color32::WHITE,
                         Stroke::new(1.6_f32, rgb(VISIO_GREEN)),
@@ -1109,18 +1129,18 @@ impl Editor {
         for g in &self.guides {
             match *g {
                 Guide::Vertical { x, y0, y1 } => {
-                    let a = self.screen(pos2(x, y0));
-                    let b = self.screen(pos2(x, y1));
+                    let a = to_screen(pos2(x, y0));
+                    let b = to_screen(pos2(x, y1));
                     painter.extend(Shape::dashed_line(&[a, b], guide_stroke, 4., 3.));
                 }
                 Guide::Horizontal { y, x0, x1 } => {
-                    let a = self.screen(pos2(x0, y));
-                    let b = self.screen(pos2(x1, y));
+                    let a = to_screen(pos2(x0, y));
+                    let b = to_screen(pos2(x1, y));
                     painter.extend(Shape::dashed_line(&[a, b], guide_stroke, 4., 3.));
                 }
                 Guide::SpacingH { y, x0, x1, gap } => {
-                    let a = self.screen(pos2(x0, y));
-                    let b = self.screen(pos2(x1, y));
+                    let a = to_screen(pos2(x0, y));
+                    let b = to_screen(pos2(x1, y));
                     painter.line_segment([a, b], guide_stroke);
                     painter.line_segment([a - vec2(0., 4.), a + vec2(0., 4.)], guide_stroke);
                     painter.line_segment([b - vec2(0., 4.), b + vec2(0., 4.)], guide_stroke);
@@ -1136,8 +1156,8 @@ impl Editor {
                     );
                 }
                 Guide::SpacingV { x, y0, y1, gap } => {
-                    let a = self.screen(pos2(x, y0));
-                    let b = self.screen(pos2(x, y1));
+                    let a = to_screen(pos2(x, y0));
+                    let b = to_screen(pos2(x, y1));
                     painter.line_segment([a, b], guide_stroke);
                     painter.line_segment([a - vec2(4., 0.), a + vec2(4., 0.)], guide_stroke);
                     painter.line_segment([b - vec2(4., 0.), b + vec2(4., 0.)], guide_stroke);
@@ -1170,6 +1190,7 @@ impl Editor {
             ));
         }
         if let Some(m) = mouse {
+            let sh = self.sheet();
             if let Some(start) = self.source.and_then(|i| sh.node(i)) {
                 let a = self.screen(start.anchor(self.world(m)));
                 if a.distance(m) > 4. {
@@ -1202,6 +1223,83 @@ impl Editor {
                     rgb(INK),
                 );
                 ctx.set_cursor_icon(CursorIcon::Grabbing);
+            }
+        }
+        if let Some(mm) = mm_rect {
+            self.draw_minimap(ui, r, mm, &painter);
+        }
+    }
+    pub(super) fn minimap_rect(&self, viewport: Rect) -> Option<Rect> {
+        if !self.minimap
+            || self.sheet().nodes.is_empty()
+            || viewport.width() < 520.
+            || viewport.height() < 320.
+        {
+            return None;
+        }
+        Some(Rect::from_min_size(
+            pos2(viewport.max.x - 168., viewport.max.y - 116.),
+            vec2(156., 104.),
+        ))
+    }
+    fn draw_minimap(&mut self, ui: &mut Ui, viewport: Rect, mm: Rect, painter: &Painter) {
+        let sh = self.sheet();
+        let view_world = Rect::from_min_max(self.world(viewport.min), self.world(viewport.max));
+        let mut world_bounds = view_world;
+        for n in &sh.nodes {
+            world_bounds = world_bounds.union(n.rect);
+        }
+        world_bounds = world_bounds.expand(80.);
+        let pad = 8.;
+        let inner = mm.shrink(pad);
+        let scale = (inner.width() / world_bounds.width().max(1.))
+            .min(inner.height() / world_bounds.height().max(1.));
+        let content_size = world_bounds.size() * scale;
+        let offset = inner.min + (inner.size() - content_size) * 0.5;
+        let to_mm = |pt: Pos2| offset + (pt - world_bounds.min) * scale;
+
+        painter.rect(
+            mm,
+            6.,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 232),
+            Stroke::new(1_f32, rgb(BORDER)),
+            StrokeKind::Inside,
+        );
+        for n in &sh.nodes {
+            let nr = Rect::from_min_max(to_mm(n.rect.min), to_mm(n.rect.max));
+            let nr = Rect::from_center_size(nr.center(), nr.size().max(vec2(2.5, 2.0)));
+            let fill = if n.kind == Kind::Container {
+                Color32::from_rgba_unmultiplied(210, 224, 245, 90)
+            } else {
+                rgb(n.fill)
+            };
+            painter.rect(
+                nr,
+                1.5,
+                fill,
+                Stroke::new(0.8_f32, rgb(n.stroke)),
+                StrokeKind::Inside,
+            );
+        }
+        let vr = Rect::from_min_max(to_mm(view_world.min), to_mm(view_world.max)).intersect(inner);
+        if vr.is_positive() {
+            painter.rect(
+                vr,
+                2.,
+                Color32::from_rgba_unmultiplied(24, 90, 189, 28),
+                Stroke::new(1.25_f32, rgb(VISIO_BLUE)),
+                StrokeKind::Inside,
+            );
+        }
+
+        let mm_resp = ui.interact(mm, eg::Id::new("canvas_minimap"), Sense::click_and_drag());
+        if mm_resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if (mm_resp.clicked() || mm_resp.dragged()) && !self.help && self.edit.is_none() {
+            if let Some(p) = mm_resp.interact_pointer_pos() {
+                let target_world = world_bounds.min + (p - offset) / scale.max(1e-4);
+                self.pan = viewport.center() - target_world * self.zoom;
             }
         }
     }

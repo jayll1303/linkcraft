@@ -531,7 +531,7 @@ impl Editor {
         }
         self.finish_edit();
         self.commit();
-        self.begin();
+        self.begin_book();
         let i = self.book.pages.len();
         let index = (1..)
             .find(|j| {
@@ -635,7 +635,9 @@ impl Editor {
                     .clicked()
                 && super::platform::confirm_yes_no("Remove this page and all its contents?")
             {
-                self.begin();
+                self.finish_edit();
+                self.commit();
+                self.begin_book();
                 self.book.pages.remove(self.book.active);
                 self.book.active = self.book.active.saturating_sub(1);
                 self.commit();
@@ -646,6 +648,7 @@ impl Editor {
             ui.checkbox(&mut self.grid, "Show grid");
             ui.checkbox(&mut self.rulers, "Show rulers");
             ui.checkbox(&mut self.snap, "Snap to grid");
+            ui.checkbox(&mut self.minimap, "Show minimap");
             divider(ui);
             caption(ui, "Quick actions");
             if wide(ui, "Fit page to view") {
@@ -1078,21 +1081,21 @@ impl Editor {
 
                 // Primary action bar above editor so buttons are always visible and clickable.
                 ui.horizontal(|ui| {
-                    let (r, res) = ui.allocate_exact_size(vec2(144., 32.), Sense::click());
+                    let (r, res) = ui.allocate_exact_size(vec2(130., 32.), Sense::click());
                     let bg = if res.hovered() { 0x184480 } else { ACC };
                     ui.painter().rect_filled(r, 5., rgb(bg));
                     ui.painter().text(
                         r.center(),
                         Align2::CENTER_CENTER,
                         "Import to Canvas",
-                        font(13., true),
+                        font(12.5, true),
                         Color32::WHITE,
                     );
                     if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         do_import = true;
                     }
 
-                    let (r, res) = ui.allocate_exact_size(vec2(112., 32.), Sense::click());
+                    let (r, res) = ui.allocate_exact_size(vec2(96., 32.), Sense::click());
                     ui.painter().rect(
                         r,
                         5.,
@@ -1104,14 +1107,14 @@ impl Editor {
                         r.center(),
                         Align2::CENTER_CENTER,
                         "From Canvas",
-                        font(12.5, false),
+                        font(12., false),
                         rgb(INK),
                     );
                     if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         do_load = true;
                     }
 
-                    let (r, res) = ui.allocate_exact_size(vec2(60., 32.), Sense::click());
+                    let (r, res) = ui.allocate_exact_size(vec2(48., 32.), Sense::click());
                     ui.painter().rect(
                         r,
                         5.,
@@ -1123,11 +1126,19 @@ impl Editor {
                         r.center(),
                         Align2::CENTER_CENTER,
                         "Copy",
-                        font(12.5, false),
+                        font(12., false),
                         rgb(INK),
                     );
                     if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         do_copy = true;
+                    }
+
+                    let prev_live = self.mermaid_live;
+                    ui.checkbox(&mut self.mermaid_live, "Live")
+                        .on_hover_text("Auto-sync Mermaid code to canvas after 250 ms pause");
+                    if self.mermaid_live && !prev_live {
+                        self.mermaid_dirty_at = Some(ctx.input(|i| i.time));
+                        ctx.request_repaint_after(std::time::Duration::from_millis(260));
                     }
                 });
 
@@ -1136,14 +1147,20 @@ impl Editor {
                     ui.label(rich(err, 12., false, 0xbc3c50));
                 }
                 ui.add_space(8.);
+                let mut edited = false;
                 ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(
+                    let resp = ui.add(
                         TextEdit::multiline(&mut self.mermaid_text)
                             .code_editor()
                             .desired_rows(22)
                             .desired_width(f32::INFINITY),
                     );
+                    edited = resp.changed();
                 });
+                if edited && self.mermaid_live {
+                    self.mermaid_dirty_at = Some(ctx.input(|i| i.time));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(260));
+                }
             });
 
         if do_import {
@@ -1151,11 +1168,23 @@ impl Editor {
         } else if do_load {
             self.mermaid_text = mermaid::encode(self.sheet());
             self.mermaid_error = None;
+            self.mermaid_dirty_at = None;
         } else if do_copy {
             ctx.copy_text(self.mermaid_text.clone());
             self.hint(ctx, "Mermaid copied");
         } else if do_close {
             self.mermaid_open = false;
+            self.mermaid_dirty_at = None;
+        } else if self.mermaid_live {
+            if let Some(dirty_at) = self.mermaid_dirty_at {
+                let now = ctx.input(|i| i.time);
+                if now - dirty_at >= 0.25 {
+                    self.import_mermaid_live();
+                } else {
+                    let rem = ((0.26 - (now - dirty_at)).max(0.01) * 1000.) as u64;
+                    ctx.request_repaint_after(std::time::Duration::from_millis(rem));
+                }
+            }
         }
     }
 }
