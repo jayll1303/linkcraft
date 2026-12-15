@@ -540,9 +540,10 @@ impl Editor {
             self.replace(kind.build(), kind.name(), None);
         }
     }
-    fn browse(&mut self) {
+    fn browse(&mut self, ctx: &Context) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let _ = ctx;
             if let Some(p) = rfd::FileDialog::new()
                 .add_filter("Diagrams (draw.io, Visio)", &["drawio", "xml", "vsdx"])
                 .pick_file()
@@ -552,7 +553,7 @@ impl Editor {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            platform::trigger_web_file_open(self.web_inbox.clone());
+            platform::trigger_web_file_open(self.web_inbox.clone(), ctx.clone());
         }
     }
     fn apply_loaded(&mut self, doc: drawio::Loaded, mut name: String, file: Option<PathBuf>) {
@@ -753,7 +754,7 @@ impl Editor {
                     self.hint(ctx, "Diagram saved")
                 }
             } else if key(Key::O) {
-                self.browse()
+                self.browse(ctx)
             } else if key(Key::N) {
                 self.new_doc(false)
             } else if key(Key::Z) {
@@ -993,7 +994,7 @@ pub fn run_web() {
             match start_result {
                 Ok(()) => loading.remove(),
                 Err(e) => {
-                    loading.set_inner_html(&format!("<p>Failed to start LinkCraft: {e:?}</p>"));
+                    loading.set_text_content(Some(&format!("Failed to start LinkCraft: {e:?}")));
                 }
             }
         }

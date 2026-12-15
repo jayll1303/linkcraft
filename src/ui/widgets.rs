@@ -61,9 +61,10 @@ pub fn setup(ctx: &Context) {
         }
     });
 }
+#[cfg(not(target_arch = "wasm32"))]
 const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icons/linkcraft-512.png");
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn app_icon() -> IconData {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON_PNG));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);

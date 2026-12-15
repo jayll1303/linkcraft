@@ -286,15 +286,15 @@ impl Editor {
                         ("Export SVG…", "Ctrl+E"),
                         ("Export PNG…", "Ctrl+Shift+E"),
                         ("Export PDF…", ""),
-                        ("Template: System Architecture", ""),
-                        ("Template: Approval Flowchart", ""),
-                        ("Template: Swimlane Process", ""),
+                        (TemplateKind::SystemArchitecture.menu_label(), ""),
+                        (TemplateKind::ApprovalFlowchart.menu_label(), ""),
+                        (TemplateKind::SwimlaneProcess.menu_label(), ""),
                         ("Open example", ""),
                     ],
                 ) {
                     match i {
                         0 => self.new_doc(false),
-                        1 => self.browse(),
+                        1 => self.browse(ctx),
                         2 | 3 => {
                             if self.save(i == 3) {
                                 self.hint(ctx, "Diagram saved")

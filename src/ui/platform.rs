@@ -95,7 +95,7 @@ pub fn confirm_discard(doc_name: &str) -> DiscardChoice {
                 w.confirm_with_message(&format!("Discard unsaved changes to “{doc_name}”?"))
                     .ok()
             })
-            .unwrap_or(true);
+            .unwrap_or(false);
         if ok {
             DiscardChoice::Discard
         } else {
@@ -106,7 +106,7 @@ pub fn confirm_discard(doc_name: &str) -> DiscardChoice {
 
 #[cfg(target_arch = "wasm32")]
 pub fn trigger_web_download(filename: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
-    use wasm_bindgen::JsCast;
+    use wasm_bindgen::{closure::Closure, JsCast};
 
     let window = web_sys::window().ok_or_else(|| "Browser window unavailable".to_string())?;
     let document = window
@@ -141,12 +141,23 @@ pub fn trigger_web_download(filename: &str, mime: &str, bytes: &[u8]) -> Result<
     } else {
         anchor.click();
     }
-    let _ = web_sys::Url::revoke_object_url(&url);
+
+    // Defer revoking the object URL so Firefox and Safari finish reading the Blob.
+    let revoke_url = url.clone();
+    let cleanup = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&revoke_url);
+    });
+    if window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(cleanup.unchecked_ref(), 5_000)
+        .is_err()
+    {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    }
     Ok(())
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn trigger_web_file_open(inbox: WebFileInbox) {
+pub fn trigger_web_file_open(inbox: WebFileInbox, ctx: eframe::egui::Context) {
     use wasm_bindgen::{closure::Closure, JsCast};
 
     let Some(window) = web_sys::window() else {
@@ -166,11 +177,10 @@ pub fn trigger_web_file_open(inbox: WebFileInbox) {
     let _ = input.set_attribute("style", "display:none");
 
     let input_for_change = input.clone();
-    let onchange = Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
-        let Some(files) = input_for_change.files() else {
-            return;
-        };
-        let Some(file) = files.get(0) else {
+    let onchange = Closure::once_into_js(move |_ev: web_sys::Event| {
+        let files = input_for_change.files();
+        input_for_change.remove();
+        let Some(file) = files.and_then(|f| f.get(0)) else {
             return;
         };
         let name = file.name();
@@ -179,26 +189,30 @@ pub fn trigger_web_file_open(inbox: WebFileInbox) {
         };
         let reader_for_load = reader.clone();
         let inbox_for_load = inbox.clone();
-        let onload = Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
+        let ctx_for_load = ctx.clone();
+        let onload = Closure::once_into_js(move |_ev: web_sys::Event| {
             if let Ok(result) = reader_for_load.result() {
                 let array = js_sys::Uint8Array::new(&result);
-                inbox_for_load.push(name.clone(), array.to_vec());
+                inbox_for_load.push(name, array.to_vec());
+                ctx_for_load.request_repaint();
             }
         });
-        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-        onload.forget();
+        reader.set_onload(Some(onload.unchecked_ref()));
         let _ = reader.read_as_array_buffer(&file);
     });
-    input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-    onchange.forget();
+    input.set_onchange(Some(onchange.unchecked_ref()));
 
+    let input_for_cancel = input.clone();
+    let oncancel = Closure::once_into_js(move |_ev: web_sys::Event| {
+        input_for_cancel.remove();
+    });
+    let _ = input.add_event_listener_with_callback("cancel", oncancel.unchecked_ref());
+
+    // Keep the input attached while the native file picker is open (Safari/WebKit requirement).
     if let Some(body) = document.body() {
         let _ = body.append_child(&input);
-        input.click();
-        let _ = body.remove_child(&input);
-    } else {
-        input.click();
     }
+    input.click();
 }
 
 pub fn write_png_clipboard(png_bytes: &[u8]) -> bool {
