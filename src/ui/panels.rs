@@ -412,11 +412,7 @@ impl Editor {
                 && ui
                     .button(rich("Remove this page", 13., false, 0xbc3c50))
                     .clicked()
-                && rfd::MessageDialog::new()
-                    .set_description("Remove this page and all its contents?")
-                    .set_buttons(rfd::MessageButtons::YesNo)
-                    .show()
-                    == rfd::MessageDialogResult::Yes
+                && super::platform::confirm_yes_no("Remove this page and all its contents?")
             {
                 self.begin();
                 self.book.pages.remove(self.book.active);

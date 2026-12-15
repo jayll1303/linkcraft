@@ -286,6 +286,9 @@ impl Editor {
                         ("Export SVG…", "Ctrl+E"),
                         ("Export PNG…", "Ctrl+Shift+E"),
                         ("Export PDF…", ""),
+                        ("Template: System Architecture", ""),
+                        ("Template: Approval Flowchart", ""),
+                        ("Template: Swimlane Process", ""),
                         ("Open example", ""),
                     ],
                 ) {
@@ -300,6 +303,9 @@ impl Editor {
                         4 => self.export(ctx, ExportFormat::Svg),
                         5 => self.export(ctx, ExportFormat::Png),
                         6 => self.export(ctx, ExportFormat::Pdf),
+                        7 => self.load_template(TemplateKind::SystemArchitecture),
+                        8 => self.load_template(TemplateKind::ApprovalFlowchart),
+                        9 => self.load_template(TemplateKind::SwimlaneProcess),
                         _ => self.new_doc(true),
                     }
                 }
