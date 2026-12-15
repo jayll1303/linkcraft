@@ -8,5 +8,5 @@ Icon=com.artcraft.linkcraft
 Terminal=false
 Categories=Graphics;Office;FlowChart;VectorGraphics;
 MimeType=application/vnd.jgraph.mxfile;application/vnd.visio;application/xml;
-Keywords=diagram;flowchart;drawio;visio;vsdx;artcraft;
+Keywords=diagram;flowchart;drawio;visio;vsdx;vdx;mermaid;artcraft;
 StartupWMClass=LinkCraft

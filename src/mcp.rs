@@ -1,4 +1,4 @@
-use crate::{drawio, export, model::*, vsdx};
+use crate::{drawio, export, layout, mermaid, model::*, vsdx};
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::{
     collections::BTreeMap,
@@ -389,15 +389,20 @@ fn kind_to_key(k: Kind) -> &'static str {
 }
 
 fn load_any(path: &Path) -> Result<Vec<Sheet>, String> {
-    let is_vsdx = path
+    let ext = path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("vsdx"));
-    let loaded = if is_vsdx {
-        vsdx::load(path)?
-    } else {
-        drawio::load(path)?
-    };
-    Ok(loaded.pages)
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "vsdx" => Ok(vsdx::load(path)?.pages),
+        "vdx" => Ok(vsdx::load_vdx(path)?.pages),
+        "mmd" | "mermaid" => {
+            let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            Ok(vec![mermaid::decode(&src)?])
+        }
+        _ => Ok(drawio::load(path)?.pages),
+    }
 }
 
 fn resolve_page_index(pages: &[Sheet], page_arg: Option<&Json>) -> Result<usize, String> {
@@ -520,6 +525,11 @@ pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<St
         }
     };
     let sheet = &pages[page_idx];
+    if ext == "mmd" || ext == "mermaid" {
+        let mmd = mermaid::encode(sheet);
+        drawio::write(output, mmd.as_bytes())?;
+        return Ok(format!("Exported Mermaid to {}", output.display()));
+    }
     let svg = export::svg(sheet)?;
     match ext.as_str() {
         "svg" => {
@@ -537,9 +547,90 @@ pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<St
             Ok(format!("Exported PDF to {}", output.display()))
         }
         other => Err(format!(
-            "Unsupported export format '.{other}'. Use .svg, .png, .pdf, or .drawio."
+            "Unsupported export format '.{other}'. Use .svg, .png, .pdf, .mmd, or .drawio."
         )),
     }
+}
+
+pub fn layout_file(
+    input: &Path,
+    output: &Path,
+    direction: layout::Direction,
+    page: Option<&str>,
+) -> Result<String, String> {
+    let mut pages = load_any(input)?;
+    let page_idx = match page {
+        None => 0,
+        Some(p) => {
+            if let Ok(i) = p.parse::<usize>() {
+                if i < pages.len() {
+                    i
+                } else {
+                    return Err(format!("Page index {i} out of range"));
+                }
+            } else {
+                pages
+                    .iter()
+                    .position(|s| s.name.eq_ignore_ascii_case(p))
+                    .ok_or_else(|| format!("Page '{p}' not found"))?
+            }
+        }
+    };
+    layout::apply(&mut pages[page_idx], direction);
+    let xml = drawio::encode(&pages);
+    drawio::write(output, xml.as_bytes())?;
+    Ok(format!(
+        "Applied {} auto-layout to '{}' and saved to {}",
+        direction.as_str(),
+        pages[page_idx].name,
+        output.display()
+    ))
+}
+
+fn validation_to_json(report: &layout::ValidationReport) -> Json {
+    obj([
+        ("clean", Json::Bool(report.is_clean())),
+        (
+            "overlapping_pairs",
+            Json::Arr(
+                report
+                    .overlapping_pairs
+                    .iter()
+                    .map(|&(a, b)| Json::Arr(vec![Json::Num(a as f64), Json::Num(b as f64)]))
+                    .collect(),
+            ),
+        ),
+        (
+            "isolated_nodes",
+            Json::Arr(
+                report
+                    .isolated_nodes
+                    .iter()
+                    .map(|&id| Json::Num(id as f64))
+                    .collect(),
+            ),
+        ),
+        (
+            "empty_labels",
+            Json::Arr(
+                report
+                    .empty_labels
+                    .iter()
+                    .map(|&id| Json::Num(id as f64))
+                    .collect(),
+            ),
+        ),
+        (
+            "out_of_bounds",
+            Json::Arr(
+                report
+                    .out_of_bounds
+                    .iter()
+                    .map(|&id| Json::Num(id as f64))
+                    .collect(),
+            ),
+        ),
+    ])
 }
 
 fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, String> {
@@ -769,13 +860,52 @@ fn tools_schema() -> Json {
         ),
         tool(
             "export_diagram",
-            "Export a .drawio or .vsdx diagram page to .svg, .png, or .drawio.",
+            "Export a .drawio, .vsdx, .vdx, or .mmd diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
             obj([
-                ("input", str_prop("Input .drawio or .vsdx file path")),
-                ("output", str_prop("Output .svg, .png, or .drawio file path")),
+                ("input", str_prop("Input .drawio, .vsdx, .vdx, or .mmd file path")),
+                ("output", str_prop("Output .svg, .png, .pdf, .mmd, or .drawio file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
             ]),
             &["input", "output"],
+        ),
+        tool(
+            "from_mermaid",
+            "Create a laid-out .drawio diagram directly from Mermaid flowchart/graph syntax (with subgraph containers and automatic non-overlapping layout).",
+            obj([
+                ("path", str_prop("Output .drawio file path")),
+                ("mermaid", str_prop("Mermaid flowchart or graph source text")),
+                ("page_name", str_prop("Optional page title")),
+                ("direction", str_prop("Optional layout direction override: top_down or left_right")),
+            ]),
+            &["path", "mermaid"],
+        ),
+        tool(
+            "to_mermaid",
+            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid flowchart syntax.",
+            obj([
+                ("path", str_prop("Input diagram file path")),
+                ("page", str_prop("Optional page name or 0-based index")),
+            ]),
+            &["path"],
+        ),
+        tool(
+            "auto_layout",
+            "Apply deterministic hierarchical auto-layout (top_down or left_right) to a diagram page, resizing containers around their children.",
+            obj([
+                ("path", str_prop("Path to .drawio file (updated in place)")),
+                ("direction", str_prop("Layout direction: top_down (default) or left_right")),
+                ("page", str_prop("Optional page name or 0-based index")),
+            ]),
+            &["path"],
+        ),
+        tool(
+            "validate_diagram",
+            "Check a diagram page for visual/structural issues (overlapping shapes, isolated nodes, empty labels, negative coordinates) so AI agents can self-correct.",
+            obj([
+                ("path", str_prop("Path to .drawio, .vsdx, .vdx, or .mmd file")),
+                ("page", str_prop("Optional page name or 0-based index")),
+            ]),
+            &["path"],
         ),
     ])
 }
@@ -978,6 +1108,76 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
             let msg = export_file(Path::new(input), Path::new(output), page.as_deref())?;
             Ok(obj([("message", Json::Str(msg))]))
         }
+        "from_mermaid" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let src = args
+                .get("mermaid")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'mermaid'")?;
+            let mut sheet = mermaid::decode(src)?;
+            if let Some(name) = args.get("page_name").and_then(Json::as_str) {
+                if !name.trim().is_empty() {
+                    sheet.name = name.trim().to_owned();
+                }
+            }
+            if let Some(dir_str) = args.get("direction").and_then(Json::as_str) {
+                layout::apply(&mut sheet, layout::Direction::parse(dir_str));
+            }
+            let report = layout::validate_sheet(&sheet);
+            let node_count = sheet.nodes.len();
+            let link_count = sheet.links.len();
+            drawio::write(Path::new(path), drawio::encode(&[sheet]).as_bytes())?;
+            Ok(obj([
+                ("path", Json::Str(path.to_owned())),
+                ("nodes", Json::Num(node_count as f64)),
+                ("links", Json::Num(link_count as f64)),
+                ("validation", validation_to_json(&report)),
+            ]))
+        }
+        "to_mermaid" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            Ok(obj([("mermaid", Json::Str(mermaid::encode(&pages[pi])))]))
+        }
+        "auto_layout" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let dir = args
+                .get("direction")
+                .and_then(Json::as_str)
+                .map(layout::Direction::parse)
+                .unwrap_or(layout::Direction::TopDown);
+            let mut pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            layout::apply(&mut pages[pi], dir);
+            let report = layout::validate_sheet(&pages[pi]);
+            let node_count = pages[pi].nodes.len();
+            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            Ok(obj([
+                ("direction", Json::Str(dir.as_str().into())),
+                ("nodes", Json::Num(node_count as f64)),
+                ("validation", validation_to_json(&report)),
+            ]))
+        }
+        "validate_diagram" => {
+            let path = args
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'path'")?;
+            let pages = load_any(Path::new(path))?;
+            let pi = resolve_page_index(&pages, args.get("page"))?;
+            let report = layout::validate_sheet(&pages[pi]);
+            Ok(validation_to_json(&report))
+        }
         _ => Err(format!("Unknown tool '{name}'")),
     }
 }
@@ -1099,10 +1299,11 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             println!(
                 "LinkCraft {} — Native diagram & flowchart editor\n\n\
                  USAGE:\n  \
-                   linkcraft [file.drawio|file.vsdx]           Open desktop editor\n  \
-                   linkcraft mcp                               Start MCP JSON-RPC server on stdio\n  \
-                   linkcraft inspect <file>                    Print diagram structure as JSON\n  \
-                   linkcraft export <in> <out> [--page <p>]    Export to .svg, .png, or .drawio\n",
+                   linkcraft [file.drawio|vsdx|vdx|mmd]              Open desktop editor\n  \
+                   linkcraft mcp                                     Start MCP JSON-RPC server on stdio\n  \
+                   linkcraft inspect <file>                          Print diagram structure as JSON\n  \
+                   linkcraft export <in> <out> [--page <p>]          Export to .svg, .png, .pdf, .mmd, or .drawio\n  \
+                   linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n",
                 env!("CARGO_PKG_VERSION")
             );
             Some(0)
@@ -1120,7 +1321,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
         },
         "inspect" => {
             let Some(path) = args.get(1) else {
-                eprintln!("Usage: linkcraft inspect <file.drawio|file.vsdx>");
+                eprintln!("Usage: linkcraft inspect <file.drawio|vsdx|vdx|mmd>");
                 return Some(2);
             };
             match inspect_file(Path::new(path)) {
@@ -1137,7 +1338,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
         "export" => {
             let (Some(input), Some(output)) = (args.get(1), args.get(2)) else {
                 eprintln!(
-                    "Usage: linkcraft export <input> <output.svg|png|drawio> [--page <index|name>]"
+                    "Usage: linkcraft export <input> <output.svg|png|pdf|mmd|drawio> [--page <index|name>]"
                 );
                 return Some(2);
             };
@@ -1146,6 +1347,33 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                 .find(|w| w[0] == "--page")
                 .map(|w| w[1].as_str());
             match export_file(Path::new(input), Path::new(output), page) {
+                Ok(msg) => {
+                    println!("{msg}");
+                    Some(0)
+                }
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    Some(1)
+                }
+            }
+        }
+        "layout" => {
+            let (Some(input), Some(output)) = (args.get(1), args.get(2)) else {
+                eprintln!(
+                    "Usage: linkcraft layout <input> <output.drawio> [--direction td|lr] [--page <index|name>]"
+                );
+                return Some(2);
+            };
+            let dir = args
+                .windows(2)
+                .find(|w| w[0] == "--direction" || w[0] == "-d")
+                .map(|w| layout::Direction::parse(&w[1]))
+                .unwrap_or(layout::Direction::TopDown);
+            let page = args
+                .windows(2)
+                .find(|w| w[0] == "--page")
+                .map(|w| w[1].as_str());
+            match layout_file(Path::new(input), Path::new(output), dir, page) {
                 Ok(msg) => {
                     println!("{msg}");
                     Some(0)
@@ -1303,5 +1531,91 @@ mod tests {
         assert_eq!(code, Some(0));
         let svg = std::fs::read_to_string(&svg_path).unwrap();
         assert!(svg.contains("Postgres") && svg.contains("Backend"));
+    }
+
+    #[test]
+    fn mcp_ai_native_mermaid_layout_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let drawio_path = dir.path().join("ai_flow.drawio");
+        let mmd_out = dir.path().join("ai_flow.mmd");
+
+        // 1. Create diagram via from_mermaid
+        let mmd = "flowchart LR\n  A([Start]) --> B[API]\n  subgraph Data[\"Data Tier\"]\n    C[(Postgres)]\n  end\n  B --> C\n";
+        let from_res = call_tool(
+            "from_mermaid",
+            &obj([
+                ("path", Json::Str(drawio_path.display().to_string())),
+                ("mermaid", Json::Str(mmd.into())),
+                ("page_name", Json::Str("AI Flow".into())),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            from_res
+                .get("validation")
+                .and_then(|v| v.get("clean"))
+                .and_then(Json::as_bool),
+            Some(true)
+        );
+
+        // 2. Validate via validate_diagram
+        let val = call_tool(
+            "validate_diagram",
+            &obj([("path", Json::Str(drawio_path.display().to_string()))]),
+        )
+        .unwrap();
+        assert_eq!(val.get("clean").and_then(Json::as_bool), Some(true));
+
+        // 3. Re-layout TopDown via auto_layout
+        let laid = call_tool(
+            "auto_layout",
+            &obj([
+                ("path", Json::Str(drawio_path.display().to_string())),
+                ("direction", Json::Str("top_down".into())),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            laid.get("direction").and_then(Json::as_str),
+            Some("top_down")
+        );
+        assert_eq!(
+            laid.get("validation")
+                .and_then(|v| v.get("clean"))
+                .and_then(Json::as_bool),
+            Some(true)
+        );
+
+        // 4. Export back to Mermaid via to_mermaid & CLI
+        let to_res = call_tool(
+            "to_mermaid",
+            &obj([("path", Json::Str(drawio_path.display().to_string()))]),
+        )
+        .unwrap();
+        let out_mmd = to_res.get("mermaid").and_then(Json::as_str).unwrap();
+        assert!(out_mmd.contains("Postgres") && out_mmd.contains("Data Tier"));
+
+        assert_eq!(
+            run_cli(&[
+                "export".into(),
+                drawio_path.display().to_string(),
+                mmd_out.display().to_string(),
+            ]),
+            Some(0)
+        );
+        assert!(std::fs::read_to_string(&mmd_out)
+            .unwrap()
+            .contains("Postgres"));
+
+        assert_eq!(
+            run_cli(&[
+                "layout".into(),
+                drawio_path.display().to_string(),
+                drawio_path.display().to_string(),
+                "--direction".into(),
+                "lr".into(),
+            ]),
+            Some(0)
+        );
     }
 }

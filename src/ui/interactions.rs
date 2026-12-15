@@ -409,3 +409,30 @@ fn cross_page_clipboard_external_xml_paste_and_svg_copy() {
     assert!(svg.contains("From External"));
     assert!(!svg.contains("Editorial review"));
 }
+
+#[test]
+fn mermaid_modal_click_import_and_auto_layout() {
+    let mut w = Window::new(1200., 750.);
+    // Open Mermaid modal with Ctrl+M
+    w.key(Key::M, true);
+    assert!(w.e.mermaid_open);
+    w.e.mermaid_text =
+        "flowchart LR\n  A([Start]) --> B[Service]\n  subgraph Core[\"Backend\"]\n    C[(DB)]\n  end\n  B --> C\n"
+            .into();
+    w.frame(vec![]);
+    // Click "Import to Canvas" button in the docked right Mermaid panel (x ~= 920, y ~= 170..260)
+    let mut clicked = false;
+    for y in (160..280).step_by(10) {
+        w.click(pos2(920., y as f32));
+        if !w.e.mermaid_open {
+            clicked = true;
+            break;
+        }
+    }
+    assert!(
+        clicked,
+        "Import to Canvas button should close modal on click"
+    );
+    assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Backend"));
+    assert!(w.e.sheet().nodes.iter().any(|n| n.text == "DB"));
+}
