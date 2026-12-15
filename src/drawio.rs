@@ -444,6 +444,7 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
         .map_err(|e| e.to_string())?;
     decode(&s)
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
@@ -453,6 +454,10 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
+}
+#[cfg(target_arch = "wasm32")]
+pub fn write(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
+    Err("Direct filesystem write is not supported in WebAssembly".into())
 }
 #[cfg(test)]
 mod tests {

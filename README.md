@@ -2,21 +2,37 @@
   <img src="assets/icons/linkcraft-512.png" alt="LinkCraft icon" width="128" height="128">
 </p>
 
-# LinkCraft
+<h1 align="center">LinkCraft</h1>
 
-**Native, local-first diagram & flowchart editor written in pure Rust (`eframe` / `egui`).**
+<p align="center">
+  <strong>Native, local-first diagram &amp; flowchart editor written in pure Rust (<code>eframe</code> / <code>egui</code>).</strong>
+</p>
 
-LinkCraft is designed as an open-source replacement for Microsoft Visio and draw.io, built as a candidate contribution to the [ArtCraft](https://getartcraft.com/) (`storytold`) creative tool suite. It runs completely locally with zero Electron/webview overhead, no account requirement, and native `.drawio` compatibility.
+<p align="center">
+  <a href="https://jayll1303.github.io/linkcraft/"><img alt="Try LinkCraft in Browser (WASM)" src="https://img.shields.io/badge/Try%20in%20Browser-WebAssembly-14a3b8?style=for-the-badge&logo=webassembly&logoColor=white"></a>
+  <a href="https://github.com/jayll1303/linkcraft/releases/latest"><img alt="Download Latest Release" src="https://img.shields.io/badge/Download-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-1d2943?style=for-the-badge"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/architecture.jpg" alt="LinkCraft editing a System Architecture diagram with containers, cloud, databases, and orthogonal connectors" width="900">
+</p>
+
+LinkCraft is designed as an open-source replacement for Microsoft Visio and draw.io, built as a candidate contribution to the [ArtCraft](https://getartcraft.com/) (`storytold`) creative tool suite. It runs natively on Linux, macOS, and Windows—and directly in your browser via WebAssembly at **[jayll1303.github.io/linkcraft](https://jayll1303.github.io/linkcraft/)**—with zero Electron/webview overhead, no account requirement, and native `.drawio` compatibility.
 
 ## Features
 
-- **Visio-style Ribbon UI**: `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon and formatting pane.
+- **Visio-style Ribbon UI**: `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon, formatting pane, and built-in **Starter Templates** (`System Architecture`, `Approval Flowchart`, `Swimlane Process`).
 - **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases, AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, **first-class Groups & Containers** (`Ctrl+G` / `Ctrl+Shift+G` with relative child movement and drag-to-container auto-parenting), and **smart alignment & equal-spacing guides** while dragging.
+- **Native Desktop + Browser (WebAssembly)**: Compiles to `wasm32-unknown-unknown` via Trunk with full client-side `.drawio`/`.vsdx` file opening and `.drawio`/SVG/PNG/PDF downloads—no backend server required.
 - **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG` and `Copy PNG`.
 - **Native `.drawio` + Visio `.vsdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` diagrams; saves clean `.drawio` XML.
 - **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, or PDF 1.4 with automatic embedded font fallback for headless environments.
 - **CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server for AI agents (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`) plus `linkcraft inspect` and `linkcraft export`.
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
+
+<p align="center">
+  <img src="docs/screenshots/flowchart.jpg" alt="LinkCraft editing an Approval Flowchart with decision branching and rework loop" width="900">
+</p>
 
 ## Keyboard Shortcuts
 

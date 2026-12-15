@@ -2,6 +2,7 @@ use eframe::egui::{self as eg, *};
 use linkcraft::{
     drawio, export,
     model::{Id as Item, Link, *},
+    templates::TemplateKind,
     vsdx,
 };
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 mod canvas;
 mod panels;
 mod paper;
+mod platform;
 mod ribbon;
 mod widgets;
 use ribbon::Tab;
@@ -91,16 +93,21 @@ struct Editor {
     auto_connect: bool,
     follow_page: bool,
     elbow: bool,
+    #[cfg(target_arch = "wasm32")]
+    web_inbox: platform::WebFileInbox,
 }
 fn message(title: &str, body: impl AsRef<str>) {
-    rfd::MessageDialog::new()
-        .set_title(title)
-        .set_description(body.as_ref())
-        .show();
+    platform::alert(title, body.as_ref());
 }
 impl Editor {
     fn new() -> Self {
-        let pages = vec![Sheet::demo()];
+        #[cfg(target_arch = "wasm32")]
+        let (pages, name) = {
+            let tpl = initial_web_template();
+            (tpl.build(), tpl.name().to_string())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (pages, name) = (vec![Sheet::demo()], "Publishing workflow".to_string());
         Self {
             book: Book {
                 pages: pages.clone(),
@@ -108,7 +115,7 @@ impl Editor {
             },
             saved: pages,
             file: None,
-            name: "Publishing workflow".into(),
+            name,
             undo: vec![],
             redo: vec![],
             before: None,
@@ -141,6 +148,8 @@ impl Editor {
             auto_connect: true,
             follow_page: true,
             elbow: true,
+            #[cfg(target_arch = "wasm32")]
+            web_inbox: platform::WebFileInbox::default(),
         }
     }
     fn sheet(&self) -> &Sheet {
@@ -498,16 +507,10 @@ impl Editor {
         if !self.dirty() {
             return true;
         }
-        use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
-        match MessageDialog::new()
-            .set_title("LinkCraft")
-            .set_description(format!("Save changes to “{}” before closing?", self.name))
-            .set_buttons(MessageButtons::YesNoCancel)
-            .show()
-        {
-            MessageDialogResult::Yes => self.save(false),
-            MessageDialogResult::No => true,
-            _ => false,
+        match platform::confirm_discard(&self.name) {
+            platform::DiscardChoice::Save => self.save(false),
+            platform::DiscardChoice::Discard => true,
+            platform::DiscardChoice::Cancel => false,
         }
     }
     fn replace(&mut self, pages: Vec<Sheet>, name: &str, file: Option<PathBuf>) {
@@ -532,14 +535,43 @@ impl Editor {
             }
         }
     }
-    fn browse(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter("Diagrams (draw.io, Visio)", &["drawio", "xml", "vsdx"])
-            .pick_file()
-        {
-            self.open(p);
+    fn load_template(&mut self, kind: TemplateKind) {
+        if self.allow_discard() {
+            self.replace(kind.build(), kind.name(), None);
         }
     }
+    fn browse(&mut self, ctx: &Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = ctx;
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("Diagrams (draw.io, Visio)", &["drawio", "xml", "vsdx"])
+                .pick_file()
+            {
+                self.open(p);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            platform::trigger_web_file_open(self.web_inbox.clone(), ctx.clone());
+        }
+    }
+    fn apply_loaded(&mut self, doc: drawio::Loaded, mut name: String, file: Option<PathBuf>) {
+        if !self.allow_discard() {
+            return;
+        }
+        if doc.imported {
+            let extra = if doc.skipped == 0 {
+                String::new()
+            } else {
+                format!("\n{} unsupported objects were skipped.", doc.skipped)
+            };
+            message("Import as a copy", format!("Basic shapes, labels and attached arrows are editable. Some shapes and styles may be simplified. Groups, images and manual routing are not preserved.{extra}\nSave your work under a new name to keep the original intact."));
+            name.push_str(" - copy");
+        }
+        self.replace(doc.pages, &name, (!doc.imported).then_some(file).flatten());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     fn open(&mut self, p: PathBuf) {
         let is_vsdx = p
             .extension()
@@ -555,49 +587,80 @@ impl Editor {
                 return;
             }
         };
-        if !self.allow_discard() {
-            return;
-        }
-        let mut name = stem(&p);
-        if doc.imported {
-            let extra = if doc.skipped == 0 {
-                String::new()
-            } else {
-                format!("\n{} unsupported objects were skipped.", doc.skipped)
-            };
-            message("Import as a copy",format!("Basic shapes, labels and attached arrows are editable. Some shapes and styles may be simplified. Groups, images and manual routing are not preserved.{extra}\nSave your work under a new name to keep the original intact."));
-            name.push_str(" - copy");
-        }
-        self.replace(doc.pages, &name, (!doc.imported).then_some(p));
+        let name = stem(&p);
+        self.apply_loaded(doc, name, Some(p));
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn open_bytes(&mut self, filename: &str, bytes: &[u8]) {
+        let path = Path::new(filename);
+        let is_vsdx = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("vsdx"));
+        let doc = match if is_vsdx {
+            vsdx::decode(bytes)
+        } else {
+            std::str::from_utf8(bytes)
+                .map_err(|e| format!("Invalid UTF-8 XML: {e}"))
+                .and_then(drawio::decode)
+        } {
+            Ok(v) => v,
+            Err(e) => {
+                message("Couldn't open diagram", e);
+                return;
+            }
+        };
+        let name = stem(path);
+        let name = if name.is_empty() {
+            "Imported diagram".to_string()
+        } else {
+            name
+        };
+        self.apply_loaded(doc, name, None);
     }
     fn save(&mut self, as_new: bool) -> bool {
         self.finish_edit();
         self.commit();
-        let path = if !as_new && self.file.is_some() {
-            self.file.clone()
-        } else {
-            rfd::FileDialog::new()
-                .add_filter("Draw.io diagram", &["drawio"])
-                .set_file_name(format!("{}.drawio", self.name))
-                .save_file()
-        };
-        let Some(mut path) = path else { return false };
-        if path.extension().is_none() {
-            path.set_extension("drawio");
-        }
         let contents = drawio::encode(&self.book.pages);
         if let Err(e) = drawio::decode(&contents) {
             message("Unable to save", e);
             return false;
         }
-        if let Err(e) = drawio::write(&path, contents.as_bytes()) {
-            message("Unable to save", e);
-            return false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = if !as_new && self.file.is_some() {
+                self.file.clone()
+            } else {
+                rfd::FileDialog::new()
+                    .add_filter("Draw.io diagram", &["drawio"])
+                    .set_file_name(format!("{}.drawio", self.name))
+                    .save_file()
+            };
+            let Some(mut path) = path else { return false };
+            if path.extension().is_none() {
+                path.set_extension("drawio");
+            }
+            if let Err(e) = drawio::write(&path, contents.as_bytes()) {
+                message("Unable to save", e);
+                return false;
+            }
+            self.saved = self.book.pages.clone();
+            self.name = stem(&path);
+            self.file = Some(path);
+            true
         }
-        self.saved = self.book.pages.clone();
-        self.name = stem(&path);
-        self.file = Some(path);
-        true
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = as_new;
+            let filename = format!("{}.drawio", self.name);
+            if let Err(e) =
+                platform::trigger_web_download(&filename, "application/xml", contents.as_bytes())
+            {
+                message("Unable to save", e);
+                return false;
+            }
+            self.saved = self.book.pages.clone();
+            true
+        }
     }
     fn export(&mut self, ctx: &Context, fmt: ExportFormat) {
         self.finish_edit();
@@ -608,29 +671,50 @@ impl Editor {
                 return;
             }
         };
-        let ext = match fmt {
-            ExportFormat::Svg => "svg",
-            ExportFormat::Png => "png",
-            ExportFormat::Pdf => "pdf",
+        let (ext, mime) = match fmt {
+            ExportFormat::Svg => ("svg", "image/svg+xml"),
+            ExportFormat::Png => ("png", "image/png"),
+            ExportFormat::Pdf => ("pdf", "application/pdf"),
         };
-        if let Some(mut p) = rfd::FileDialog::new()
-            .add_filter(ext.to_uppercase(), &[ext])
-            .set_file_name(format!("{}.{}", self.name, ext))
-            .save_file()
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            if p.extension().is_none() {
-                p.set_extension(ext);
+            let _ = mime;
+            if let Some(mut p) = rfd::FileDialog::new()
+                .add_filter(ext.to_uppercase(), &[ext])
+                .set_file_name(format!("{}.{}", self.name, ext))
+                .save_file()
+            {
+                if p.extension().is_none() {
+                    p.set_extension(ext);
+                }
+                if !p.extension().is_some_and(|v| v.eq_ignore_ascii_case(ext)) {
+                    message("Export", format!("Choose a .{ext} file."));
+                    return;
+                }
+                let result = match fmt {
+                    ExportFormat::Png => {
+                        export::png(&svg).and_then(|bytes| drawio::write(&p, &bytes))
+                    }
+                    ExportFormat::Pdf => {
+                        export::pdf(&svg).and_then(|bytes| drawio::write(&p, &bytes))
+                    }
+                    ExportFormat::Svg => drawio::write(&p, svg.as_bytes()),
+                };
+                match result {
+                    Ok(_) => self.hint(ctx, "Diagram exported"),
+                    Err(e) => message("Export failed", e),
+                }
             }
-            if !p.extension().is_some_and(|v| v.eq_ignore_ascii_case(ext)) {
-                message("Export", format!("Choose a .{ext} file."));
-                return;
-            }
-            let result = match fmt {
-                ExportFormat::Png => export::png(&svg).and_then(|bytes| drawio::write(&p, &bytes)),
-                ExportFormat::Pdf => export::pdf(&svg).and_then(|bytes| drawio::write(&p, &bytes)),
-                ExportFormat::Svg => drawio::write(&p, svg.as_bytes()),
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let filename = format!("{}.{}", self.name, ext);
+            let bytes = match fmt {
+                ExportFormat::Png => export::png(&svg),
+                ExportFormat::Pdf => export::pdf(&svg),
+                ExportFormat::Svg => Ok(svg.into_bytes()),
             };
-            match result {
+            match bytes.and_then(|b| platform::trigger_web_download(&filename, mime, &b)) {
                 Ok(_) => self.hint(ctx, "Diagram exported"),
                 Err(e) => message("Export failed", e),
             }
@@ -670,7 +754,7 @@ impl Editor {
                     self.hint(ctx, "Diagram saved")
                 }
             } else if key(Key::O) {
-                self.browse()
+                self.browse(ctx)
             } else if key(Key::N) {
                 self.new_doc(false)
             } else if key(Key::Z) {
@@ -785,84 +869,52 @@ fn snap_pos(p: Pos2) -> Pos2 {
     pos2((p.x / 10.).round() * 10., (p.y / 10.).round() * 10.)
 }
 fn write_png_clipboard(png_bytes: &[u8]) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    use std::{io::Write, process::Command};
-    #[cfg(target_os = "linux")]
-    {
-        use std::process::Stdio;
-        for (bin, args) in [
-            ("wl-copy", &["--type", "image/png"][..]),
-            ("xclip", &["-selection", "clipboard", "-t", "image/png"][..]),
-        ] {
-            if let Ok(mut child) = Command::new(bin)
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(png_bytes);
-                }
-                if child.wait().is_ok_and(|s| s.success()) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let Ok(mut tmp) = tempfile::Builder::new().suffix(".png").tempfile() else {
-            return false;
-        };
-        if tmp.write_all(png_bytes).is_err() {
-            return false;
-        }
-        let script = format!(
-            "set the clipboard to (read (POSIX file \"{}\") as «class PNGf»)",
-            tmp.path().display()
-        );
-        Command::new("osascript")
-            .args(["-e", &script])
-            .status()
-            .is_ok_and(|s| s.success())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let Ok(mut tmp) = tempfile::Builder::new().suffix(".png").tempfile() else {
-            return false;
-        };
-        if tmp.write_all(png_bytes).is_err() {
-            return false;
-        }
-        let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
-             [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{}'))",
-            tmp.path().display()
-        );
-        Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .status()
-            .is_ok_and(|s| s.success())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        let _ = png_bytes;
-        false
+    platform::write_png_clipboard(png_bytes)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn initial_web_template() -> TemplateKind {
+    let search = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if search.contains("template=flowchart") {
+        TemplateKind::ApprovalFlowchart
+    } else if search.contains("template=swimlane") {
+        TemplateKind::SwimlaneProcess
+    } else {
+        TemplateKind::SystemArchitecture
     }
 }
 
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_discard() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose)
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
             self.open(path)
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(pending) = self.web_inbox.take_next() {
+                self.open_bytes(&pending.name, &pending.bytes);
+            }
+            if let Some((name, bytes)) = ctx.input(|i| {
+                i.raw.dropped_files.first().and_then(|f| {
+                    f.bytes
+                        .as_ref()
+                        .map(|b| (f.name.clone(), b.as_ref().to_vec()))
+                })
+            }) {
+                self.open_bytes(&name, &bytes);
+            }
+        }
         self.shortcuts(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
         ctx.send_viewport_cmd(ViewportCommand::Title(format!(
             "{}{}  —  LinkCraft",
             self.name,
@@ -871,6 +923,8 @@ impl eframe::App for Editor {
         self.panels(ctx);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> eframe::Result {
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
@@ -904,7 +958,49 @@ pub fn run() -> eframe::Result {
         }),
     )
 }
-#[cfg(test)]
+
+#[cfg(target_arch = "wasm32")]
+pub fn run_web() {
+    use wasm_bindgen::JsCast;
+
+    console_error_panic_hook::set_once();
+
+    wasm_bindgen_futures::spawn_local(async {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Some(document) = window.document() else {
+            return;
+        };
+        let Some(canvas) = document
+            .get_element_by_id("linkcraft_canvas")
+            .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+        else {
+            return;
+        };
+
+        let start_result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(|cc| {
+                    widgets::setup(&cc.egui_ctx);
+                    Ok(Box::new(Editor::new()))
+                }),
+            )
+            .await;
+
+        if let Some(loading) = document.get_element_by_id("loading") {
+            match start_result {
+                Ok(()) => loading.remove(),
+                Err(e) => {
+                    loading.set_text_content(Some(&format!("Failed to start LinkCraft: {e:?}")));
+                }
+            }
+        }
+    });
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod interactions;
 
 #[cfg(test)]

@@ -61,32 +61,57 @@ pub fn setup(ctx: &Context) {
         }
     });
 }
+#[cfg(not(target_arch = "wasm32"))]
+const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icons/linkcraft-512.png");
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn app_icon() -> IconData {
-    let mut bytes = Vec::new();
-    for j in 0..64 {
-        for i in 0..64 {
-            let p = pos2(i as f32, j as f32);
-            let box_at =
-                |x: f32, y: f32| Rect::from_center_size(pos2(x, y), vec2(17., 14.)).contains(p);
-            let mask = box_at(19., 17.)
-                || box_at(45., 47.)
-                || ((i - 19i32).abs() < 3 && (17..=34).contains(&j))
-                || ((j - 32i32).abs() < 3 && (19..=45).contains(&i))
-                || ((i - 45i32).abs() < 3 && (32..48).contains(&j));
-            let color = if mask {
-                Color32::WHITE
-            } else if p.distance(pos2(p.x.clamp(13., 50.), p.y.clamp(13., 50.))) > 13. {
-                Color32::TRANSPARENT
-            } else {
-                rgb(ACC)
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    if let Ok(mut reader) = decoder.read_info() {
+        let mut buf = vec![0; reader.output_buffer_size()];
+        if let Ok(info) = reader.next_frame(&mut buf) {
+            let bytes = &buf[..info.buffer_size()];
+            let rgba = match info.color_type {
+                png::ColorType::Rgba => bytes.to_vec(),
+                png::ColorType::Rgb => bytes
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .flat_map(|c| [c[0], c[1], c[2], 255])
+                    .collect(),
+                _ => Vec::new(),
             };
-            bytes.extend_from_slice(&color.to_array());
+            if rgba.len() == (info.width * info.height * 4) as usize {
+                return IconData {
+                    rgba,
+                    width: info.width,
+                    height: info.height,
+                };
+            }
         }
     }
     IconData {
-        rgba: bytes,
-        width: 64,
-        height: 64,
+        rgba: vec![0, 0, 0, 0],
+        width: 1,
+        height: 1,
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::app_icon;
+
+    #[test]
+    fn embedded_app_icon_decodes_512x512_rgba() {
+        let icon = app_icon();
+        assert_eq!(icon.width, 512);
+        assert_eq!(icon.height, 512);
+        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+        // Rounded-square corners are transparent, center pixel is opaque.
+        assert_eq!(icon.rgba[3], 0);
+        let center = (256 * 512 + 256) * 4;
+        assert!(icon.rgba[center + 3] >= 250);
     }
 }
 pub fn draw_shape(p: &Painter, k: Kind, r: Rect, fill: Color32, stroke: Stroke) {
