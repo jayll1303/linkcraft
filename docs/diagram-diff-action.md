@@ -5,6 +5,13 @@ and links were added, removed or changed (moved, resized, relabelled,
 restyled, reparented). It works on `.drawio`, Mermaid (`.mmd`), `.vsdx` and
 `.vdx` files.
 
+![Rendered diff: added nodes and links in green, changed in amber, removed dashed in red](screenshots/diagram-diff.svg)
+
+The GitHub Action posts the same summary as one comment on the pull request
+and updates it on every push:
+
+![Diagram changes comment posted by the action](screenshots/diagram-diff-comment.png)
+
 ## Command line
 
 ```bash

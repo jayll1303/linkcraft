@@ -84,6 +84,10 @@ steps:
   - uses: jayll1303/linkcraft@main
 ```
 
+<p align="center">
+  <img src="docs/screenshots/diagram-diff.svg" alt="Rendered diagram diff with added nodes in green, changed in amber and removed dashed in red" width="700">
+</p>
+
 Details, inputs and the matching rules: [docs/diagram-diff-action.md](docs/diagram-diff-action.md).
 
 ## Keyboard Shortcuts
