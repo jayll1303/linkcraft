@@ -1,4 +1,5 @@
-//! Two-way Mermaid (`flowchart` / `graph`) code-to-diagram parser and serializer.
+//! Two-way Mermaid code-to-diagram parser and serializer for `flowchart` /
+//! `graph`, `erDiagram` (see [`er`]) and `classDiagram` (see [`class`]).
 //! Supports `TD`/`TB`/`LR`/`RL`/`BT`, common node shapes, `subgraph ... end`
 //! containers, edge labels/styles, and automatic hierarchical layout on import.
 //!
@@ -6,6 +7,9 @@
 //! `%% @route` comment lines (ignored by Mermaid renderers), and `decode`
 //! restores them. Nodes without a saved position are placed next to their
 //! neighbours, so editing the text never scrambles a hand-tuned diagram.
+
+mod class;
+mod er;
 
 use crate::{
     layout::{self, Direction},
@@ -27,16 +31,106 @@ pub fn decode(source: &str) -> Result<Sheet, String> {
 /// position from `prior` unless the text carries its own `%% @pos` line.
 /// Used by live sync and repeated AI imports so edits never reset the layout.
 pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, String> {
+    let mut saved = SavedLayout::default();
+    for line in source.lines() {
+        if let Some(directive) = line.trim().strip_prefix("%%") {
+            saved.parse_line(directive.trim());
+        }
+    }
+    let flavor = header_flavor(source)
+        .or(saved.flavor)
+        .unwrap_or(Flavor::Flowchart);
+    let (mut sheet, dir) = match flavor {
+        Flavor::Flowchart => parse_flowchart(source)?,
+        Flavor::Er => er::parse(source)?,
+        Flavor::Class => class::parse(source)?,
+    };
+    if let Some(prior) = prior {
+        saved.merge_prior(prior);
+    }
+    if !restore_layout(&mut sheet, &saved, dir) {
+        layout::apply(&mut sheet, dir);
+    }
+    Ok(sheet)
+}
+
+/// Kind of Mermaid diagram. `encode` picks one from the sheet; `decode` reads
+/// it from the header line (or a `%% @type` line when the header is missing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flavor {
+    Flowchart,
+    Er,
+    Class,
+}
+
+impl Flavor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Flavor::Flowchart => "flowchart",
+            Flavor::Er => "er",
+            Flavor::Class => "class",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "flowchart" | "graph" => Some(Flavor::Flowchart),
+            "er" | "erdiagram" => Some(Flavor::Er),
+            "class" | "classdiagram" => Some(Flavor::Class),
+            _ => None,
+        }
+    }
+}
+
+/// Lines that carry diagram content: YAML front matter, blank lines and
+/// whole-line `%%` comments are dropped, trailing `%%` comments are cut.
+fn content_lines(source: &str) -> impl Iterator<Item = &str> {
+    let mut lines = source.lines().peekable();
+    if lines.peek().is_some_and(|l| l.trim() == "---") {
+        lines.next();
+        for l in lines.by_ref() {
+            if l.trim() == "---" {
+                break;
+            }
+        }
+    }
+    lines.filter_map(|raw| {
+        let line = raw.split("%%").next().unwrap_or("").trim();
+        (!line.is_empty()).then_some(line)
+    })
+}
+
+fn header_flavor(source: &str) -> Option<Flavor> {
+    let first = content_lines(source).next()?.to_ascii_lowercase();
+    if first.starts_with("erdiagram") {
+        Some(Flavor::Er)
+    } else if first.starts_with("classdiagram") {
+        Some(Flavor::Class)
+    } else if first.starts_with("flowchart") || first.starts_with("graph") {
+        Some(Flavor::Flowchart)
+    } else {
+        None
+    }
+}
+
+/// `direction TB|LR|...` lines, shared by every diagram type.
+fn parse_direction(line: &str) -> Option<Direction> {
+    let mut parts = line.split_whitespace();
+    parts
+        .next()
+        .filter(|w| w.eq_ignore_ascii_case("direction"))
+        .and(parts.next())
+        .map(Direction::parse)
+}
+
+fn parse_flowchart(source: &str) -> Result<(Sheet, Direction), String> {
     let mut sheet = Sheet::blank("Mermaid Diagram");
     let mut dir = Direction::TopDown;
     let mut key_to_id: HashMap<String, Id> = HashMap::new();
     let mut container_stack: Vec<Id> = Vec::new();
     let mut saw_header = false;
-    let mut saved = SavedLayout::default();
 
     for raw_line in source.lines() {
-        if let Some(directive) = raw_line.trim().strip_prefix("%%") {
-            saved.parse_line(directive.trim());
+        if raw_line.trim().starts_with("%%") {
             continue;
         }
         // Strip Mermaid `%%` comments and trailing semicolons.
@@ -135,19 +229,13 @@ pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, S
                 .into(),
         );
     }
-
-    if let Some(prior) = prior {
-        saved.merge_prior(prior);
-    }
-    if !restore_layout(&mut sheet, &saved, dir) {
-        layout::apply(&mut sheet, dir);
-    }
-    Ok(sheet)
+    Ok((sheet, dir))
 }
 
 /// Positions and routes recovered from `%% @pos` / `%% @route` lines or a prior sheet.
 #[derive(Default)]
 struct SavedLayout {
+    flavor: Option<Flavor>,
     pos: HashMap<String, Rect>,
     routes: Vec<(String, String, Vec<Pos2>)>,
 }
@@ -156,6 +244,7 @@ impl SavedLayout {
     fn parse_line(&mut self, line: &str) {
         let mut parts = line.split_whitespace();
         match parts.next() {
+            Some("@type") => self.flavor = parts.next().and_then(Flavor::parse),
             Some("@pos") => {
                 let Some(key) = parts.next() else { return };
                 let nums: Vec<f32> = parts.filter_map(parse_finite).collect();
@@ -374,22 +463,159 @@ fn fit_containers(sheet: &mut Sheet, restored: &HashSet<Id>) {
     }
 }
 
+/// Append member lines to a class / entity box and size it to fit them.
+fn class_box(n: &mut Node, members: &[String]) {
+    for m in members {
+        n.text.push('\n');
+        n.text.push_str(m);
+    }
+    let fit = crate::model::class_size(&n.text, n.size);
+    let size = if n.text.contains('\n') {
+        fit
+    } else {
+        // A bare name keeps the classic three-band box, widened to fit the name.
+        let classic = Kind::Class.size();
+        vec2(classic.x.max(fit.x), classic.y)
+    };
+    n.rect = Rect::from_min_size(n.rect.min, size);
+}
+
 fn snap(v: f32) -> f32 {
     (v / 10.0).round() * 10.0
 }
 
-/// Serialize a LinkCraft `Sheet` into clean Mermaid `flowchart` syntax,
-/// followed by `%% @pos` / `%% @route` lines that preserve the manual layout.
+/// Serialize a LinkCraft `Sheet` into Mermaid, followed by `%% @pos` /
+/// `%% @route` lines that preserve the manual layout. The diagram type comes
+/// from [`flavor_of`]; use [`encode_as`] to force one.
 pub fn encode(sheet: &Sheet) -> String {
+    encode_as(sheet, flavor_of(sheet))
+}
+
+/// The diagram type a sheet reads best as: `erDiagram` when it has crow's-foot
+/// ends or entity attribute lines (and no groups), `classDiagram` when it has
+/// UML ends or every shape is a class box (and no link touches a group),
+/// otherwise `flowchart`.
+pub fn flavor_of(sheet: &Sheet) -> Flavor {
+    // ER has no grouping and class diagrams cannot link to a namespace, so a
+    // sheet only takes those forms when nothing would be dropped.
+    let groups: HashSet<Id> = sheet
+        .nodes
+        .iter()
+        .filter(|n| n.kind == Kind::Container)
+        .map(|n| n.id)
+        .chain(sheet.nodes.iter().filter_map(|n| n.parent))
+        .collect();
+    let er_ok = groups.is_empty();
+    let class_ok = !sheet
+        .links
+        .iter()
+        .any(|l| groups.contains(&l.from) || groups.contains(&l.to));
+    if er_ok
+        && sheet
+            .links
+            .iter()
+            .any(|l| l.heads.iter().any(|h| h.is_er()))
+    {
+        return Flavor::Er;
+    }
+    if !class_ok {
+        return Flavor::Flowchart;
+    }
+    if sheet
+        .links
+        .iter()
+        .any(|l| l.heads.iter().any(|h| h.is_uml()))
+    {
+        return Flavor::Class;
+    }
+    let mut boxes = sheet.nodes.iter().filter(|n| n.kind != Kind::Container);
+    let all_class = boxes.clone().next().is_some() && boxes.all(|n| n.kind == Kind::Class);
+    if !all_class {
+        return Flavor::Flowchart;
+    }
+    let members: Vec<&str> = sheet
+        .nodes
+        .iter()
+        .filter(|n| n.kind == Kind::Class)
+        .flat_map(|n| n.text.lines().skip(1))
+        .collect();
+    if er_ok && !members.is_empty() && members.iter().all(|m| er::is_attribute_line(m)) {
+        Flavor::Er
+    } else {
+        Flavor::Class
+    }
+}
+
+/// [`encode`] with a chosen diagram type.
+pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
     let mut out = String::new();
-    // Infer LR vs TD from bounding box aspect ratio.
     let dir = infer_direction(sheet);
+    // Nodes in the order they appear in the text, which is also the order `decode`
+    // creates them in; `%% @pos` follows it so re-encoding is stable.
+    let mut order: Vec<Id> = Vec::with_capacity(sheet.nodes.len());
+    let id_to_key = match flavor {
+        Flavor::Flowchart => {
+            let keys = assign_keys(sheet, is_valid_key);
+            encode_flowchart(sheet, dir, &keys, &mut order, &mut out);
+            keys
+        }
+        Flavor::Er => er::encode(sheet, dir, &mut order, &mut out),
+        Flavor::Class => class::encode(sheet, dir, &mut order, &mut out),
+    };
+    if order.is_empty() {
+        return out;
+    }
+    out.push('\n');
+    out.push_str(LAYOUT_NOTE);
+    out.push('\n');
+    if flavor != Flavor::Flowchart {
+        out.push_str(&format!("%% @type {}\n", flavor.as_str()));
+    }
+    for n in order.iter().filter_map(|&id| sheet.node(id)) {
+        let r = n.rect;
+        out.push_str(&format!(
+            "%% @pos {} {} {} {} {}\n",
+            id_to_key[&n.id],
+            fmt_num(r.min.x),
+            fmt_num(r.min.y),
+            fmt_num(r.width()),
+            fmt_num(r.height())
+        ));
+    }
+    let emitted: HashSet<Id> = order.iter().copied().collect();
+    let routed = routed_pairs(&sheet.links);
+    for l in sheet
+        .links
+        .iter()
+        .filter(|l| routed.contains(&(l.from, l.to)))
+    {
+        let (Some(a), Some(b)) = (id_to_key.get(&l.from), id_to_key.get(&l.to)) else {
+            continue;
+        };
+        if !emitted.contains(&l.from) || !emitted.contains(&l.to) {
+            continue;
+        }
+        let mut line = format!("%% @route {a} {b}");
+        for p in &l.waypoints {
+            line.push_str(&format!(" {},{}", fmt_num(p.x), fmt_num(p.y)));
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+fn encode_flowchart(
+    sheet: &Sheet,
+    dir: Direction,
+    id_to_key: &HashMap<Id, String>,
+    order: &mut Vec<Id>,
+    out: &mut String,
+) {
     out.push_str(match dir {
         Direction::LeftRight => "flowchart LR\n",
         Direction::TopDown => "flowchart TD\n",
     });
-
-    let id_to_key = assign_keys(sheet);
 
     let mut children_by_parent: HashMap<Id, Vec<&Node>> = HashMap::new();
     let mut top_nodes: Vec<&Node> = Vec::new();
@@ -402,19 +628,16 @@ pub fn encode(sheet: &Sheet) -> String {
         }
     }
 
-    let mut visited: std::collections::HashSet<Id> = std::collections::HashSet::new();
-    // Nodes in the order they appear in the text, which is also the order `decode`
-    // creates them in; `%% @pos` follows it so re-encoding is stable.
-    let mut order: Vec<Id> = Vec::with_capacity(sheet.nodes.len());
+    let mut visited: HashSet<Id> = HashSet::new();
     for n in &top_nodes {
         emit_node(
             n,
             1,
-            &id_to_key,
+            id_to_key,
             &children_by_parent,
             &mut visited,
-            &mut order,
-            &mut out,
+            order,
+            out,
         );
     }
     // Emit any remaining nodes (e.g. if a malformed parent cycle existed).
@@ -423,11 +646,11 @@ pub fn encode(sheet: &Sheet) -> String {
             emit_node(
                 n,
                 1,
-                &id_to_key,
+                id_to_key,
                 &children_by_parent,
                 &mut visited,
-                &mut order,
-                &mut out,
+                order,
+                out,
             );
         }
     }
@@ -454,41 +677,6 @@ pub fn encode(sheet: &Sheet) -> String {
             out.push_str(&format!("    {a} {op}|\"{lbl}\"| {b}\n"));
         }
     }
-
-    if !sheet.nodes.is_empty() {
-        out.push('\n');
-        out.push_str(LAYOUT_NOTE);
-        out.push('\n');
-        for n in order.iter().filter_map(|&id| sheet.node(id)) {
-            let r = n.rect;
-            out.push_str(&format!(
-                "%% @pos {} {} {} {} {}\n",
-                id_to_key[&n.id],
-                fmt_num(r.min.x),
-                fmt_num(r.min.y),
-                fmt_num(r.width()),
-                fmt_num(r.height())
-            ));
-        }
-        let routed = routed_pairs(&sheet.links);
-        for l in sheet
-            .links
-            .iter()
-            .filter(|l| routed.contains(&(l.from, l.to)))
-        {
-            let (Some(a), Some(b)) = (id_to_key.get(&l.from), id_to_key.get(&l.to)) else {
-                continue;
-            };
-            let mut line = format!("%% @route {a} {b}");
-            for p in &l.waypoints {
-                line.push_str(&format!(" {},{}", fmt_num(p.x), fmt_num(p.y)));
-            }
-            out.push_str(&line);
-            out.push('\n');
-        }
-    }
-
-    out
 }
 
 /// Endpoint pairs with at least one routed link. Every link of such a pair gets a
@@ -532,12 +720,12 @@ fn is_valid_key(k: &str) -> bool {
 
 /// Give every node a unique Mermaid key: its stored key when usable, else a
 /// slug of its label, else `N<index>`. Stable keys keep text diffs small.
-fn assign_keys(sheet: &Sheet) -> HashMap<Id, String> {
+fn assign_keys(sheet: &Sheet, valid: fn(&str) -> bool) -> HashMap<Id, String> {
     let mut taken: HashSet<String> = HashSet::new();
     let mut out = HashMap::new();
     // Stored keys win first so they never get displaced by a slug.
     for n in &sheet.nodes {
-        if is_valid_key(&n.key) && taken.insert(n.key.clone()) {
+        if valid(&n.key) && taken.insert(n.key.clone()) {
             out.insert(n.id, n.key.clone());
         }
     }
@@ -552,7 +740,7 @@ fn assign_keys(sheet: &Sheet) -> HashMap<Id, String> {
             .take(4)
             .collect::<Vec<_>>()
             .join("_");
-        let base = if is_valid_key(&slug) && !slug.starts_with(|c: char| c.is_ascii_digit()) {
+        let base = if valid(&slug) && !slug.starts_with(|c: char| c.is_ascii_digit()) {
             slug
         } else {
             format!("N{}", idx + 1)
@@ -573,7 +761,7 @@ fn emit_node(
     depth: usize,
     id_to_key: &HashMap<Id, String>,
     children_by_parent: &HashMap<Id, Vec<&Node>>,
-    visited: &mut std::collections::HashSet<Id>,
+    visited: &mut HashSet<Id>,
     order: &mut Vec<Id>,
     out: &mut String,
 ) {
@@ -1156,7 +1344,7 @@ flowchart LR
             n.text = (*label).into();
             s.nodes.push(n);
         }
-        let keys = assign_keys(&s);
+        let keys = assign_keys(&s, is_valid_key);
         let vals: HashSet<&String> = keys.values().collect();
         assert_eq!(vals.len(), s.nodes.len(), "keys must be unique: {keys:?}");
         assert!(vals.contains(&"API_Gateway".to_string()));

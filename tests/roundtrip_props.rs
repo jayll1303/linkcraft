@@ -8,8 +8,8 @@ use linkcraft::{
     drawio, export,
     layout::{self, validate_sheet, Direction},
     mcp::{self, Json},
-    mermaid,
-    model::{Id, Kind, Sheet},
+    mermaid::{self, Flavor},
+    model::{Head, Id, Kind, Sheet},
 };
 use proptest::prelude::*;
 use std::collections::HashMap;
@@ -101,7 +101,8 @@ fn encoded_keys(text: &str) -> Vec<String> {
 }
 
 fn check_mermaid_round_trip(s: &Sheet) -> Result<(), TestCaseError> {
-    let text = mermaid::encode(s);
+    // Random sheets can be all class boxes; this property is about flowcharts.
+    let text = mermaid::encode_as(s, Flavor::Flowchart);
     let back = mermaid::decode(&text).map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;
     prop_assert_eq!(back.nodes.len(), s.nodes.len(), "{}", text);
     let keys = encoded_keys(&text);
@@ -151,7 +152,71 @@ fn check_mermaid_round_trip(s: &Sheet) -> Result<(), TestCaseError> {
         );
     }
     // Encoding is a fixed point after one trip.
-    prop_assert_eq!(mermaid::encode(&back), text);
+    prop_assert_eq!(mermaid::encode_as(&back, Flavor::Flowchart), text);
+    Ok(())
+}
+
+/// ER and class sheets: every box, member line, relation end and position
+/// survives `decode(encode(s))`, and encoding is then a fixed point.
+fn check_typed_round_trip(s: &Sheet, flavor: Flavor) -> Result<(), TestCaseError> {
+    // Bare entities with no attributes or relationships read just as well as classes.
+    let ambiguous = flavor == Flavor::Er
+        && s.links.is_empty()
+        && s.nodes.iter().all(|n| !n.text.contains('\n'));
+    if !ambiguous {
+        prop_assert_eq!(mermaid::flavor_of(s), flavor);
+    }
+    let text = mermaid::encode_as(s, flavor);
+    let back = mermaid::decode(&text).map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;
+    prop_assert_eq!(back.nodes.len(), s.nodes.len(), "{}", text);
+    let by_key: HashMap<&str, &linkcraft::model::Node> =
+        back.nodes.iter().map(|n| (n.key.as_str(), n)).collect();
+    let mut map: HashMap<Id, Id> = HashMap::new();
+    for n in &s.nodes {
+        let m = by_key
+            .get(n.key.as_str())
+            .ok_or_else(|| TestCaseError::fail(format!("key {} lost\n{text}", n.key)))?;
+        map.insert(n.id, m.id);
+    }
+    for n in &s.nodes {
+        let m = back.node(map[&n.id]).unwrap();
+        // Only the title line is free text; member lines are written verbatim.
+        let mut lines = n.text.split('\n');
+        let mut want: Vec<String> = Vec::new();
+        for l in lines.by_ref() {
+            if l.starts_with("<<") {
+                want.push(l.to_string());
+            } else {
+                want.push(mermaid_label(l));
+                break;
+            }
+        }
+        want.extend(lines.map(str::to_string));
+        prop_assert_eq!(&m.text, &want.join("\n"), "text of {}\n{}", n.key, text);
+        prop_assert_eq!(m.kind, n.kind);
+        prop_assert_eq!(m.parent, n.parent.map(|p| map[&p]), "parent of {}", n.key);
+        prop_assert!(
+            rect_close(m.rect, n.rect),
+            "rect of {}: {:?} vs {:?}\n{}",
+            n.key,
+            m.rect,
+            n.rect,
+            text
+        );
+    }
+    prop_assert_eq!(back.links.len(), s.links.len(), "{}", text);
+    for (a, b) in s.links.iter().zip(&back.links) {
+        prop_assert_eq!((b.from, b.to), (map[&a.from], map[&a.to]));
+        prop_assert_eq!(&b.text, &mermaid_label(&a.text), "{}", text);
+        prop_assert_eq!(
+            (b.heads, b.dashed, b.start_arrow, b.arrow),
+            (a.heads, a.dashed, a.start_arrow, a.arrow),
+            "{}",
+            text
+        );
+        prop_assert_eq!(&b.end_labels, &a.end_labels, "{}", text);
+    }
+    prop_assert_eq!(mermaid::encode_as(&back, flavor), text);
     Ok(())
 }
 
@@ -184,6 +249,8 @@ fn check_drawio_round_trip(pages: &[Sheet]) -> Result<(), TestCaseError> {
                 (a.dashed, a.start_arrow, a.arrow)
             );
             prop_assert!(pts_close(&a.waypoints, &l.waypoints));
+            prop_assert_eq!(l.heads, a.heads);
+            prop_assert_eq!(&l.end_labels, &a.end_labels);
         }
     }
     Ok(())
@@ -227,6 +294,45 @@ proptest! {
     #[test]
     fn mermaid_encode_decode_round_trips(s in sheet()) {
         check_mermaid_round_trip(&s)?;
+    }
+
+    #[test]
+    fn er_diagrams_round_trip(s in er_sheet()) {
+        check_typed_round_trip(&s, Flavor::Er)?;
+    }
+
+    #[test]
+    fn class_diagrams_round_trip(s in class_sheet()) {
+        check_typed_round_trip(&s, Flavor::Class)?;
+    }
+
+    #[test]
+    fn er_and_class_text_without_layout_imports_without_overlaps(
+        er in er_sheet(),
+        class in class_sheet(),
+    ) {
+        for s in [er, class] {
+            let text = strip_layout(&mermaid::encode(&s));
+            let back = mermaid::decode(&text).map_err(TestCaseError::fail)?;
+            let report = validate_sheet(&back);
+            prop_assert!(report.overlapping_pairs.is_empty(), "{:?}\n{}", report.overlapping_pairs, text);
+        }
+    }
+
+    #[test]
+    fn drawio_keeps_link_ends(
+        s in sheet(),
+        ends in prop::collection::vec((link_end(), link_end()), 50),
+    ) {
+        let mut s = s;
+        for (l, ((h0, e0), (h1, e1))) in s.links.iter_mut().zip(ends) {
+            l.heads = [h0, h1];
+            l.end_labels = [e0, e1];
+            // A marker replaces the plain arrow at its end.
+            l.start_arrow &= h0 == Head::Auto;
+            l.arrow &= h1 == Head::Auto;
+        }
+        check_drawio_round_trip(&[s])?;
     }
 
     #[test]

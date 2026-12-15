@@ -316,6 +316,218 @@ fn cross(a: Vec2, b: Vec2) -> f32 {
     a.x * b.y - a.y * b.x
 }
 
+/// Marker drawn at one end of a connector. `Auto` keeps the plain arrow that
+/// `Link::start_arrow` / `Link::arrow` switch on and off; the other variants are
+/// UML class relations and ER (crow's foot) cardinalities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Head {
+    #[default]
+    Auto,
+    /// Hollow triangle: inheritance / realization.
+    Triangle,
+    /// Hollow diamond: aggregation.
+    Diamond,
+    /// Filled diamond: composition.
+    FilledDiamond,
+    /// ER `||`: exactly one.
+    One,
+    /// ER `|o` / `o|`: zero or one.
+    ZeroOrOne,
+    /// ER `}|` / `|{`: one or more.
+    OneOrMany,
+    /// ER `}o` / `o{`: zero or more.
+    ZeroOrMany,
+}
+
+pub const HEADS: [Head; 8] = [
+    Head::Auto,
+    Head::Triangle,
+    Head::Diamond,
+    Head::FilledDiamond,
+    Head::One,
+    Head::ZeroOrOne,
+    Head::OneOrMany,
+    Head::ZeroOrMany,
+];
+
+impl Head {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Head::Auto => "auto",
+            Head::Triangle => "triangle",
+            Head::Diamond => "diamond",
+            Head::FilledDiamond => "filledDiamond",
+            Head::One => "one",
+            Head::ZeroOrOne => "zeroOrOne",
+            Head::OneOrMany => "oneOrMany",
+            Head::ZeroOrMany => "zeroOrMany",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        HEADS
+            .into_iter()
+            .find(|h| h.as_str().eq_ignore_ascii_case(s))
+    }
+    pub fn is_er(self) -> bool {
+        matches!(
+            self,
+            Head::One | Head::ZeroOrOne | Head::OneOrMany | Head::ZeroOrMany
+        )
+    }
+    pub fn is_uml(self) -> bool {
+        matches!(self, Head::Triangle | Head::Diamond | Head::FilledDiamond)
+    }
+}
+
+/// One stroke of an end marker: points, whether it is closed, and its fill
+/// (`Some(true)` filled with the line colour, `Some(false)` filled white).
+pub struct MarkPart {
+    pub pts: Vec<Pos2>,
+    pub closed: bool,
+    pub fill: Option<bool>,
+}
+
+/// Geometry of `head` at `tip`, for a line arriving from `from`. `Auto` gives
+/// nothing; callers draw their plain arrow for it.
+pub fn head_marks(head: Head, tip: Pos2, from: Pos2) -> Vec<MarkPart> {
+    let d = (tip - from).normalized();
+    if !d.x.is_finite() || !d.y.is_finite() || d == Vec2::ZERO {
+        return vec![];
+    }
+    let n = vec2(-d.y, d.x);
+    let at = |back: f32, side: f32| tip - d * back + n * side;
+    let bar = |back: f32| MarkPart {
+        pts: vec![at(back, 7.), at(back, -7.)],
+        closed: false,
+        fill: None,
+    };
+    let circle = |back: f32| MarkPart {
+        pts: (0..12)
+            .map(|i| {
+                let t = i as f32 * std::f32::consts::TAU / 12.;
+                tip - d * back + vec2(t.cos(), t.sin()) * 4.5
+            })
+            .collect(),
+        closed: true,
+        fill: Some(false),
+    };
+    let crow = MarkPart {
+        pts: vec![at(0., 7.), at(12., 0.), at(0., -7.)],
+        closed: false,
+        fill: None,
+    };
+    let foot = MarkPart {
+        pts: vec![at(0., 0.), at(12., 0.)],
+        closed: false,
+        fill: None,
+    };
+    match head {
+        Head::Auto => vec![],
+        Head::Triangle => vec![MarkPart {
+            pts: vec![tip, at(14., 8.), at(14., -8.)],
+            closed: true,
+            fill: Some(false),
+        }],
+        Head::Diamond | Head::FilledDiamond => vec![MarkPart {
+            pts: vec![tip, at(9., 6.), at(18., 0.), at(9., -6.)],
+            closed: true,
+            fill: Some(head == Head::FilledDiamond),
+        }],
+        Head::One => vec![bar(6.), bar(11.)],
+        Head::ZeroOrOne => vec![bar(6.), circle(15.)],
+        Head::OneOrMany => vec![crow, foot, bar(16.)],
+        Head::ZeroOrMany => vec![crow, foot, circle(19.)],
+    }
+}
+
+/// Where to write a multiplicity label (`"1"`, `"*"`) next to a line end.
+pub fn end_label_at(tip: Pos2, from: Pos2) -> Pos2 {
+    let d = (tip - from).normalized();
+    if !d.x.is_finite() || !d.y.is_finite() {
+        return tip;
+    }
+    tip - d * 24. + vec2(-d.y, d.x) * 12.
+}
+
+/// Text layout of a UML class / ER entity whose label has member lines:
+/// title line(s) centred in a header, then attributes, then methods.
+pub struct ClassLayout {
+    pub title: Vec<String>,
+    pub attrs: Vec<String>,
+    pub methods: Vec<String>,
+    pub line_h: f32,
+    pub header_h: f32,
+    /// Y of the divider under the header, and under the attributes (if methods follow).
+    pub dividers: Vec<f32>,
+}
+
+/// A member is a method when it has parentheses before any `:`, so
+/// `+eat(food: Food) bool` is a method and ER `name: varchar(255)` is not.
+pub fn is_method(line: &str) -> bool {
+    match line.find('(') {
+        Some(i) => !line[..i].contains(':') && line[i..].contains(')'),
+        None => false,
+    }
+}
+
+/// `None` for a plain one-line class box, which keeps the classic three-band look.
+pub fn class_layout(n: &Node) -> Option<ClassLayout> {
+    if n.kind != Kind::Class || !n.text.contains('\n') {
+        return None;
+    }
+    let mut lines = n.text.lines();
+    let mut title = Vec::new();
+    for l in lines.by_ref() {
+        title.push(l.to_string());
+        if !l.trim_start().starts_with("<<") {
+            break;
+        }
+    }
+    let (methods, attrs): (Vec<String>, Vec<String>) = lines
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .partition(|l| is_method(l));
+    let line_h = n.size * 1.3;
+    let header_h = title.len() as f32 * line_h + 12.;
+    let mut dividers = vec![n.rect.min.y + header_h];
+    if !methods.is_empty() {
+        dividers.push(n.rect.min.y + header_h + attrs.len().max(1) as f32 * line_h + 8.);
+    }
+    Some(ClassLayout {
+        title,
+        attrs,
+        methods,
+        line_h,
+        header_h,
+        dividers,
+    })
+}
+
+/// Size that fits a class / entity label laid out by [`class_layout`].
+pub fn class_size(text: &str, font: f32) -> Vec2 {
+    let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(4) as f32;
+    let mut lines = text.lines();
+    let mut title = 0;
+    for l in lines.by_ref() {
+        title += 1;
+        if !l.trim_start().starts_with("<<") {
+            break;
+        }
+    }
+    let (methods, attrs) = lines
+        .filter(|l| !l.trim().is_empty())
+        .fold(
+            (0, 0),
+            |(m, a), l| if is_method(l) { (m + 1, a) } else { (m, a + 1) },
+        );
+    let line_h = font * 1.3;
+    let mut h = title as f32 * line_h + 12. + attrs.max(1) as f32 * line_h + 10.;
+    if methods > 0 {
+        h += 12. + methods as f32 * line_h;
+    }
+    vec2((longest * font * 0.6 + 28.).clamp(120., 600.), h)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub id: Id,
@@ -329,6 +541,10 @@ pub struct Link {
     pub color: u32,
     pub width: f32,
     pub waypoints: Vec<Pos2>,
+    /// Markers at the start and end. Non-`Auto` values replace the plain arrow.
+    pub heads: [Head; 2],
+    /// Multiplicity text near the start and end (UML `"1" --> "*"`).
+    pub end_labels: [String; 2],
 }
 impl Link {
     pub fn new(id: Id, from: Id, to: Id) -> Self {
@@ -344,6 +560,8 @@ impl Link {
             color: LINE,
             width: 1.8,
             waypoints: vec![],
+            heads: [Head::Auto; 2],
+            end_labels: [String::new(), String::new()],
         }
     }
     pub fn path(&self, sheet: &Sheet) -> Vec<Pos2> {

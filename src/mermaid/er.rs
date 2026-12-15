@@ -1,0 +1,565 @@
+//! Mermaid `erDiagram`.
+//!
+//! Each entity becomes a [`Kind::Class`] box whose label holds the entity name
+//! on the first line and one `name: type KEYS "comment"` line per attribute.
+//! A relationship becomes a link with the two cardinalities in [`Link::heads`]
+//! (drawn as crow's feet) and its label as link text; non-identifying (`..`)
+//! relationships are dashed.
+
+use super::{assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction};
+use crate::{
+    layout::Direction,
+    model::{Head, Id, Kind, Link, Sheet},
+};
+use std::collections::{HashMap, HashSet};
+
+const RESERVED: &[&str] = &["erdiagram", "direction", "style", "classdef", "class", "to"];
+
+fn is_valid_key(k: &str) -> bool {
+    let mut chars = k.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        // `--` would read as a relationship line.
+        && !k.contains("--")
+        && !k.ends_with('-')
+        && !RESERVED.contains(&k.to_ascii_lowercase().as_str())
+}
+
+pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
+    let mut sheet = Sheet::blank("Mermaid Diagram");
+    let mut dir = Direction::TopDown;
+    let mut entities = Entities::default();
+    let mut open: Option<Id> = None;
+
+    for line in content_lines(source) {
+        let line = line.trim_end_matches(';').trim();
+        if line.is_empty() || line.to_ascii_lowercase().starts_with("erdiagram") {
+            continue;
+        }
+        if let Some(id) = open {
+            if line == "}" {
+                open = None;
+            } else if let Some(attr) = parse_attribute(line) {
+                entities.attrs.entry(id).or_default().push(attr);
+            }
+            continue;
+        }
+        if let Some(d) = parse_direction(line) {
+            dir = d;
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if ["style ", "classdef ", "class "]
+            .iter()
+            .any(|p| lower.starts_with(p))
+        {
+            continue;
+        }
+        if let Some(rel) = parse_relationship(line) {
+            let a = entities.upsert(&mut sheet, &rel.from);
+            let b = entities.upsert(&mut sheet, &rel.to);
+            if let (Some(a), Some(b)) = (a, b) {
+                if a != b {
+                    let mut link = Link::new(sheet.next(), a, b);
+                    link.text = rel.label;
+                    link.dashed = rel.dashed;
+                    link.start_arrow = false;
+                    link.arrow = false;
+                    link.heads = rel.heads;
+                    sheet.links.push(link);
+                }
+            }
+            continue;
+        }
+        if let Some(head) = line.strip_suffix('{') {
+            open = entities.upsert(&mut sheet, head.trim());
+            continue;
+        }
+        if let Some(head) = line.strip_suffix('}') {
+            // `NAME { }` or `NAME {}`: an entity without attributes.
+            if let Some(head) = head.trim_end().strip_suffix('{') {
+                entities.upsert(&mut sheet, head.trim());
+            }
+            continue;
+        }
+        entities.upsert(&mut sheet, line);
+    }
+
+    if sheet.nodes.is_empty() {
+        return Err(
+            "No Mermaid erDiagram entities found. Example:\nerDiagram\n  CUSTOMER ||--o{ ORDER : places"
+                .into(),
+        );
+    }
+    for n in &mut sheet.nodes {
+        let attrs = entities.attrs.remove(&n.id).unwrap_or_default();
+        class_box(n, &attrs);
+    }
+    Ok((sheet, dir))
+}
+
+#[derive(Default)]
+struct Entities {
+    by_key: HashMap<String, Id>,
+    attrs: HashMap<Id, Vec<String>>,
+}
+
+impl Entities {
+    /// Find or create the entity named by `expr` (`NAME`, `key[Label]`,
+    /// `key["Label"]` or `"Quoted name"`). The label is kept on the node text.
+    fn upsert(&mut self, sheet: &mut Sheet, expr: &str) -> Option<Id> {
+        let (key, label) = parse_entity(expr)?;
+        if let Some(&id) = self.by_key.get(&key) {
+            if let (Some(label), Some(n)) = (label, sheet.nodes.iter_mut().find(|n| n.id == id)) {
+                n.text = label;
+            }
+            return Some(id);
+        }
+        let id = sheet.next();
+        let mut n = crate::model::Node::new(id, Kind::Class, eframe::egui::pos2(60., 60.), 1);
+        n.text = label.unwrap_or_else(|| key.clone());
+        n.bold = true;
+        n.key = key.clone();
+        sheet.nodes.push(n);
+        self.by_key.insert(key, id);
+        Some(id)
+    }
+}
+
+/// `(key, explicit label)`; the label is `None` for a plain `NAME`.
+fn parse_entity(expr: &str) -> Option<(String, Option<String>)> {
+    let expr = expr.split(":::").next().unwrap_or(expr).trim();
+    if expr.is_empty() {
+        return None;
+    }
+    if let Some((key, rest)) = expr.split_once('[') {
+        let label = decode_label(rest.trim().strip_suffix(']')?);
+        let key = key.trim();
+        return (!key.is_empty() && !key.contains(char::is_whitespace))
+            .then(|| (key.to_string(), Some(label)));
+    }
+    if let Some(name) = expr.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+        let key: String = name
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join("_");
+        return (!key.is_empty()).then(|| (key, Some(name.to_string())));
+    }
+    (!expr.contains(char::is_whitespace)).then(|| (expr.to_string(), None))
+}
+
+/// `type name [PK, FK] ["comment"]` → `name: type PK, FK "comment"`.
+fn parse_attribute(line: &str) -> Option<String> {
+    let (body, comment) = split_comment(line);
+    let mut tokens = body.split_whitespace();
+    let ty = tokens.next()?;
+    let name = tokens.next()?;
+    let keys = normalize_keys(&tokens.collect::<Vec<_>>().join(" "));
+    let mut out = format!("{name}: {ty}");
+    if !keys.is_empty() {
+        out.push(' ');
+        out.push_str(&keys);
+    }
+    if let Some(c) = comment {
+        out.push_str(&format!(" \"{c}\""));
+    }
+    Some(out)
+}
+
+/// Splits a trailing `"comment"` off an attribute line.
+fn split_comment(line: &str) -> (&str, Option<&str>) {
+    let line = line.trim();
+    if let Some(inner) = line.strip_suffix('"') {
+        if let Some(open) = inner.rfind('"') {
+            return (inner[..open].trim_end(), Some(&inner[open + 1..]));
+        }
+    }
+    (line, None)
+}
+
+fn normalize_keys(keys: &str) -> String {
+    keys.split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// True for a member line written by [`parse_attribute`]: `name: type`, then
+/// optional `PK`/`FK`/`UK` keys and a quoted comment.
+pub(super) fn is_attribute_line(line: &str) -> bool {
+    let (body, _) = split_comment(line);
+    let Some((name, rest)) = body.split_once(": ") else {
+        return false;
+    };
+    let mut tokens = rest.split_whitespace();
+    let ty_ok = tokens.next().is_some_and(|t| !t.contains('"'));
+    let keys = tokens.collect::<Vec<_>>().join(" ");
+    let keys_ok = keys.is_empty()
+        || keys
+            .split(',')
+            .all(|k| matches!(k.trim(), "PK" | "FK" | "UK"));
+    is_valid_name(name) && ty_ok && keys_ok
+}
+
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '*')
+}
+
+/// A member line back in Mermaid order (`type name KEYS "comment"`). Lines an
+/// editor typed freely are kept readable: `type name` passes through, anything
+/// else becomes a `string` attribute.
+fn attribute_to_mermaid(line: &str) -> String {
+    let (body, comment) = split_comment(line);
+    let comment = comment.map(|c| format!(" \"{}\"", c.replace('"', "'")));
+    if let Some((name, rest)) = body.split_once(": ").filter(|_| is_attribute_line(line)) {
+        let mut tokens = rest.split_whitespace();
+        let ty = tokens.next().unwrap_or("string");
+        let keys = tokens.collect::<Vec<_>>().join(" ");
+        let keys = if keys.is_empty() {
+            String::new()
+        } else {
+            format!(" {keys}")
+        };
+        return format!("{ty} {name}{keys}{}", comment.unwrap_or_default());
+    }
+    let words: Vec<String> = body
+        .split_whitespace()
+        .map(|w| {
+            w.chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || "_-*()[],".contains(c) {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let text = match words.len() {
+        0 => "string attribute".to_string(),
+        1 => format!("string {}", words[0]),
+        _ => format!("{} {}", words[0], words[1..].join("_")),
+    };
+    format!("{text}{}", comment.unwrap_or_default())
+}
+
+struct Relationship {
+    from: String,
+    to: String,
+    heads: [Head; 2],
+    dashed: bool,
+    label: String,
+}
+
+fn parse_relationship(line: &str) -> Option<Relationship> {
+    let (left, label) = match split_label(line) {
+        Some((l, r)) => (l, decode_label(r)),
+        None => (line, String::new()),
+    };
+    symbolic(left)
+        .or_else(|| worded(left))
+        .map(|(from, heads, dashed, to)| Relationship {
+            from,
+            to,
+            heads,
+            dashed,
+            label,
+        })
+}
+
+/// Split at the first `:` outside quotes and brackets.
+fn split_label(line: &str) -> Option<(&str, &str)> {
+    let (mut quoted, mut depth) = (false, 0i32);
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '[' if !quoted => depth += 1,
+            ']' if !quoted => depth -= 1,
+            ':' if !quoted && depth == 0 && !line[i..].starts_with(":::") => {
+                return Some((line[..i].trim(), line[i + 1..].trim()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+type Parsed = (String, [Head; 2], bool, String);
+
+/// `A ||--o{ B` (spaces optional).
+fn symbolic(left: &str) -> Option<Parsed> {
+    let at = left.find("--").or_else(|| left.find(".."))?;
+    let dashed = left[at..].starts_with("..");
+    let a_card = left.get(at.checked_sub(2)?..at)?;
+    let b_card = left.get(at + 2..at + 4)?;
+    let start = match a_card {
+        "||" => Head::One,
+        "|o" => Head::ZeroOrOne,
+        "}|" => Head::OneOrMany,
+        "}o" => Head::ZeroOrMany,
+        _ => return None,
+    };
+    let end = match b_card {
+        "||" => Head::One,
+        "o|" => Head::ZeroOrOne,
+        "|{" => Head::OneOrMany,
+        "o{" => Head::ZeroOrMany,
+        _ => return None,
+    };
+    let from = left[..at - 2].trim();
+    let to = left[at + 4..].trim();
+    (!from.is_empty() && !to.is_empty())
+        .then(|| (from.to_string(), [start, end], dashed, to.to_string()))
+}
+
+/// `A one or more to zero or many B`, `A 1 optionally to 0+ B`.
+fn worded(left: &str) -> Option<Parsed> {
+    let words: Vec<&str> = left.split_whitespace().collect();
+    let to = words.iter().position(|w| w.eq_ignore_ascii_case("to"))?;
+    let dashed = to > 0 && words[to - 1].eq_ignore_ascii_case("optionally");
+    let a_end = if dashed { to - 1 } else { to };
+    if a_end < 2 || to + 2 >= words.len() {
+        return None;
+    }
+    let start = word_card(&words[1..a_end].join(" "))?;
+    let end = word_card(&words[to + 1..words.len() - 1].join(" "))?;
+    Some((
+        words[0].to_string(),
+        [start, end],
+        dashed,
+        words[words.len() - 1].to_string(),
+    ))
+}
+
+fn word_card(s: &str) -> Option<Head> {
+    Some(match s.to_ascii_lowercase().as_str() {
+        "only one" | "one" | "1" => Head::One,
+        "zero or one" | "one or zero" => Head::ZeroOrOne,
+        "one or more" | "one or many" | "many(1)" | "1+" => Head::OneOrMany,
+        "zero or more" | "zero or many" | "many(0)" | "0+" => Head::ZeroOrMany,
+        _ => return None,
+    })
+}
+
+fn card(head: Head, at_start: bool) -> &'static str {
+    match (head, at_start) {
+        (Head::ZeroOrOne, true) => "|o",
+        (Head::ZeroOrOne, false) => "o|",
+        (Head::OneOrMany, true) => "}|",
+        (Head::OneOrMany, false) => "|{",
+        (Head::ZeroOrMany, true) => "}o",
+        (Head::ZeroOrMany, false) => "o{",
+        _ => "||",
+    }
+}
+
+/// Write the `erDiagram` body; returns the key of every node written.
+pub(super) fn encode(
+    sheet: &Sheet,
+    dir: Direction,
+    order: &mut Vec<Id>,
+    out: &mut String,
+) -> HashMap<Id, String> {
+    let keys = assign_keys(sheet, is_valid_key);
+    out.push_str("erDiagram\n");
+    out.push_str(match dir {
+        Direction::LeftRight => "    direction LR\n",
+        Direction::TopDown => "    direction TB\n",
+    });
+    // ER has no grouping, so containers are left out.
+    for n in sheet.nodes.iter().filter(|n| n.kind != Kind::Container) {
+        order.push(n.id);
+        let key = &keys[&n.id];
+        let mut lines = n.text.lines();
+        let title = lines.next().unwrap_or("").trim();
+        let head = if title == key.as_str() {
+            key.clone()
+        } else {
+            format!("{key}[\"{}\"]", clean_label(title))
+        };
+        let attrs: Vec<&str> = lines.filter(|l| !l.trim().is_empty()).collect();
+        if attrs.is_empty() {
+            out.push_str(&format!("    {head}\n"));
+            continue;
+        }
+        out.push_str(&format!("    {head} {{\n"));
+        for a in attrs {
+            out.push_str(&format!("        {}\n", attribute_to_mermaid(a)));
+        }
+        out.push_str("    }\n");
+    }
+    let written: HashSet<Id> = order.iter().copied().collect();
+    for l in &sheet.links {
+        if l.from == l.to || !written.contains(&l.from) || !written.contains(&l.to) {
+            continue;
+        }
+        out.push_str(&format!(
+            "    {} {}{}{} {} : \"{}\"\n",
+            keys[&l.from],
+            card(l.heads[0], true),
+            if l.dashed { ".." } else { "--" },
+            card(l.heads[1], false),
+            keys[&l.to],
+            clean_label(&l.text)
+        ));
+    }
+    keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{decode, encode, flavor_of, Flavor};
+    use crate::{layout::validate_sheet, model::*};
+
+    /// Based on the examples in the Mermaid entity-relationship docs.
+    const ORDERS: &str = r#"---
+title: Order example
+---
+erDiagram
+    %% customers place orders
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    CUSTOMER }|..|{ DELIVERY-ADDRESS : uses
+    CUSTOMER {
+        string name
+        string custNumber PK "unique id"
+        string sector
+    }
+    ORDER {
+        int orderNumber PK
+        string deliveryAddress FK "ref, see address"
+    }
+    LINE-ITEM {
+        string productCode PK, FK
+        int quantity
+        decimal(10,2) pricePerUnit
+    }
+    p[Person] {
+        string firstName
+    }
+    CAR 1 to zero or more NAMED-DRIVER : allows
+    p }o..o| CAR : "drives sometimes"
+"#;
+
+    fn node<'a>(s: &'a Sheet, key: &str) -> &'a Node {
+        s.nodes.iter().find(|n| n.key == key).unwrap()
+    }
+
+    fn link<'a>(s: &'a Sheet, a: &str, b: &str) -> &'a Link {
+        let (a, b) = (node(s, a).id, node(s, b).id);
+        s.links.iter().find(|l| l.from == a && l.to == b).unwrap()
+    }
+
+    #[test]
+    fn parses_entities_attributes_and_cardinalities() {
+        let s = decode(ORDERS).unwrap();
+        assert_eq!(s.nodes.len(), 7);
+        assert!(s.nodes.iter().all(|n| n.kind == Kind::Class));
+        assert_eq!(
+            node(&s, "CUSTOMER").text,
+            "CUSTOMER\nname: string\ncustNumber: string PK \"unique id\"\nsector: string"
+        );
+        assert_eq!(
+            node(&s, "ORDER").text,
+            "ORDER\norderNumber: int PK\ndeliveryAddress: string FK \"ref, see address\""
+        );
+        assert_eq!(
+            node(&s, "LINE-ITEM").text,
+            "LINE-ITEM\nproductCode: string PK, FK\nquantity: int\npricePerUnit: decimal(10,2)"
+        );
+        assert_eq!(node(&s, "p").text, "Person\nfirstName: string");
+
+        let places = link(&s, "CUSTOMER", "ORDER");
+        assert_eq!(places.text, "places");
+        assert_eq!(places.heads, [Head::One, Head::ZeroOrMany]);
+        assert!(!places.dashed && !places.arrow && !places.start_arrow);
+        let uses = link(&s, "CUSTOMER", "DELIVERY-ADDRESS");
+        assert_eq!(uses.heads, [Head::OneOrMany, Head::OneOrMany]);
+        assert!(uses.dashed);
+        assert_eq!(link(&s, "ORDER", "LINE-ITEM").heads[1], Head::OneOrMany);
+        let allows = link(&s, "CAR", "NAMED-DRIVER");
+        assert_eq!(allows.heads, [Head::One, Head::ZeroOrMany]);
+        assert_eq!(allows.text, "allows");
+        let drives = link(&s, "p", "CAR");
+        assert_eq!(drives.heads, [Head::ZeroOrMany, Head::ZeroOrOne]);
+        assert_eq!(drives.text, "drives sometimes");
+        assert!(drives.dashed);
+
+        // Boxes grow to fit their attribute lines and never overlap after auto-layout.
+        assert!(node(&s, "CUSTOMER").rect.height() > node(&s, "CAR").rect.height() - 40.);
+        assert!(validate_sheet(&s).overlapping_pairs.is_empty());
+        assert!(class_layout(node(&s, "CUSTOMER")).is_some_and(|c| c.attrs.len() == 3));
+    }
+
+    #[test]
+    fn er_round_trip_keeps_entities_relations_and_layout() {
+        let mut s = decode(ORDERS).unwrap();
+        // Move one entity by hand: the text must remember it.
+        let moved = s.nodes.iter_mut().find(|n| n.key == "ORDER").unwrap();
+        moved.rect = moved.rect.translate(eframe::egui::vec2(333.3, -41.7));
+        let moved_rect = moved.rect;
+        assert_eq!(flavor_of(&s), Flavor::Er);
+
+        let text = encode(&s);
+        assert!(text.starts_with("erDiagram\n"));
+        assert!(text.contains("%% @type er\n"));
+        assert!(text.contains("    CUSTOMER ||--o{ ORDER : \"places\"\n"));
+        assert!(text.contains("        string custNumber PK \"unique id\"\n"));
+        assert!(text.contains("    p[\"Person\"] {\n"));
+        assert!(text.contains("    p }o..o| CAR : \"drives sometimes\"\n"));
+
+        let back = decode(&text).unwrap();
+        assert_eq!(back.nodes.len(), s.nodes.len());
+        for n in &s.nodes {
+            let b = node(&back, &n.key);
+            assert_eq!(b.text, n.text, "{}", n.key);
+            assert_eq!(b.kind, Kind::Class);
+            assert!((b.rect.min - n.rect.min).length() < 0.11, "{}", n.key);
+            assert!((b.rect.size() - n.rect.size()).length() < 0.11, "{}", n.key);
+        }
+        assert!((node(&back, "ORDER").rect.min - moved_rect.min).length() < 0.11);
+        assert_eq!(back.links.len(), s.links.len());
+        for (a, b) in s.links.iter().zip(&back.links) {
+            assert_eq!((a.heads, a.dashed, &a.text), (b.heads, b.dashed, &b.text));
+            assert_eq!(s.node(a.from).unwrap().key, back.node(b.from).unwrap().key);
+            assert_eq!(s.node(a.to).unwrap().key, back.node(b.to).unwrap().key);
+        }
+        assert_eq!(encode(&back), text, "re-encoding must be stable");
+    }
+
+    #[test]
+    fn free_text_members_still_encode_as_valid_attributes() {
+        let mut s =
+            decode("erDiagram\n  USER {\n    int id PK\n  }\n  USER ||--o{ POST : writes").unwrap();
+        let user = s.nodes.iter_mut().find(|n| n.key == "USER").unwrap();
+        user.text.push_str("\nemail address\nnickname");
+        let text = encode(&s);
+        assert!(text.contains("        int id PK\n"));
+        assert!(text.contains("        email address\n"));
+        assert!(text.contains("        string nickname\n"));
+        let back = decode(&text).unwrap();
+        assert_eq!(
+            node(&back, "USER").text,
+            "USER\nid: int PK\naddress: email\nnickname: string"
+        );
+        assert_eq!(encode(&back), encode(&decode(&encode(&back)).unwrap()));
+    }
+
+    #[test]
+    fn entity_only_sheets_and_hyphenated_keys_stay_er() {
+        let s = decode("erDiagram\n  NAMED-DRIVER {\n    string licence\n  }").unwrap();
+        assert_eq!(flavor_of(&s), Flavor::Er);
+        let text = encode(&s);
+        assert!(text.contains("    NAMED-DRIVER {\n        string licence\n    }\n"));
+        assert!(text.contains("%% @pos NAMED-DRIVER "));
+    }
+}

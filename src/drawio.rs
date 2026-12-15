@@ -71,8 +71,35 @@ pub fn encode(pages: &[Sheet]) -> String {
             writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),key,below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
         }
         for e in &page.links {
-            let start = if e.start_arrow { "block" } else { "none" };
-            let end = if e.arrow { "block" } else { "none" };
+            let marker = |head: Head, on: bool| match native_head(head) {
+                Some((name, fill)) => format!("{name};{{}}Fill={}", fill as u8),
+                None if on => "block".to_string(),
+                None => "none".to_string(),
+            };
+            // `{}` above is filled with `start` / `end` so the fill flag names its end.
+            let start = marker(e.heads[0], e.start_arrow).replace("{}", "start");
+            let end = marker(e.heads[1], e.arrow).replace("{}", "end");
+            let mut extra = String::new();
+            if e.heads != [Head::Auto; 2] {
+                write!(
+                    extra,
+                    "lcHead={},{};",
+                    e.heads[0].as_str(),
+                    e.heads[1].as_str()
+                )
+                .unwrap();
+            }
+            if e.end_labels.iter().any(|l| !l.is_empty()) {
+                write!(
+                    extra,
+                    "lcEnds={},{};",
+                    encode_key(&e.end_labels[0]),
+                    encode_key(&e.end_labels[1])
+                )
+                .unwrap();
+            }
+            let end = format!("{end};{extra}");
+            let end = end.trim_end_matches(';');
             if e.waypoints.is_empty() {
                 writeln!(s,r##"<mxCell id="{}" parent="1" edge="1" source="{}" target="{}" value="{}" style="edgeStyle={};rounded=0;html=0;startArrow={};endArrow={};dashed={};strokeColor=#{:06x};strokeWidth={};fontSize=14;labelBackgroundColor=#ffffff;"><mxGeometry relative="1" as="geometry"/></mxCell>"##,e.id,e.from,e.to,escape(&e.text),if e.elbow{"orthogonalEdgeStyle"}else{"none"},start,end,e.dashed as u8,e.color,e.width).unwrap();
             } else {
@@ -87,6 +114,54 @@ pub fn encode(pages: &[Sheet]) -> String {
     }
     s.push_str("</mxfile>\n");
     s
+}
+/// draw.io's own marker for a head, so other editors draw it too: (name, filled).
+fn native_head(head: Head) -> Option<(&'static str, bool)> {
+    Some(match head {
+        Head::Auto => return None,
+        Head::Triangle => ("block", false),
+        Head::Diamond => ("diamond", false),
+        Head::FilledDiamond => ("diamond", true),
+        Head::One => ("ERmandOne", false),
+        Head::ZeroOrOne => ("ERzeroToOne", false),
+        Head::OneOrMany => ("ERoneToMany", false),
+        Head::ZeroOrMany => ("ERzeroToMany", false),
+    })
+}
+fn head_from_native(name: Option<&str>, fill: Option<&str>) -> Head {
+    match (name, fill) {
+        (Some("ERmandOne" | "ERone"), _) => Head::One,
+        (Some("ERzeroToOne"), _) => Head::ZeroOrOne,
+        (Some("ERoneToMany" | "ERmany"), _) => Head::OneOrMany,
+        (Some("ERzeroToMany"), _) => Head::ZeroOrMany,
+        (Some("diamond" | "diamondThin"), Some("1")) => Head::FilledDiamond,
+        (Some("diamond" | "diamondThin"), _) => Head::Diamond,
+        (Some("block" | "blockThin"), Some("0")) => Head::Triangle,
+        _ => Head::Auto,
+    }
+}
+fn link_heads(s: &str) -> [Head; 2] {
+    if let Some((a, b)) = val(s, "lcHead").and_then(|v| v.split_once(',')) {
+        return [
+            Head::parse(a).unwrap_or_default(),
+            Head::parse(b).unwrap_or_default(),
+        ];
+    }
+    [
+        head_from_native(val(s, "startArrow"), val(s, "startFill")),
+        head_from_native(val(s, "endArrow"), val(s, "endFill")),
+    ]
+}
+fn link_end_labels(s: &str) -> [String; 2] {
+    // Split before decoding: `encode_key` turns every comma inside a label
+    // into `%2C`, so the only raw comma is the separator.
+    match val(s, "lcEnds") {
+        Some(v) => {
+            let (a, b) = v.split_once(',').unwrap_or((v, ""));
+            [decode_key(a), decode_key(b)]
+        }
+        None => [String::new(), String::new()],
+    }
 }
 /// Percent-encode a node key for the `style` attribute, leaving letters, digits,
 /// `_` and `-` readable so ordinary keys look the same as before.
@@ -396,18 +471,23 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        // A UML / ER marker replaces the plain arrow, so it never also sets the flag.
+        let heads = link_heads(s);
         sheet.links.push(Link {
             id,
             from: a,
             to: b,
             text: label(c, s),
             elbow: val(s, "edgeStyle").is_some_and(|v| v != "none"),
-            start_arrow: val(s, "startArrow").is_some_and(|v| v != "none"),
-            arrow: val(s, "endArrow") != Some("none"),
+            start_arrow: heads[0] == Head::Auto
+                && val(s, "startArrow").is_some_and(|v| v != "none"),
+            arrow: heads[1] == Head::Auto && val(s, "endArrow") != Some("none"),
             dashed: val(s, "dashed") == Some("1"),
             color: color(val(s, "strokeColor"), LINE),
             width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
             waypoints,
+            heads,
+            end_labels: link_end_labels(s),
         });
     }
     if sheet.nodes.is_empty() && !ids.is_empty() {
@@ -649,6 +729,64 @@ mod tests {
         let got = decode(&xml).unwrap();
         let keys: Vec<&str> = got.pages[0].nodes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(keys, ["plain_Key-1", "Đăng", "we;ird=k\"&<%", ""]);
+    }
+
+    #[test]
+    fn link_heads_and_end_labels_survive_a_drawio_round_trip() {
+        let mut s = Sheet::blank("P");
+        for i in 0..2 {
+            s.nodes
+                .push(Node::new(i + 1, Kind::Class, pos2(300. * i as f32, 0.), 1));
+        }
+        let cases = [
+            ([Head::One, Head::ZeroOrMany], ["", ""]),
+            ([Head::Triangle, Head::Auto], ["1", "0..*"]),
+            ([Head::FilledDiamond, Head::Diamond], ["a,b", "50%;x=\"y\""]),
+            ([Head::Auto, Head::OneOrMany], ["", "*"]),
+            ([Head::ZeroOrOne, Head::Auto], ["", ""]),
+        ];
+        for (i, (heads, ends)) in cases.iter().enumerate() {
+            let mut l = Link::new(10 + i as Id, 1, 2);
+            l.heads = *heads;
+            l.end_labels = ends.map(String::from);
+            l.arrow = i == 1;
+            s.links.push(l);
+        }
+        let xml = encode(std::slice::from_ref(&s));
+        // Native markers so draw.io itself shows crow's feet and UML ends.
+        assert!(xml.contains("startArrow=ERmandOne;"));
+        assert!(xml.contains("endArrow=ERzeroToMany;"));
+        assert!(xml.contains("startArrow=diamond;startFill=1;"));
+        assert!(xml.contains("lcHead=triangle,auto;"));
+        let got = decode(&xml).unwrap();
+        let links = &got.pages[0].links;
+        assert_eq!(links.len(), cases.len());
+        for (l, (heads, ends)) in links.iter().zip(&cases) {
+            assert_eq!(l.heads, *heads);
+            assert_eq!(l.end_labels, ends.map(String::from));
+        }
+        assert!(links[1].arrow && !links[3].arrow);
+        // Plain links keep their old style: no LinkCraft-only keys.
+        let mut plain = Sheet::blank("Q");
+        plain.nodes = s.nodes.clone();
+        plain.links.push(Link::new(20, 1, 2));
+        let xml = encode(std::slice::from_ref(&plain));
+        assert!(!xml.contains("lcHead") && !xml.contains("lcEnds"));
+        assert_eq!(
+            decode(&xml).unwrap().pages[0].links[0].heads,
+            [Head::Auto; 2]
+        );
+    }
+
+    #[test]
+    fn native_drawio_er_markers_import_as_heads() {
+        let xml = r#"<mxfile><diagram><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="2" parent="1" vertex="1"><mxGeometry width="80" height="40" as="geometry"/></mxCell>
+<mxCell id="3" parent="1" vertex="1"><mxGeometry x="200" width="80" height="40" as="geometry"/></mxCell>
+<mxCell id="4" parent="1" edge="1" source="2" target="3" style="startArrow=ERmandOne;endArrow=ERoneToMany;"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>"#;
+        let got = decode(xml).unwrap();
+        assert_eq!(got.pages[0].links[0].heads, [Head::One, Head::OneOrMany]);
     }
 
     #[test]
