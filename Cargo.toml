@@ -72,3 +72,10 @@ debug = 0
 opt-level = 2
 strip = true
 codegen-units = 16
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"

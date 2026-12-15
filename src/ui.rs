@@ -7,6 +7,7 @@ use linkcraft::{
 };
 use std::path::{Path, PathBuf};
 
+mod cache;
 mod canvas;
 mod panels;
 mod paper;
@@ -57,14 +58,21 @@ struct Book {
     pages: Vec<Sheet>,
     active: usize,
 }
+#[derive(Clone, PartialEq)]
+enum Snapshot {
+    Sheet { page: usize, sheet: Sheet },
+    Book(Book),
+}
 struct Editor {
     book: Book,
     saved: Vec<Sheet>,
     file: Option<PathBuf>,
     name: String,
-    undo: Vec<Book>,
-    redo: Vec<Book>,
-    before: Option<Book>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    before: Option<Snapshot>,
+    route_cache: cache::RouteCache,
+    text_cache: cache::TextCache,
     selected: Vec<Item>,
     clipboard: Sheet,
     clipboard_page: Option<usize>,
@@ -80,11 +88,14 @@ struct Editor {
     fit: bool,
     grid: bool,
     snap: bool,
+    minimap: bool,
     color: usize,
     help: bool,
     mermaid_open: bool,
     mermaid_text: String,
     mermaid_error: Option<String>,
+    mermaid_live: bool,
+    mermaid_dirty_at: Option<f64>,
     notice: Option<(String, f64)>,
     last_view: Rect,
     tab: Tab,
@@ -123,6 +134,8 @@ impl Editor {
             undo: vec![],
             redo: vec![],
             before: None,
+            route_cache: cache::RouteCache::default(),
+            text_cache: cache::TextCache::default(),
             selected: vec![],
             clipboard: Sheet::blank(""),
             clipboard_page: None,
@@ -138,11 +151,14 @@ impl Editor {
             fit: true,
             grid: true,
             snap: true,
+            minimap: true,
             color: 1,
             help: false,
             mermaid_open: false,
             mermaid_text: String::new(),
             mermaid_error: None,
+            mermaid_live: false,
+            mermaid_dirty_at: None,
             notice: None,
             last_view: Rect::NOTHING,
             tab: Tab::Home,
@@ -174,23 +190,45 @@ impl Editor {
     }
     fn begin(&mut self) {
         if self.before.is_none() {
-            self.before = Some(self.book.clone())
+            let page = self.book.active;
+            self.before = Some(Snapshot::Sheet {
+                page,
+                sheet: self.book.pages[page].clone(),
+            });
+        }
+    }
+    fn begin_book(&mut self) {
+        if self.before.is_none() {
+            self.before = Some(Snapshot::Book(self.book.clone()));
         }
     }
     fn commit(&mut self) {
-        if let Some(b) = self.before.take() {
-            if b != self.book {
+        if let Some(snap) = self.before.take() {
+            let changed = match &snap {
+                Snapshot::Sheet { page, sheet } => {
+                    self.book.pages.get(*page).is_none_or(|cur| cur != sheet)
+                }
+                Snapshot::Book(book) => book != &self.book,
+            };
+            if changed {
                 if self.undo.len() >= 60 {
                     self.undo.remove(0);
                 }
-                self.undo.push(b);
+                self.undo.push(snap);
                 self.redo.clear();
             }
         }
     }
     fn cancel(&mut self) {
-        if let Some(b) = self.before.take() {
-            self.book = b;
+        if let Some(snap) = self.before.take() {
+            match snap {
+                Snapshot::Sheet { page, sheet } => {
+                    if let Some(slot) = self.book.pages.get_mut(page) {
+                        *slot = sheet;
+                    }
+                }
+                Snapshot::Book(book) => self.book = book,
+            }
         }
         self.gesture = Gesture::Idle;
         self.guides.clear();
@@ -212,13 +250,25 @@ impl Editor {
         } else {
             self.undo.pop()
         };
-        if let Some(book) = from {
-            let switched = self.book.active != book.active;
-            let old = std::mem::replace(&mut self.book, book);
+        if let Some(snap) = from {
+            let (switched, inverse) = match snap {
+                Snapshot::Sheet { page, sheet } if page < self.book.pages.len() => {
+                    let switched = self.book.active != page;
+                    self.book.active = page;
+                    let old = std::mem::replace(&mut self.book.pages[page], sheet);
+                    (switched, Snapshot::Sheet { page, sheet: old })
+                }
+                Snapshot::Sheet { .. } => return,
+                Snapshot::Book(book) => {
+                    let switched = self.book.active != book.active;
+                    let old = std::mem::replace(&mut self.book, book);
+                    (switched, Snapshot::Book(old))
+                }
+            };
             if redo {
-                self.undo.push(old)
+                self.undo.push(inverse)
             } else {
-                self.redo.push(old)
+                self.redo.push(inverse)
             }
             self.cancel();
             self.selected.clear();
@@ -576,9 +626,11 @@ impl Editor {
             self.mermaid_text = mermaid::encode(self.sheet());
         }
         self.mermaid_error = None;
+        self.mermaid_dirty_at = None;
         self.mermaid_open = true;
     }
     fn import_mermaid(&mut self, ctx: &Context) {
+        self.mermaid_dirty_at = None;
         match mermaid::decode(&self.mermaid_text) {
             Ok(sheet) => {
                 self.begin();
@@ -590,6 +642,26 @@ impl Editor {
                 self.mermaid_error = None;
                 self.mermaid_open = false;
                 self.hint(ctx, "Mermaid imported");
+            }
+            Err(e) => {
+                self.mermaid_error = Some(e);
+            }
+        }
+    }
+    fn import_mermaid_live(&mut self) {
+        self.mermaid_dirty_at = None;
+        match mermaid::decode(&self.mermaid_text) {
+            Ok(sheet) => {
+                let was_empty = self.sheet().nodes.is_empty();
+                self.begin();
+                let active = self.book.active;
+                self.book.pages[active] = sheet;
+                self.selected.clear();
+                self.commit();
+                if was_empty {
+                    self.fit = true;
+                }
+                self.mermaid_error = None;
             }
             Err(e) => {
                 self.mermaid_error = Some(e);

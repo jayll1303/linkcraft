@@ -1094,7 +1094,7 @@ impl Editor {
                 Checkbox::new(v, label),
             );
         }
-        let b = bar.group(ui, 138., "Task Panes");
+        let b = bar.group(ui, 208., "Task Panes");
         if command(
             ui,
             area(b, 0., 0., 68., 56.),
@@ -1120,6 +1120,19 @@ impl Editor {
         .clicked()
         {
             self.format_open = !self.format_open
+        }
+        if command(
+            ui,
+            area(b, 140., 0., 68., 56.),
+            Icon::Fit,
+            "Minimap",
+            "Toggle canvas overview minimap",
+            self.minimap,
+            true,
+        )
+        .clicked()
+        {
+            self.minimap = !self.minimap
         }
         let b = bar.group(ui, 296., "Zoom");
         for (i, (k, name, amount)) in [

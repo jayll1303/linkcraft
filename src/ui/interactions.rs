@@ -456,3 +456,103 @@ fn mermaid_modal_click_import_and_auto_layout() {
     assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Backend"));
     assert!(w.e.sheet().nodes.iter().any(|n| n.text == "DB"));
 }
+
+#[test]
+fn route_cache_reuses_paths_and_only_reroutes_affected_edges() {
+    let mut w = Window::new(1200., 750.);
+    // Create two far-apart pairs of connected nodes on a clean sheet.
+    w.e.replace(vec![Sheet::blank("Cache test")], "Cache test", None);
+    w.e.insert(Kind::Process, pos2(100., 100.));
+    let a = w.e.sheet().nodes.last().unwrap().id;
+    w.e.insert(Kind::Process, pos2(320., 100.));
+    let b = w.e.sheet().nodes.last().unwrap().id;
+    w.e.insert(Kind::Process, pos2(1200., 900.));
+    let c = w.e.sheet().nodes.last().unwrap().id;
+    w.e.insert(Kind::Process, pos2(1420., 900.));
+    let d = w.e.sheet().nodes.last().unwrap().id;
+    w.e.connect(a, b);
+    w.e.connect(c, d);
+
+    // First frame populates cache for the 2 new edges (2 new misses).
+    let (_, base_misses) = w.e.route_cache.stats();
+    w.frame(vec![]);
+    let (hits0, misses0) = w.e.route_cache.stats();
+    assert_eq!(misses0 - base_misses, 2);
+
+    // Re-rendering without geometry changes should hit cache 100% (0 new misses).
+    w.frame(vec![]);
+    let (hits1, misses1) = w.e.route_cache.stats();
+    assert_eq!(misses1, misses0, "idle frame must not re-route edges");
+    assert!(hits1 >= hits0 + 2);
+
+    // Moving node A far from C-D should only re-route edge A->B (1 miss), keeping C->D cached.
+    w.e.sheet_mut().nodes[0].rect = w.e.sheet().nodes[0].rect.translate(vec2(10., 20.));
+    w.frame(vec![]);
+    let (hits2, misses2) = w.e.route_cache.stats();
+    assert_eq!(
+        misses2,
+        misses1 + 1,
+        "moving A should only invalidate edge A->B, not distant edge C->D"
+    );
+    assert!(hits2 > hits1);
+}
+
+#[test]
+fn page_level_undo_and_book_level_page_add_undo() {
+    let mut w = Window::new(1200., 750.);
+    w.e.add_page();
+    assert_eq!(w.e.book.pages.len(), 2);
+    assert!(matches!(w.e.undo.last(), Some(Snapshot::Book(_))));
+
+    // In-page edit should record a lightweight Snapshot::Sheet rather than cloning the whole Book.
+    w.e.insert(Kind::Process, pos2(300., 260.));
+    assert!(matches!(
+        w.e.undo.last(),
+        Some(Snapshot::Sheet { page: 1, .. })
+    ));
+    assert_eq!(w.e.sheet().nodes.len(), 1);
+
+    // Undo in-page edit, then undo add_page.
+    w.e.history(false);
+    assert_eq!(w.e.sheet().nodes.len(), 0);
+    w.e.history(false);
+    assert_eq!(w.e.book.pages.len(), 1);
+
+    // Redo both restores Page 2 and its inserted shape.
+    w.e.history(true);
+    assert_eq!(w.e.book.pages.len(), 2);
+    w.e.history(true);
+    assert_eq!(w.e.sheet().nodes.len(), 1);
+}
+
+#[test]
+fn mermaid_live_sync_and_minimap_pan() {
+    let mut w = Window::new(1200., 750.);
+    w.e.open_mermaid_modal();
+    w.e.mermaid_live = true;
+    w.e.mermaid_text = "flowchart TD\n  X[Alpha] --> Y[Beta]\n".into();
+    w.e.mermaid_dirty_at = Some(0.0);
+    // Advance frames so ctx time passes the 250ms debounce threshold.
+    for _ in 0..20 {
+        w.frame(vec![]);
+        if w.e.sheet().nodes.iter().any(|n| n.text == "Alpha") {
+            break;
+        }
+    }
+    assert!(
+        w.e.mermaid_open,
+        "Live Mermaid sync should keep the side panel open"
+    );
+    assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Alpha"));
+    assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Beta"));
+
+    // Close Mermaid panel and verify clicking inside the minimap pans the canvas.
+    w.e.mermaid_open = false;
+    w.frame(vec![]);
+    let mm =
+        w.e.minimap_rect(w.e.last_view)
+            .expect("minimap should be visible on 1200x750 viewport");
+    let pan_before = w.e.pan;
+    w.click(mm.left_top() + vec2(18., 18.));
+    assert_ne!(w.e.pan, pan_before, "clicking minimap should pan canvas");
+}
