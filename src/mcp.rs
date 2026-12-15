@@ -1,4 +1,4 @@
-use crate::{drawio, export, layout, mermaid, model::*, sandbox::Sandbox, vsdx};
+use crate::{diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, vsdx};
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::{
     collections::BTreeMap,
@@ -423,6 +423,37 @@ fn resolve_page_index(pages: &[Sheet], page_arg: Option<&Json>) -> Result<usize,
         return Err(format!("Page '{name}' not found"));
     }
     Ok(0)
+}
+
+/// One page of a diagram for `diff`. `/dev/null` (git's name for a missing side)
+/// and a page the file does not have both give an empty sheet.
+fn load_diff_page(path: &Path, page: Option<&str>) -> Result<Sheet, String> {
+    if path == Path::new("/dev/null") {
+        return Ok(Sheet::blank("Page 1"));
+    }
+    let pages = load_any(path)?;
+    let idx = match page {
+        None => Some(0),
+        Some(p) => match p.parse::<usize>() {
+            Ok(i) => Some(i),
+            Err(_) => pages.iter().position(|s| s.name.eq_ignore_ascii_case(p)),
+        },
+    };
+    Ok(idx
+        .and_then(|i| pages.get(i).cloned())
+        .unwrap_or_else(|| Sheet::blank("Page 1")))
+}
+
+/// Load both sides of a diff and compare them.
+pub fn diff_files(
+    old: &Path,
+    new: &Path,
+    page: Option<&str>,
+) -> Result<(Sheet, Sheet, diff::SheetDiff), String> {
+    let a = load_diff_page(old, page)?;
+    let b = load_diff_page(new, page)?;
+    let d = diff::diff(&a, &b);
+    Ok((a, b, d))
 }
 
 fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
@@ -899,6 +930,16 @@ fn tools_schema() -> Json {
             &["path"],
         ),
         tool(
+            "diff_diagrams",
+            "Compare two versions of a diagram (e.g. before and after your edit) and return which nodes and links were added, removed or changed (moved, resized, relabelled, restyled, reparented). Use it to check that an edit changed only what you intended.",
+            obj([
+                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, or .mmd file")),
+                ("new_path", str_prop("Path to the later file")),
+                ("page", str_prop("Optional page name or 0-based index (default 0)")),
+            ]),
+            &["old_path", "new_path"],
+        ),
+        tool(
             "validate_diagram",
             "Check a diagram page for visual/structural issues (overlapping shapes, isolated nodes, empty labels, negative coordinates) so AI agents can self-correct.",
             obj([
@@ -1200,6 +1241,32 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             let report = layout::validate_sheet(&pages[pi]);
             Ok(validation_to_json(&report))
         }
+        "diff_diagrams" => {
+            let old = args
+                .get("old_path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'old_path'")?;
+            let new = args
+                .get("new_path")
+                .and_then(Json::as_str)
+                .ok_or("Missing 'new_path'")?;
+            let page = args.get("page").and_then(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            });
+            // `/dev/null` stands for an empty diagram and is never opened.
+            let confine = |p: &str| -> Result<std::path::PathBuf, String> {
+                if p == "/dev/null" {
+                    Ok(std::path::PathBuf::from(p))
+                } else {
+                    sb.resolve(p)
+                }
+            };
+            let (old, new) = (confine(old)?, confine(new)?);
+            let (a, b, d) = diff_files(&old, &new, page.as_deref())?;
+            Ok(diff::to_json(&a, &b, &d))
+        }
         _ => Err(format!("Unknown tool '{name}'")),
     }
 }
@@ -1369,7 +1436,9 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                                                                      (--root confines tool file access)\n  \
                    linkcraft inspect <file>                          Print diagram structure as JSON\n  \
                    linkcraft export <in> <out> [--page <p>]          Export to .svg, .png, .pdf, .mmd, or .drawio\n  \
-                   linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n",
+                   linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n  \
+                   linkcraft diff <old> <new> [--page <p>] [--svg <out.svg>] [--png <out.png>] [--json] [--markdown]\n  \
+                                                                     Report added/removed/changed nodes and links\n",
                 env!("CARGO_PKG_VERSION")
             );
             Some(0)
@@ -1459,8 +1528,78 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                 }
             }
         }
+        "diff" => Some(run_diff(&args[1..])),
         _ => None,
     }
+}
+
+/// `linkcraft diff`: always exits 0 once both files load; it reports, it does not gate.
+fn run_diff(args: &[String]) -> i32 {
+    let usage = "Usage: linkcraft diff <old> <new> [--page <index|name>] [--svg <out.svg>] [--png <out.png>] [--json] [--markdown]";
+    let mut files = Vec::new();
+    let (mut page, mut svg_out, mut png_out) = (None, None, None);
+    let (mut json, mut markdown) = (false, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--page" | "--svg" | "--png" => {
+                let Some(v) = it.next() else {
+                    eprintln!("{a} needs a value\n{usage}");
+                    return 2;
+                };
+                match a.as_str() {
+                    "--page" => page = Some(v.clone()),
+                    "--svg" => svg_out = Some(v.clone()),
+                    _ => png_out = Some(v.clone()),
+                }
+            }
+            "--json" => json = true,
+            "--markdown" | "--md" => markdown = true,
+            f if !f.starts_with("--") => files.push(f.to_owned()),
+            other => {
+                eprintln!("Unknown option '{other}'\n{usage}");
+                return 2;
+            }
+        }
+    }
+    let [old, new] = files.as_slice() else {
+        eprintln!("{usage}");
+        return 2;
+    };
+    let (a, b, d) = match diff_files(Path::new(old), Path::new(new), page.as_deref()) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return 1;
+        }
+    };
+    if svg_out.is_some() || png_out.is_some() {
+        let svg = match diff::render_svg(&a, &b, &d) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Error: {e}");
+                return 1;
+            }
+        };
+        let written = svg_out
+            .map(|p| drawio::write(Path::new(&p), svg.as_bytes()))
+            .unwrap_or(Ok(()))
+            .and_then(|_| match png_out {
+                Some(p) => export::png(&svg).and_then(|b| drawio::write(Path::new(&p), &b)),
+                None => Ok(()),
+            });
+        if let Err(e) = written {
+            eprintln!("Error: {e}");
+            return 1;
+        }
+    }
+    if json {
+        println!("{}", diff::to_json(&a, &b, &d).stringify());
+    }
+    if markdown || !json {
+        print!("{}", diff::to_markdown(&a, &b, &d));
+    }
+    0
 }
 
 #[cfg(test)]
@@ -1805,5 +1944,101 @@ mod tests {
         };
         assert!(desc("from_mermaid").contains("No coordinates needed"));
         assert!(desc("create_diagram").contains("prefer from_mermaid"));
+    }
+
+    #[test]
+    fn cli_diff_writes_marked_svg_and_always_exits_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.mmd");
+        let new = dir.path().join("new.mmd");
+        std::fs::write(&old, "flowchart LR\n  A[Start] --> B[Build] --> C[Ship]\n").unwrap();
+        // Build is renamed, Ship removed, Test and Deploy added.
+        std::fs::write(
+            &new,
+            "flowchart LR\n  A[Start] --> B[Compile] --> T[Test] --> D[Deploy]\n",
+        )
+        .unwrap();
+        let svg = dir.path().join("diff.svg");
+        let png = dir.path().join("diff.png");
+        let arg = |p: &std::path::Path| p.display().to_string();
+        let code = run_cli(&[
+            "diff".into(),
+            arg(&old),
+            arg(&new),
+            "--svg".into(),
+            arg(&svg),
+            "--png".into(),
+            arg(&png),
+            "--json".into(),
+        ]);
+        assert_eq!(code, Some(0));
+        let text = std::fs::read_to_string(&svg).unwrap();
+        // Added: Test, Deploy, B→T, T→D. Removed: Ship, B→C. Changed: Build.
+        assert_eq!(text.matches("data-diff=\"added\"").count(), 4);
+        assert_eq!(text.matches("data-diff=\"removed\"").count(), 2);
+        assert_eq!(text.matches("data-diff=\"changed\"").count(), 1);
+        assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+
+        // Identical files and a missing old side (a newly added file).
+        assert_eq!(run_cli(&["diff".into(), arg(&new), arg(&new)]), Some(0));
+        assert_eq!(
+            run_cli(&["diff".into(), "/dev/null".into(), arg(&new)]),
+            Some(0)
+        );
+        assert_eq!(run_cli(&["diff".into(), arg(&old)]), Some(2));
+        assert_eq!(
+            run_cli(&[
+                "diff".into(),
+                arg(&old),
+                dir.path().join("nope.drawio").display().to_string()
+            ]),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn mcp_diff_diagrams_reports_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("a.drawio");
+        let new = dir.path().join("b.drawio");
+        let mut s = Sheet::demo();
+        drawio::write(&old, drawio::encode(std::slice::from_ref(&s)).as_bytes()).unwrap();
+        s.nodes[0].text = "Renamed".into();
+        let gone = s.nodes.last().unwrap().id;
+        s.remove(&[gone]);
+        drawio::write(&new, drawio::encode(&[s]).as_bytes()).unwrap();
+        let res = call_tool(
+            "diff_diagrams",
+            &obj([
+                ("old_path", Json::Str(old.display().to_string())),
+                ("new_path", Json::Str(new.display().to_string())),
+            ]),
+            &Sandbox::open(),
+        )
+        .unwrap();
+        // Under --root both paths are confined like every other tool path.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let sb = Sandbox::with_roots(&[elsewhere.path().to_path_buf()]).unwrap();
+        let args = |a: &Path| {
+            obj([
+                ("old_path", Json::Str(a.display().to_string())),
+                ("new_path", Json::Str("/dev/null".into())),
+            ])
+        };
+        assert!(call_tool("diff_diagrams", &args(&old), &sb).is_err());
+        let inside = elsewhere.path().join("a.drawio");
+        std::fs::copy(&old, &inside).unwrap();
+        assert!(call_tool("diff_diagrams", &args(&inside), &sb).is_ok());
+        let counts = res.get("counts").unwrap();
+        assert_eq!(counts.get("nodes_removed").and_then(Json::as_u64), Some(1));
+        assert_eq!(counts.get("nodes_changed").and_then(Json::as_u64), Some(1));
+        assert_eq!(res.get("identical"), Some(&Json::Bool(false)));
+        let names: Vec<_> = tools_schema()
+            .as_arr()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Json::as_str).map(str::to_owned))
+            .collect();
+        assert!(names.contains(&"diff_diagrams".to_string()));
     }
 }
