@@ -1,0 +1,73 @@
+name: LinkCraft diagram diff
+description: Render what changed in .drawio, Mermaid and Visio diagrams in a pull request and summarise it in one PR comment.
+author: jayll1303
+branding:
+  icon: git-pull-request
+  color: blue
+
+inputs:
+  github-token:
+    description: Token used to read the PR and post the comment. Needs pull-requests write.
+    default: ${{ github.token }}
+  linkcraft-version:
+    description: "`latest`, a release version such as `0.4.0`, or `source` to build the action's own checkout. Falls back to building from source when the release has no `diff` command."
+    default: latest
+  patterns:
+    description: Space-separated git pathspecs of diagram files to compare.
+    default: "*.drawio *.drawio.xml *.mmd *.mermaid *.vsdx *.vdx"
+  page:
+    description: Page index or name to compare in multi-page files (default first page).
+    default: ""
+  comment:
+    description: Post or update the PR comment (`true`/`false`). The job summary is always written.
+    default: "true"
+
+outputs:
+  changed-files:
+    description: Number of diagram files compared.
+    value: ${{ steps.diff.outputs.changed-files }}
+  artifact-url:
+    description: URL of the uploaded artifact with the rendered diffs.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install LinkCraft
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        LC_VERSION: ${{ inputs.linkcraft-version }}
+        LC_ACTION_PATH: ${{ github.action_path }}
+        LC_ACTION_REPO: ${{ github.action_repository }}
+      run: bash "$LC_ACTION_PATH/action/install.sh"
+
+    - name: Compare diagrams
+      id: diff
+      shell: bash
+      env:
+        LC_BASE: ${{ github.event.pull_request.base.sha }}
+        LC_HEAD: ${{ github.event.pull_request.head.sha }}
+        LC_PATTERNS: ${{ inputs.patterns }}
+        LC_PAGE: ${{ inputs.page }}
+        LC_PR: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/action/diff.sh"
+
+    - name: Upload rendered diffs
+      id: upload
+      if: steps.diff.outputs.changed-files != '0'
+      uses: actions/upload-artifact@v4
+      with:
+        name: linkcraft-diagram-diff
+        path: ${{ runner.temp }}/linkcraft-diff/out
+        retention-days: 14
+
+    - name: Comment on the pull request
+      if: steps.diff.outputs.changed-files != '0'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        LC_COMMENT: ${{ inputs.comment }}
+        LC_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        LC_PR: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/action/comment.sh"

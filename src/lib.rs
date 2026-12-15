@@ -1,3 +1,4 @@
+pub mod diff;
 pub mod drawio;
 pub mod export;
 pub mod layout;

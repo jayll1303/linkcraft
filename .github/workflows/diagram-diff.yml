@@ -1,0 +1,26 @@
+name: Diagram diff
+
+on:
+  pull_request:
+    paths:
+      - "**/*.drawio"
+      - "**/*.mmd"
+      - "**/*.mermaid"
+      - "**/*.vsdx"
+      - "**/*.vdx"
+
+# Read the code, write one PR comment. `pull_request` (not `pull_request_target`)
+# keeps fork PRs on a read-only token; the job summary still shows the diff.
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  diagram-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          # This repository tests the action against its own source.
+          linkcraft-version: source

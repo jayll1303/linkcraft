@@ -1,0 +1,29 @@
+flowchart LR
+    Web_Mobile["Web & Mobile"]
+    CDN_API_Gateway["CDN & API Gateway"]
+    subgraph Core_Services["Core Services"]
+        Auth_Identity("Auth & Identity")
+        Diagram_Engine_API("Diagram Engine API")
+        Export_Worker[["Export Worker"]]
+    end
+    PostgreSQL[("PostgreSQL")]
+    Redis_Cache[("Redis Cache")]
+    Object_Storage["Object Storage"]
+    Web_Mobile -->|"HTTPS"| CDN_API_Gateway
+    CDN_API_Gateway -->|"JWT"| Auth_Identity
+    CDN_API_Gateway -->|"REST"| Diagram_Engine_API
+    Diagram_Engine_API -.->|"Jobs"| Export_Worker
+    Auth_Identity --> PostgreSQL
+    Diagram_Engine_API -->|"Read/Write"| Redis_Cache
+    Export_Worker -->|"SVG / PDF"| Object_Storage
+
+%% linkcraft layout: restores manual positions on import; safe to delete
+%% @pos Web_Mobile 48 196 96 112
+%% @pos CDN_API_Gateway 204 204 164 96
+%% @pos Core_Services 432 64 264 396
+%% @pos Auth_Identity 464 122 200 66
+%% @pos Diagram_Engine_API 464 220 200 66
+%% @pos Export_Worker 464 318 200 66
+%% @pos PostgreSQL 764 116 152 86
+%% @pos Redis_Cache 764 230 152 86
+%% @pos Object_Storage 764 344 152 84
