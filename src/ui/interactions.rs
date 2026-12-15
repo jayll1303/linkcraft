@@ -546,8 +546,9 @@ fn mermaid_live_sync_and_minimap_pan() {
     assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Alpha"));
     assert!(w.e.sheet().nodes.iter().any(|n| n.text == "Beta"));
 
-    // Close Mermaid panel and verify clicking inside the minimap pans the canvas.
+    // Close Mermaid panel, enable minimap, and verify clicking inside it pans the canvas.
     w.e.mermaid_open = false;
+    w.e.minimap = true;
     w.frame(vec![]);
     let mm =
         w.e.minimap_rect(w.e.last_view)

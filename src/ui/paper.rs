@@ -10,12 +10,8 @@ impl Editor {
         if !bounds.is_finite() {
             return base;
         }
-        let padded = bounds.expand(36.);
-        if !padded.intersects(base) {
-            Rect::from_center_size(padded.center(), base.size().max(padded.size()))
-        } else {
-            base.union(padded)
-        }
+        let padded = bounds.expand(40.);
+        Rect::from_center_size(padded.center(), base.size().max(padded.size()))
     }
     pub(super) fn viewport(&mut self, outer: Rect) -> Rect {
         let offset = if self.rulers {

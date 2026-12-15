@@ -154,7 +154,7 @@ impl Editor {
             fit: true,
             grid: true,
             snap: true,
-            minimap: true,
+            minimap: false,
             color: 1,
             help: false,
             mermaid_open: false,
