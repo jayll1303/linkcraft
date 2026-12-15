@@ -18,7 +18,13 @@ read -r -a PATTERNS <<< "${LC_PATTERNS:-*.drawio *.mmd *.mermaid *.vsdx *.vdx}"
 PAGE_ARGS=()
 [[ -n "${LC_PAGE:-}" ]] && PAGE_ARGS=(--page "$LC_PAGE")
 
-md_code() { printf '`%s`' "${1//\`/\'}"; }
+# Inline code for a path inside HTML (<summary>), where Markdown backticks do not render.
+html_code() {
+  local s="${1//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  printf '<code>%s</code>' "$s"
+}
 
 {
   echo "<!-- linkcraft-diff -->"
@@ -47,14 +53,14 @@ while IFS= read -r -d '' status; do
   case "$status" in
     A) note=" (new file)" ;;
     D) note=" (deleted)" ;;
-    R*) note=" (renamed from $(md_code "$old_path"))" ;;
+    R*) note=" (renamed from $(html_code "$old_path"))" ;;
   esac
 
   if linkcraft diff "$old_file" "$new_file" "${PAGE_ARGS[@]}" --json \
        --svg "$WORK/out/$stem.svg" --png "$WORK/out/$stem.png" > "$WORK/$count.json" 2> "$WORK/$count.err"; then
     summary="$(jq -r '.counts | "+\(.nodes_added + .links_added) −\(.nodes_removed + .links_removed) ~\(.nodes_changed + .links_changed)"' "$WORK/$count.json")"
     {
-      echo "<details open><summary>$(md_code "$shown")$note &nbsp; $summary</summary>"
+      echo "<details open><summary>$(html_code "$shown")$note &nbsp; $summary</summary>"
       echo
       linkcraft diff "$old_file" "$new_file" "${PAGE_ARGS[@]}" --markdown
       echo
@@ -63,7 +69,7 @@ while IFS= read -r -d '' status; do
     } >> "$WORK/comment.md"
   else
     {
-      echo "<details><summary>$(md_code "$shown") &nbsp; could not be compared</summary>"
+      echo "<details><summary>$(html_code "$shown") &nbsp; could not be compared</summary>"
       echo
       echo '```'
       head -c 2000 "$WORK/$count.err"
