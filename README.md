@@ -41,6 +41,38 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
   <img src="docs/screenshots/flowchart.jpg" alt="LinkCraft editing an Approval Flowchart with decision branching and rework loop" width="900">
 </p>
 
+## Use with AI agents
+
+LinkCraft ships an MCP server in the same binary. Point your agent at it and confine it to the project folder with `--root`:
+
+```bash
+claude mcp add linkcraft -- linkcraft mcp --root .
+```
+
+Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "linkcraft": { "command": "linkcraft", "args": ["mcp", "--root", "/path/to/project"] }
+  }
+}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.linkcraft]
+command = "linkcraft"
+args = ["mcp", "--root", "/path/to/project"]
+```
+
+Claude Desktop users can instead double-click the `linkcraft-<os>-<arch>.mcpb` bundle attached to each release. Then ask, for example: *"Draw this repo's architecture with `from_mermaid` into `docs/architecture.drawio`, then run `validate_diagram` and fix any overlaps."* More clients, the sandbox rules and registry details: [docs/mcp-install.md](docs/mcp-install.md).
+
+<!-- Demo GIF placeholder: record docs/screenshots/ai-demo.gif and uncomment.
+<p align="center"><img src="docs/screenshots/ai-demo.gif" alt="An agent drawing a diagram with LinkCraft MCP" width="900"></p>
+-->
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -75,8 +107,9 @@ linkcraft export workflow.drawio workflow.mmd
 # Apply hierarchical auto-layout (td = top-down, lr = left-right)
 linkcraft layout messy.drawio clean.drawio --direction lr
 
-# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (12 tools)
-linkcraft mcp
+# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (12 tools);
+# --root (repeatable) confines every tool path to the given folder(s)
+linkcraft mcp --root .
 ```
 
 ## Build & Test
@@ -111,6 +144,8 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/templates.rs` | Built-in starter diagram templates (`System Architecture`, `Approval Flowchart`, `Swimlane Process`) |
 | `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
 | `src/mcp.rs` | Zero-dependency CLI and 12-tool MCP JSON-RPC 2.0 server |
+| `src/sandbox.rs` | `linkcraft mcp --root` folder sandbox (canonical paths, symlink-aware) |
+| `mcpb/manifest.json`, `server.json` | MCP Bundle manifest and MCP Registry entry |
 | `src/ui.rs` | Document state, undo/redo, clipboard interop, shortcuts, and file I/O |
 | `src/ui/platform.rs` | Desktop (`rfd`/OS) and WebAssembly (`web-sys`) platform bridge |
 | `src/ui/ribbon.rs` | Ribbon tabs and commands |

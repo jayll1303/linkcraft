@@ -1,4 +1,4 @@
-use crate::{drawio, export, layout, mermaid, model::*, vsdx};
+use crate::{drawio, export, layout, mermaid, model::*, sandbox::Sandbox, vsdx};
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::{
     collections::BTreeMap,
@@ -789,7 +789,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "create_diagram",
-            "Create a new .drawio diagram file from a list of nodes and links.",
+            "Create a .drawio file from explicit nodes and links with manual coordinates. To draw a new diagram, prefer from_mermaid, which lays shapes out for you; use this only when exact positions matter.",
             obj([
                 ("path", str_prop("Output .drawio file path")),
                 ("page_name", str_prop("Optional page name (default: Page 1)")),
@@ -800,7 +800,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "add_nodes",
-            "Add one or more shapes to a page of an existing .drawio diagram.",
+            "Add one or more shapes to a page of an existing .drawio diagram. Positions are optional; run auto_layout afterwards instead of guessing coordinates.",
             obj([
                 ("path", str_prop("Path to .drawio file")),
                 ("page", str_prop("Optional page name or 0-based index")),
@@ -870,7 +870,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "from_mermaid",
-            "Create or update a laid-out .drawio diagram from Mermaid flowchart/graph syntax (with subgraph containers). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout.",
+            "Best way to draw a new diagram: write Mermaid flowchart/graph text (subgraphs become containers) and get a laid-out, non-overlapping .drawio file. No coordinates needed. When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
             obj([
                 ("path", str_prop("Output .drawio file path")),
                 ("mermaid", str_prop("Mermaid flowchart or graph source text")),
@@ -910,13 +910,14 @@ fn tools_schema() -> Json {
     ])
 }
 
-fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
+fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
     match name {
         "inspect_diagram" => {
             let path = args
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             inspect_file(Path::new(path))
         }
         "create_diagram" => {
@@ -924,6 +925,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let page_name = args
                 .get("page_name")
                 .and_then(Json::as_str)
@@ -940,7 +942,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
             let xml = drawio::encode(&[sheet]);
             drawio::write(Path::new(path), xml.as_bytes())?;
             Ok(obj([
-                ("path", Json::Str(path.into())),
+                ("path", Json::Str(path.display().to_string())),
                 (
                     "node_ids",
                     Json::Arr(node_ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
@@ -956,6 +958,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let items = args
                 .get("nodes")
                 .and_then(Json::as_arr)
@@ -974,6 +977,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let items = args
                 .get("links")
                 .and_then(Json::as_arr)
@@ -992,6 +996,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let id = args
                 .get("id")
                 .and_then(Json::as_u64)
@@ -1048,6 +1053,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let ids: Vec<Id> = args
                 .get("ids")
                 .and_then(Json::as_arr)
@@ -1078,6 +1084,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let ids: Vec<Id> = args
                 .get("ids")
                 .and_then(Json::as_arr)
@@ -1096,10 +1103,12 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("input")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'input'")?;
+            let input = &sb.resolve(input)?;
             let output = args
                 .get("output")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'output'")?;
+            let output = &sb.resolve(output)?;
             let page = args.get("page").and_then(|v| {
                 v.as_str()
                     .map(|s| s.to_owned())
@@ -1113,6 +1122,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let src = args
                 .get("mermaid")
                 .and_then(Json::as_str)
@@ -1140,7 +1150,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
             let link_count = sheet.links.len();
             drawio::write(Path::new(path), drawio::encode(&[sheet]).as_bytes())?;
             Ok(obj([
-                ("path", Json::Str(path.to_owned())),
+                ("path", Json::Str(path.display().to_string())),
                 ("nodes", Json::Num(node_count as f64)),
                 ("links", Json::Num(link_count as f64)),
                 ("validation", validation_to_json(&report)),
@@ -1151,6 +1161,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let pages = load_any(Path::new(path))?;
             let pi = resolve_page_index(&pages, args.get("page"))?;
             Ok(obj([("mermaid", Json::Str(mermaid::encode(&pages[pi])))]))
@@ -1160,6 +1171,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let dir = args
                 .get("direction")
                 .and_then(Json::as_str)
@@ -1182,6 +1194,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
                 .get("path")
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
+            let path = &sb.resolve(path)?;
             let pages = load_any(Path::new(path))?;
             let pi = resolve_page_index(&pages, args.get("page"))?;
             let report = layout::validate_sheet(&pages[pi]);
@@ -1193,7 +1206,12 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, String> {
 
 /// Handle one JSON-RPC request line, running tool calls against the file system.
 pub fn handle_rpc(line: &str) -> Option<String> {
-    respond(line, &call_tool)
+    handle_rpc_in(line, &Sandbox::open())
+}
+
+/// Handle one JSON-RPC request line, confining every tool path to `sb`.
+pub fn handle_rpc_in(line: &str, sb: &Sandbox) -> Option<String> {
+    respond(line, &|name, args| call_tool(name, args, sb))
 }
 
 /// Handle one JSON-RPC request line without touching the file system: protocol
@@ -1300,7 +1318,7 @@ fn respond(line: &str, run_tool: ToolRunner) -> Option<String> {
     Some(resp.stringify())
 }
 
-pub fn serve_stdio() -> Result<(), String> {
+pub fn serve_stdio(sb: &Sandbox) -> Result<(), String> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -1310,12 +1328,32 @@ pub fn serve_stdio() -> Result<(), String> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(resp) = handle_rpc(trimmed) {
+        if let Some(resp) = handle_rpc_in(trimmed, sb) {
             writeln!(out, "{resp}").map_err(|e| e.to_string())?;
             out.flush().map_err(|e| e.to_string())?;
         }
     }
     Ok(())
+}
+
+/// Parse `linkcraft mcp` options: `--root <dir>` / `--root=<dir>`, repeatable.
+pub fn parse_mcp_args(args: &[String]) -> Result<Sandbox, String> {
+    let mut roots = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--root" {
+            let dir = it.next().ok_or("--root needs a directory")?;
+            roots.push(dir.clone());
+        } else if let Some(dir) = a.strip_prefix("--root=") {
+            roots.push(dir.to_owned());
+        } else {
+            return Err(format!("unknown option '{a}'"));
+        }
+    }
+    if roots.iter().any(|r| r.trim().is_empty()) {
+        return Err("--root needs a directory".into());
+    }
+    Sandbox::with_roots(&roots)
 }
 
 /// Dispatch CLI subcommands. Returns `Some(exit_code)` if handled, or `None` to launch the GUI.
@@ -1327,7 +1365,8 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                 "LinkCraft {} — Native diagram & flowchart editor\n\n\
                  USAGE:\n  \
                    linkcraft [file.drawio|vsdx|vdx|mmd]              Open desktop editor\n  \
-                   linkcraft mcp                                     Start MCP JSON-RPC server on stdio\n  \
+                   linkcraft mcp [--root <dir>]...                   Start MCP JSON-RPC server on stdio\n  \
+                                                                     (--root confines tool file access)\n  \
                    linkcraft inspect <file>                          Print diagram structure as JSON\n  \
                    linkcraft export <in> <out> [--page <p>]          Export to .svg, .png, .pdf, .mmd, or .drawio\n  \
                    linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n",
@@ -1339,13 +1378,22 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             println!("linkcraft {}", env!("CARGO_PKG_VERSION"));
             Some(0)
         }
-        "mcp" => match serve_stdio() {
-            Ok(()) => Some(0),
-            Err(e) => {
-                eprintln!("linkcraft mcp error: {e}");
-                Some(1)
+        "mcp" => {
+            let sb = match parse_mcp_args(&args[1..]) {
+                Ok(sb) => sb,
+                Err(e) => {
+                    eprintln!("linkcraft mcp: {e}\nUsage: linkcraft mcp [--root <dir>]...");
+                    return Some(2);
+                }
+            };
+            match serve_stdio(&sb) {
+                Ok(()) => Some(0),
+                Err(e) => {
+                    eprintln!("linkcraft mcp error: {e}");
+                    Some(1)
+                }
             }
-        },
+        }
         "inspect" => {
             let Some(path) = args.get(1) else {
                 eprintln!("Usage: linkcraft inspect <file.drawio|vsdx|vdx|mmd>");
@@ -1575,6 +1623,7 @@ mod tests {
                 ("mermaid", Json::Str(mmd.into())),
                 ("page_name", Json::Str("AI Flow".into())),
             ]),
+            &Sandbox::open(),
         )
         .unwrap();
         assert_eq!(
@@ -1589,6 +1638,7 @@ mod tests {
         let val = call_tool(
             "validate_diagram",
             &obj([("path", Json::Str(drawio_path.display().to_string()))]),
+            &Sandbox::open(),
         )
         .unwrap();
         assert_eq!(val.get("clean").and_then(Json::as_bool), Some(true));
@@ -1600,6 +1650,7 @@ mod tests {
                 ("path", Json::Str(drawio_path.display().to_string())),
                 ("direction", Json::Str("top_down".into())),
             ]),
+            &Sandbox::open(),
         )
         .unwrap();
         assert_eq!(
@@ -1617,6 +1668,7 @@ mod tests {
         let to_res = call_tool(
             "to_mermaid",
             &obj([("path", Json::Str(drawio_path.display().to_string()))]),
+            &Sandbox::open(),
         )
         .unwrap();
         let out_mmd = to_res.get("mermaid").and_then(Json::as_str).unwrap();
@@ -1644,5 +1696,114 @@ mod tests {
             ]),
             Some(0)
         );
+    }
+
+    #[test]
+    fn mcp_root_confines_tool_paths() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let sb = parse_mcp_args(&["--root".into(), root.display().to_string()]).unwrap();
+        assert!(sb.is_restricted());
+        let call = |args: Json| {
+            let req = obj([
+                ("jsonrpc", Json::Str("2.0".into())),
+                ("id", Json::Num(1.0)),
+                ("method", Json::Str("tools/call".into())),
+                (
+                    "params",
+                    obj([
+                        ("name", Json::Str("from_mermaid".into())),
+                        ("arguments", args),
+                    ]),
+                ),
+            ]);
+            parse_json(&handle_rpc_in(&req.stringify(), &sb).unwrap()).unwrap()
+        };
+        let mmd = Json::Str("flowchart LR\n  A --> B\n".into());
+
+        // Relative path inside the root is written under the root.
+        let ok = call(obj([
+            ("path", Json::Str("flow.drawio".into())),
+            ("mermaid", mmd.clone()),
+        ]));
+        assert_eq!(
+            ok.get("result").unwrap().get("isError"),
+            Some(&Json::Bool(false))
+        );
+        assert!(root.join("flow.drawio").exists());
+
+        // `..` and absolute paths outside the root are refused and nothing is written.
+        let outside = base.path().join("escape.drawio");
+        for p in [
+            "../escape.drawio".to_string(),
+            outside.display().to_string(),
+        ] {
+            let res = call(obj([
+                ("path", Json::Str(p.clone())),
+                ("mermaid", mmd.clone()),
+            ]));
+            let res = res.get("result").unwrap();
+            assert_eq!(res.get("isError"), Some(&Json::Bool(true)), "{p}");
+            let msg = res.get("content").unwrap().as_arr().unwrap()[0]
+                .get("text")
+                .and_then(Json::as_str)
+                .unwrap()
+                .to_owned();
+            assert!(msg.contains("outside the allowed root"), "{msg}");
+        }
+        assert!(!outside.exists());
+
+        // Export cannot read inside and write outside either.
+        let err = call_tool(
+            "export_diagram",
+            &obj([
+                ("input", Json::Str("flow.drawio".into())),
+                (
+                    "output",
+                    Json::Str(outside.with_extension("svg").display().to_string()),
+                ),
+            ]),
+            &sb,
+        )
+        .unwrap_err();
+        assert!(err.contains("outside the allowed root"), "{err}");
+    }
+
+    #[test]
+    fn mcp_cli_root_flag_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().display().to_string();
+        assert!(!parse_mcp_args(&[]).unwrap().is_restricted());
+        assert_eq!(
+            parse_mcp_args(&[format!("--root={d}")])
+                .unwrap()
+                .roots()
+                .len(),
+            1
+        );
+        assert!(parse_mcp_args(&["--root".into()]).is_err());
+        assert!(parse_mcp_args(&["--root=".into()]).is_err());
+        assert!(parse_mcp_args(&["--bogus".into()]).is_err());
+        assert!(parse_mcp_args(&["--root".into(), format!("{d}/missing")]).is_err());
+        assert_eq!(run_cli(&["mcp".into(), "--root".into()]), Some(2));
+    }
+
+    #[test]
+    fn tool_descriptions_steer_agents_to_mermaid() {
+        let tools = tools_schema();
+        let desc = |name: &str| {
+            tools
+                .as_arr()
+                .unwrap()
+                .iter()
+                .find(|t| t.get("name").and_then(Json::as_str) == Some(name))
+                .and_then(|t| t.get("description"))
+                .and_then(Json::as_str)
+                .unwrap()
+                .to_owned()
+        };
+        assert!(desc("from_mermaid").contains("No coordinates needed"));
+        assert!(desc("create_diagram").contains("prefer from_mermaid"));
     }
 }
