@@ -80,69 +80,253 @@ impl Editor {
             }
         }
         self.ribbon(ctx);
-        TopBottomPanel::bottom("footer").exact_height(36.).frame(Frame::new().fill(Color32::WHITE).inner_margin(Margin::symmetric(10,0))).show(ctx,|ui|{
-   ui.painter().hline(ui.max_rect().expand(12.).x_range(),ui.max_rect().top(),Stroke::new(1_f32,rgb(BORDER)));
-   ui.spacing_mut().item_spacing.x=3.;
-   ui.horizontal_centered(|ui|{
-    if action(ui,Icon::Plus,"","New page",false,self.book.pages.len()<64){self.add_page();}
-    let tabs=((ui.available_width()-150.)*0.28).clamp(165.,430.);
-    ui.allocate_ui_with_layout(vec2(tabs,34.),Layout::left_to_right(Align::Center),|ui|{
-     ScrollArea::horizontal().id_salt("tabs").auto_shrink([false,false]).scroll_bar_visibility(eg::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui,|ui|{
-      ui.horizontal_centered(|ui|{
-       for idx in 0..self.book.pages.len(){
-        let on=idx==self.book.active;let n=&self.book.pages[idx].name;
-        let label=if n.is_empty(){format!("Page {}",idx+1)}else{n.chars().take(22).collect()};
-        let tab=ui.add(Button::new(rich(label,14.,on,if on{ACC}else{MUTED})).fill(rgb(if on{WASH}else{WHITE})).corner_radius(1.)).on_hover_text("Double-click for page properties");
-        if on{ui.painter().hline(tab.rect.x_range(),tab.rect.bottom(),Stroke::new(2_f32,rgb(ACC)));}
-        if tab.clicked(){self.finish_edit();self.commit();self.book.active=idx;self.reset_view();}
-        if repeated_click(&tab,tab.id){self.format_open=true}
-        if on&&self.fit{tab.scroll_to_me(None);}
-       }
-      });
-     });
-    });
-    rule(ui);
-    ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-     if action(ui,Icon::Fit,"","Fit page   F",false,true){self.fit=true}
-     if ui.add_sized([48.,26.],Button::new(rich(format!("{:.0}%",100.*self.zoom),13.,false,INK)).frame(false)).on_hover_text("Reset to 100%").clicked(){self.zoom_at(1./self.zoom,self.last_view.center());}
-     if action(ui,Icon::ZoomIn,"","Zoom in",false,self.zoom<4.){self.zoom_at(1.2,self.last_view.center());}
-     let mut z=self.zoom;
-     ui.spacing_mut().slider_width=112.;
-     if ui.add(Slider::new(&mut z,0.1..=4.).logarithmic(true).show_value(false)).on_hover_text("Zoom").changed(){self.zoom_at(z/self.zoom,self.last_view.center());}
-     if action(ui,Icon::ZoomOut,"","Zoom out",false,self.zoom>0.1){self.zoom_at(1./1.2,self.last_view.center());}
-     rule(ui);
-     let hint=match self.tool{
-      Tool::Connect=>if self.source.is_some(){"Choose the destination shape"}else{"Click the first shape, then the second"},
-      Tool::Text=>"Click the page to place text",Tool::Pan=>"Drag the canvas to pan",
-      _ if self.edit.is_some()=>"Enter to finish   ·   Shift + Enter for a new line   ·   Esc to cancel",
-      _ if self.selected.len()==1&&self.sheet().node(self.selected[0]).is_some()&&self.auto_connect=>"Arrow to add a step   ·   Drag a dot to connect",
-      _ if !self.selected.is_empty()=>"F2 to edit   ·   F3 to format   ·   Delete to remove",
-      _=>"Drag a shape onto the page   ·   Double-click to edit text"
-     };
-     let status=self.notice.as_ref().filter(|(_,t)|*t>ctx.input(|i|i.time)).map(|v|v.0.as_str());
-     let hint=if ui.available_width()<345.&&self.edit.is_some(){"Enter to finish   ·   Esc to cancel"}else{hint};
-     ui.add(Label::new(rich(status.unwrap_or(hint),13.,status.is_some(),if status.is_some(){ACC}else{MUTED})).truncate());
-    });
-   });
-  });
+        // Bottom Row 2 (very bottom): Visio 365 Status Bar (Page X of Y, Width/Height, Hint, Zoom)
+        TopBottomPanel::bottom("statusbar")
+            .exact_height(26.)
+            .frame(Frame::new().fill(rgb(CHROME)).inner_margin(Margin::symmetric(10, 0)))
+            .show(ctx, |ui| {
+                ui.painter().hline(
+                    ui.max_rect().expand(12.).x_range(),
+                    ui.max_rect().top(),
+                    Stroke::new(1_f32, rgb(BORDER_SUBTLE)),
+                );
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.horizontal_centered(|ui| {
+                    ui.label(rich(
+                        format!("Page {} of {}", self.book.active + 1, self.book.pages.len()),
+                        11.5,
+                        false,
+                        MUTED,
+                    ));
+                    ui.painter().vline(
+                        ui.cursor().left() + 3.,
+                        ui.max_rect().top() + 5. ..=ui.max_rect().bottom() - 5.,
+                        Stroke::new(1_f32, rgb(BORDER)),
+                    );
+                    ui.add_space(7.);
+                    // Live Visio-style shape dimension readout (Width / Height) when selected
+                    let dims = if self.selected.len() == 1 {
+                        self.sheet().node(self.selected[0]).map(|n| {
+                            format!(
+                                "Width: {:.0} pt   Height: {:.0} pt",
+                                n.rect.width(),
+                                n.rect.height()
+                            )
+                        })
+                    } else if self.selected.len() > 1 {
+                        Some(format!("{} items selected", self.selected.len()))
+                    } else {
+                        None
+                    };
+                    if let Some(dim_text) = dims {
+                        ui.label(rich(dim_text, 11.5, false, INK));
+                        ui.painter().vline(
+                            ui.cursor().left() + 3.,
+                            ui.max_rect().top() + 5. ..=ui.max_rect().bottom() - 5.,
+                            Stroke::new(1_f32, rgb(BORDER)),
+                        );
+                        ui.add_space(7.);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if action(ui, Icon::Fit, "", "Fit page to current window   F", false, true)
+                        {
+                            self.fit = true
+                        }
+                        if ui
+                            .add_sized(
+                                [44., 22.],
+                                Button::new(rich(
+                                    format!("{:.0}%", 100. * self.zoom),
+                                    11.5,
+                                    false,
+                                    INK,
+                                ))
+                                .frame(false),
+                            )
+                            .on_hover_text("Reset zoom to 100%")
+                            .clicked()
+                        {
+                            self.zoom_at(1. / self.zoom, self.last_view.center());
+                        }
+                        if action(ui, Icon::ZoomIn, "", "Zoom in", false, self.zoom < 4.) {
+                            self.zoom_at(1.2, self.last_view.center());
+                        }
+                        let mut z = self.zoom;
+                        ui.spacing_mut().slider_width = 104.;
+                        if ui
+                            .add(Slider::new(&mut z, 0.1..=4.).logarithmic(true).show_value(false))
+                            .on_hover_text("Zoom")
+                            .changed()
+                        {
+                            self.zoom_at(z / self.zoom, self.last_view.center());
+                        }
+                        if action(ui, Icon::ZoomOut, "", "Zoom out", false, self.zoom > 0.1) {
+                            self.zoom_at(1. / 1.2, self.last_view.center());
+                        }
+                        ui.add_space(4.);
+                        let hint = match self.tool {
+                            Tool::Connect => {
+                                if self.source.is_some() {
+                                    "Choose the destination shape"
+                                } else {
+                                    "Click the first shape, then the second"
+                                }
+                            }
+                            Tool::Text => "Click the page to place text",
+                            Tool::Pan => "Drag the canvas to pan",
+                            _ if self.edit.is_some() => {
+                                "Enter to finish   ·   Shift + Enter for new line   ·   Esc to cancel"
+                            }
+                            _ if self.selected.len() == 1
+                                && self.sheet().node(self.selected[0]).is_some()
+                                && self.auto_connect =>
+                            {
+                                "Click arrow to AutoConnect   ·   Drag port to wire"
+                            }
+                            _ if !self.selected.is_empty() => {
+                                "F2 to edit   ·   F3 to format   ·   Del to remove"
+                            }
+                            _ => "Drag a shape onto the page   ·   Double-click to edit text",
+                        };
+                        let status = self
+                            .notice
+                            .as_ref()
+                            .filter(|(_, t)| *t > ctx.input(|i| i.time))
+                            .map(|v| v.0.as_str());
+                        let hint = if ui.available_width() < 280. && self.edit.is_some() {
+                            "Enter to finish   ·   Esc to cancel"
+                        } else {
+                            hint
+                        };
+                        ui.add(
+                            Label::new(rich(
+                                status.unwrap_or(hint),
+                                11.5,
+                                status.is_some(),
+                                if status.is_some() { ACC } else { MUTED },
+                            ))
+                            .truncate(),
+                        );
+                    });
+                });
+            });
+
+        // Bottom Row 1 (directly under canvas): Visio / Excel-style Page Tabs bar
+        TopBottomPanel::bottom("pagetabs")
+            .exact_height(28.)
+            .frame(
+                Frame::new()
+                    .fill(rgb(CHROME))
+                    .inner_margin(Margin::symmetric(8, 0)),
+            )
+            .show(ctx, |ui| {
+                ui.painter().hline(
+                    ui.max_rect().expand(10.).x_range(),
+                    ui.max_rect().top(),
+                    Stroke::new(1_f32, rgb(BORDER)),
+                );
+                ui.spacing_mut().item_spacing.x = 2.;
+                ui.horizontal_centered(|ui| {
+                    let tabs_w = (ui.available_width() - 48.).clamp(160., 760.);
+                    ui.allocate_ui_with_layout(
+                        vec2(tabs_w, 27.),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ScrollArea::horizontal()
+                                .id_salt("tabs")
+                                .auto_shrink([true, false])
+                                .scroll_bar_visibility(
+                                    eg::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
+                                .show(ui, |ui| {
+                                    ui.horizontal_centered(|ui| {
+                                        for idx in 0..self.book.pages.len() {
+                                            let on = idx == self.book.active;
+                                            let n = &self.book.pages[idx].name;
+                                            let label = if n.is_empty() {
+                                                format!("Page-{}", idx + 1)
+                                            } else {
+                                                n.chars().take(24).collect()
+                                            };
+                                            let tab = ui
+                                                .add(
+                                                    Button::new(rich(
+                                                        label,
+                                                        12.5,
+                                                        on,
+                                                        if on { ACC } else { MUTED },
+                                                    ))
+                                                    .fill(rgb(if on { WHITE } else { CHROME }))
+                                                    .corner_radius(CornerRadius {
+                                                        nw: 0,
+                                                        ne: 0,
+                                                        sw: 3,
+                                                        se: 3,
+                                                    }),
+                                                )
+                                                .on_hover_text("Double-click for page properties");
+                                            if on {
+                                                ui.painter().hline(
+                                                    tab.rect.x_range(),
+                                                    tab.rect.bottom() - 1.,
+                                                    Stroke::new(2.5_f32, rgb(ACC)),
+                                                );
+                                            }
+                                            if tab.clicked() {
+                                                self.finish_edit();
+                                                self.commit();
+                                                self.book.active = idx;
+                                                self.reset_view();
+                                            }
+                                            if repeated_click(&tab, tab.id) {
+                                                self.format_open = true
+                                            }
+                                            if on && self.fit {
+                                                tab.scroll_to_me(None);
+                                            }
+                                        }
+                                        // Insert Page (+) button right after page tabs (Visio style)
+                                        if action(
+                                            ui,
+                                            Icon::Plus,
+                                            "",
+                                            "Insert Page",
+                                            false,
+                                            self.book.pages.len() < 64,
+                                        ) {
+                                            self.add_page();
+                                        }
+                                    });
+                                });
+                        },
+                    );
+                });
+            });
+
         if self.shapes_open {
             SidePanel::left("shapes")
                 .resizable(false)
-                .exact_width(226.)
+                .exact_width(236.)
                 .frame(
                     Frame::new()
-                        .fill(Color32::WHITE)
-                        .inner_margin(Margin::symmetric(12, 6)),
+                        .fill(rgb(CHROME))
+                        .inner_margin(Margin::symmetric(10, 8)),
                 )
                 .show(ctx, |ui| {
+                    // Right border separating Shapes pane from canvas
+                    ui.painter().vline(
+                        ui.max_rect().right() + 9.5,
+                        ui.max_rect().expand(12.).y_range(),
+                        Stroke::new(1_f32, rgb(BORDER)),
+                    );
                     ui.horizontal(|ui| {
-                        ui.label(rich("Shapes", 19., true, INK));
+                        ui.label(rich("Shapes", 15., true, INK));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if action(
                                 ui,
-                                Icon::Close,
+                                Icon::CollapseLeft,
                                 "",
-                                "Hide Shapes   ·   Reopen from View",
+                                "Collapse Shapes window   ·   Reopen from View",
                                 false,
                                 true,
                             ) {
@@ -150,35 +334,46 @@ impl Editor {
                             }
                         });
                     });
+                    ui.add_space(4.);
+                    // Visio Fluent Search input (white box + bottom focus accent bar)
                     let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
+                        ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
                     let p = ui.painter().clone();
-                    p.rect_filled(rect, 3., rgb(0xf8fafc));
+                    p.rect_filled(rect, 4., Color32::WHITE);
                     icon(
                         &p,
-                        rect.left_center() + vec2(16., 0.),
+                        rect.left_center() + vec2(14., 0.),
                         Icon::Search,
                         rgb(MUTED),
                     );
                     let input = ui.put(
-                        rect.shrink2(vec2(30., 3.)),
+                        rect.shrink2(vec2(28., 3.)),
                         TextEdit::singleline(&mut self.search)
                             .frame(false)
                             .hint_text("Search shapes")
                             .char_limit(40)
-                            .margin(Margin::symmetric(0, 4)),
+                            .margin(Margin::symmetric(0, 3)),
                     );
                     p.rect_stroke(
                         rect,
-                        3.,
-                        Stroke::new(1_f32, rgb(if input.has_focus() { ACC } else { 0xb3bfce })),
+                        4.,
+                        Stroke::new(1_f32, rgb(BORDER)),
                         StrokeKind::Inside,
+                    );
+                    // Windows 11 Fluent bottom accent line on TextBox
+                    p.hline(
+                        (rect.left() + 3.)..=(rect.right() - 3.),
+                        rect.bottom() - 1.,
+                        Stroke::new(
+                            if input.has_focus() { 2_f32 } else { 1_f32 },
+                            rgb(if input.has_focus() { ACC } else { 0x8a8886 }),
+                        ),
                     );
                     if !self.search.is_empty() {
                         let clear = ui.interact(
                             Rect::from_center_size(
-                                rect.right_center() - vec2(15., 0.),
-                                Vec2::splat(24.),
+                                rect.right_center() - vec2(14., 0.),
+                                Vec2::splat(22.),
                             ),
                             ui.id().with("clear"),
                             Sense::click(),
@@ -188,26 +383,29 @@ impl Editor {
                             self.search.clear()
                         }
                     }
+                    ui.add_space(4.);
                     let filter = self.search.trim().to_lowercase();
                     ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .id_salt("library")
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = vec2(2., 2.);
+                            ui.spacing_mut().item_spacing = vec2(3., 3.);
                             if filter.is_empty() {
-                                ui.add_space(5.);
-                                ui.label(rich("Quick Shapes", 13., true, MUTED));
+                                ui.add_space(2.);
+                                ui.label(rich("Quick Shapes", 12., true, MUTED));
                                 ui.horizontal(|ui| {
-                                    let w = (ui.available_width() - 6.) / 4.;
+                                    let w = (ui.available_width() - 9.) / 4.;
                                     for k in
                                         [Kind::Process, Kind::Decision, Kind::Terminal, Kind::Store]
                                     {
-                                        self.stencil_item(ui, k, vec2(w, 36.), true)
+                                        self.stencil_item(ui, k, vec2(w, 34.), true)
                                     }
                                 });
+                                ui.add_space(4.);
                             }
+                            // Visio Stencil Accordion Header
                             let (r, resp) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 30.),
+                                vec2(ui.available_width(), 28.),
                                 Sense::click(),
                             );
                             let label = if filter.is_empty() {
@@ -215,15 +413,21 @@ impl Editor {
                             } else {
                                 "Search results"
                             };
-                            ui.painter().rect_filled(
+                            ui.painter().rect(
                                 r,
-                                2.,
-                                rgb(if resp.hovered() { 0xe3ecf7 } else { 0xeef3f9 }),
+                                4.,
+                                rgb(if resp.hovered() {
+                                    CHROME_HOVER
+                                } else {
+                                    0xe9e7e5
+                                }),
+                                Stroke::new(1_f32, rgb(BORDER_SUBTLE)),
+                                StrokeKind::Inside,
                             );
                             if filter.is_empty() {
                                 icon(
                                     ui.painter(),
-                                    r.left_center() + vec2(14., 0.),
+                                    r.left_center() + vec2(13., 0.),
                                     if self.stencil { Icon::Down } else { Icon::Up },
                                     rgb(ACC),
                                 );
@@ -233,20 +437,21 @@ impl Editor {
                             }
                             ui.painter().text(
                                 r.left_center()
-                                    + vec2(if filter.is_empty() { 29. } else { 10. }, 0.),
+                                    + vec2(if filter.is_empty() { 27. } else { 10. }, 0.),
                                 Align2::LEFT_CENTER,
                                 label,
-                                font(13., true),
-                                rgb(0x224775),
+                                font(12.5, true),
+                                rgb(0x323130),
                             );
                             if self.stencil || !filter.is_empty() {
+                                ui.add_space(3.);
                                 let kinds = matching_shapes(&filter);
                                 if kinds.is_empty() {
                                     ui.add_space(12.);
-                                    ui.label(rich("No matching shapes", 14., false, MUTED));
+                                    ui.label(rich("No matching shapes", 13., false, MUTED));
                                 }
-                                let w = (ui.available_width() - 2.) / 2.;
-                                let h = ((ui.available_height() - 14.) / 6.).clamp(61., 84.);
+                                let w = (ui.available_width() - 3.) / 2.;
+                                let h = ((ui.available_height() - 12.) / 6.).clamp(58., 78.);
                                 for row in kinds.chunks(2) {
                                     ui.horizontal(|ui| {
                                         for &k in row {
@@ -261,13 +466,18 @@ impl Editor {
         if self.format_open {
             SidePanel::right("inspector")
                 .resizable(false)
-                .exact_width(248.)
+                .exact_width(256.)
                 .frame(card())
                 .show(ctx, |ui| {
+                    ui.painter().vline(
+                        ui.max_rect().left() - 15.5,
+                        ui.max_rect().expand(16.).y_range(),
+                        Stroke::new(1_f32, rgb(BORDER)),
+                    );
                     ui.horizontal(|ui| {
                         ui.label(rich(
                             if self.selected.is_empty() {
-                                "Page"
+                                "Page Setup"
                             } else if self.selected.len() == 1
                                 && self.sheet().link(self.selected[0]).is_some()
                             {
@@ -275,7 +485,7 @@ impl Editor {
                             } else {
                                 "Format Shape"
                             },
-                            17.,
+                            15.5,
                             true,
                             INK,
                         ));
@@ -332,42 +542,40 @@ impl Editor {
         let hot = resp.hovered() || resp.dragged() || resp.has_focus();
         resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, k.name()));
         let p = ui.painter();
-        if hot {
-            p.rect(
-                r,
-                3.,
-                rgb(WASH),
-                Stroke::new(1_f32, rgb(0x9bbce5)),
-                StrokeKind::Inside,
-            );
-        }
-        let center = r.center() - vec2(0., if quick { 0. } else { 10. });
+        p.rect(
+            r,
+            4.,
+            rgb(if hot { WASH } else { WHITE }),
+            Stroke::new(1_f32, rgb(if hot { ACC } else { BORDER_SUBTLE })),
+            StrokeKind::Inside,
+        );
+        let center = r.center() - vec2(0., if quick { 0. } else { 9. });
         let size = match k {
-            Kind::Terminal => vec2(44., 20.),
-            Kind::Decision => vec2(37., 28.),
-            Kind::Store => vec2(30., 29.),
-            Kind::Triangle => vec2(33., 27.),
-            Kind::Actor => vec2(26., 32.),
-            Kind::Cloud => vec2(40., 26.),
-            _ => vec2(39., 23.),
+            Kind::Terminal => vec2(42., 19.),
+            Kind::Decision => vec2(36., 26.),
+            Kind::Store => vec2(28., 28.),
+            Kind::Triangle => vec2(32., 25.),
+            Kind::Actor => vec2(24., 30.),
+            Kind::Cloud => vec2(38., 24.),
+            _ => vec2(38., 22.),
         } * if quick { 0.72 } else { 1. };
         if k == Kind::Text {
-            icon(p, center, Icon::Text, rgb(0x3b5473));
+            icon(p, center, Icon::Text, rgb(VISIO_BLUE));
         } else {
             draw_shape(
                 p,
                 k,
                 Rect::from_center_size(center, size),
-                rgb(if quick || hot { 0xe1edff } else { 0xf5f8fc }),
-                Stroke::new(1.35_f32, rgb(if quick || hot { ACC } else { 0x415977 })),
+                rgb(if quick || hot { 0xdceafb } else { 0xeff5fc }),
+                Stroke::new(1.35_f32, rgb(if quick || hot { ACC } else { VISIO_BLUE })),
             );
         }
         if !quick {
             p.text(
-                r.center_bottom() - vec2(0., 13.),
+                r.center_bottom() - vec2(0., 11.),
                 Align2::CENTER_CENTER,
                 k.name(),
-                font(13., false),
+                font(11.5, false),
                 rgb(INK),
             );
         }

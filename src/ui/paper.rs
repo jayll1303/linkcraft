@@ -39,21 +39,21 @@ impl Editor {
     pub(super) fn paper(&self, ui: &Ui, outer: Rect) {
         let r = self.last_view;
         let p = ui.painter_at(r);
-        p.rect_filled(r, 0., rgb(0xe8ebef));
+        p.rect_filled(r, 0., rgb(CANVAS_BG));
         let page = self.page_rect();
         let paper = Rect::from_min_max(self.screen(page.min), self.screen(page.max));
-        for d in [4., 2., 1.] {
+        for (d, a) in [(6., 7), (3., 11), (1.5, 16)] {
             p.rect_filled(
-                paper.expand(d).translate(vec2(0., 1.5)),
+                paper.expand(d).translate(vec2(0., 2.)),
                 1.,
-                Color32::from_black_alpha(11),
+                Color32::from_black_alpha(a),
             );
         }
         p.rect(
             paper,
             0.,
             Color32::WHITE,
-            Stroke::new(1_f32, rgb(0xbfc7d2)),
+            Stroke::new(1_f32, rgb(0xb8b8b8)),
             StrokeKind::Outside,
         );
         let mut step = 10.;
@@ -66,22 +66,43 @@ impl Editor {
             rule.rect_filled(
                 Rect::from_min_max(outer.min, pos2(outer.right(), r.top())),
                 0.,
-                rgb(0xfafbfd),
+                rgb(CHROME),
             );
             rule.rect_filled(
                 Rect::from_min_max(outer.min, pos2(r.left(), outer.bottom())),
                 0.,
-                rgb(0xfafbfd),
+                rgb(CHROME),
             );
+            // White highlight strip along ruler corresponding to active page span (signature Visio detail)
+            let px0 = paper.left().clamp(r.left(), outer.right());
+            let px1 = paper.right().clamp(r.left(), outer.right());
+            if px1 > px0 {
+                rule.rect_filled(
+                    Rect::from_min_max(pos2(px0, outer.top()), pos2(px1, r.top() - 1.)),
+                    0.,
+                    Color32::WHITE,
+                );
+            }
+            let py0 = paper.top().clamp(r.top(), outer.bottom());
+            let py1 = paper.bottom().clamp(r.top(), outer.bottom());
+            if py1 > py0 {
+                rule.rect_filled(
+                    Rect::from_min_max(pos2(outer.left(), py0), pos2(r.left() - 1., py1)),
+                    0.,
+                    Color32::WHITE,
+                );
+            }
+            // Top-left ruler origin corner square
+            rule.rect_filled(Rect::from_min_max(outer.min, r.min), 0., rgb(CHROME));
             rule.hline(
                 outer.x_range(),
                 r.top() - 0.5,
-                Stroke::new(1_f32, rgb(0xc5cdd7)),
+                Stroke::new(1_f32, rgb(BORDER)),
             );
             rule.vline(
                 r.left() - 0.5,
                 outer.y_range(),
-                Stroke::new(1_f32, rgb(0xc5cdd7)),
+                Stroke::new(1_f32, rgb(BORDER)),
             );
         }
         let clip = paper.intersect(r);
@@ -98,7 +119,7 @@ impl Editor {
                 let v = zero + (idx as f32) * gap;
                 let major = idx % 5 == 0;
                 if self.grid && clip.is_positive() {
-                    let stroke = Stroke::new(1_f32, rgb(if major { 0xe8edf3 } else { 0xf5f7fa }));
+                    let stroke = Stroke::new(1_f32, rgb(if major { 0xe4e8ee } else { 0xf3f5f8 }));
                     if vertical && clip.x_range().contains(v) {
                         p.vline(v, clip.y_range(), stroke);
                     }
@@ -108,7 +129,7 @@ impl Editor {
                 }
                 if self.rulers && v > start + 4. && v < end {
                     let tick = if major { 7. } else { 3.5 };
-                    let stroke = Stroke::new(1_f32, rgb(0x93a1b2));
+                    let stroke = Stroke::new(1_f32, rgb(0xa19f9d));
                     let point = if vertical {
                         rule.vline(v, r.top() - tick..=r.top(), stroke);
                         pos2(v, r.top() - 14.)

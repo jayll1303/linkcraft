@@ -915,18 +915,27 @@ impl Editor {
             if self.drop_container == Some(n.id) {
                 painter.rect(
                     rect.expand(4.),
-                    5.,
-                    Color32::from_rgba_unmultiplied(43, 155, 120, 28),
-                    Stroke::new(2_f32, rgb(0x2b9b78)),
+                    4.,
+                    Color32::from_rgba_unmultiplied(16, 124, 16, 26),
+                    Stroke::new(2_f32, rgb(VISIO_GREEN)),
                     StrokeKind::Outside,
                 );
-            } else if sel || focus {
+            } else if focus {
+                // Visio glue target highlight box
                 painter.rect_stroke(
-                    rect.expand(5.),
-                    5.,
-                    Stroke::new(1.5_f32, rgb(ACC)),
+                    rect.expand(4.),
+                    2.,
+                    Stroke::new(2_f32, rgb(VISIO_GREEN)),
                     StrokeKind::Outside,
                 );
+            } else if sel {
+                // Signature MS Visio dashed green selection bounding box
+                let sel_rect = rect.expand(4.);
+                let sel_stroke = Stroke::new(1.25_f32, rgb(VISIO_GREEN));
+                let c = corners(sel_rect);
+                for edge in [[c[0], c[1]], [c[1], c[2]], [c[2], c[3]], [c[3], c[0]]] {
+                    painter.extend(Shape::dashed_line(&edge, sel_stroke, 4., 3.));
+                }
             }
             if n.kind != Kind::Text {
                 draw_shape(
@@ -950,24 +959,37 @@ impl Editor {
                 painter.text(at, align, text, font(n.size * z, n.bold), rgb(n.ink));
             }
             if sel && self.selected.len() == 1 {
+                // Signature MS Visio white square handles with green border
                 for pt in corners(rect) {
                     painter.rect(
-                        Rect::from_center_size(pt, Vec2::splat(8.)),
-                        2.,
+                        Rect::from_center_size(pt, Vec2::splat(7.5)),
+                        1.,
                         Color32::WHITE,
-                        Stroke::new(1.5_f32, rgb(ACC)),
+                        Stroke::new(1.5_f32, rgb(VISIO_GREEN)),
                         StrokeKind::Inside,
                     );
                 }
             }
             if (sel || hot == Some(n.id) || self.source == Some(n.id)) && self.tool != Tool::Pan {
+                // Signature MS Visio connection points (×) with green glue-snap hover box
                 for at in ports(n) {
-                    painter.circle(
-                        self.screen(at),
-                        4.4,
-                        rgb(ACC),
-                        Stroke::new(1.3_f32, Color32::WHITE),
+                    let sp = self.screen(at);
+                    let port_hot = hover.is_some_and(|m| sp.distance(m) < 8.);
+                    if port_hot {
+                        painter.rect(
+                            Rect::from_center_size(sp, Vec2::splat(11.)),
+                            1.5,
+                            Color32::from_rgba_unmultiplied(16, 124, 16, 36),
+                            Stroke::new(1.5_f32, rgb(VISIO_GREEN)),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let s = Stroke::new(
+                        1.5_f32,
+                        rgb(if port_hot { VISIO_GREEN } else { VISIO_BLUE }),
                     );
+                    painter.line_segment([sp + vec2(-3.2, -3.2), sp + vec2(3.2, 3.2)], s);
+                    painter.line_segment([sp + vec2(3.2, -3.2), sp + vec2(-3.2, 3.2)], s);
                 }
             }
         };
@@ -981,12 +1003,16 @@ impl Editor {
             }
             let pts: Vec<_> = path.iter().map(|p| self.screen(*p)).collect();
             let selected = self.selected.contains(&edge.id);
-            let c = if selected { rgb(ACC) } else { rgb(edge.color) };
+            let c = if selected {
+                rgb(VISIO_GREEN)
+            } else {
+                rgb(edge.color)
+            };
             let stroke = Stroke::new((edge.width * z).max(1.), c);
             if selected {
                 painter.add(Shape::line(
                     pts.clone(),
-                    Stroke::new(8_f32, Color32::from_rgba_unmultiplied(83, 81, 235, 48)),
+                    Stroke::new(7_f32, Color32::from_rgba_unmultiplied(16, 124, 16, 36)),
                 ));
             }
             if edge.dashed {
@@ -1012,7 +1038,7 @@ impl Editor {
                 let at = self.screen(midpoint(&path));
                 let galley = painter.layout_no_wrap(edge.text.clone(), font(14. * z, true), c);
                 let bounds = Rect::from_center_size(at, galley.size());
-                painter.rect_filled(bounds.expand2(vec2(6., 2.)), 4., rgb(0xf8f9fc));
+                painter.rect_filled(bounds.expand2(vec2(6., 2.)), 3., Color32::WHITE);
                 painter.galley(bounds.min, galley, c);
             }
             if selected && self.selected.len() == 1 && self.tool == Tool::Select {
@@ -1024,16 +1050,17 @@ impl Editor {
                     painter.circle(
                         mid,
                         3.6,
-                        Color32::from_rgba_unmultiplied(83, 81, 235, 160),
+                        Color32::from_rgba_unmultiplied(16, 124, 16, 170),
                         Stroke::new(1_f32, Color32::WHITE),
                     );
                 }
                 for wp in &edge.waypoints {
-                    painter.circle(
-                        self.screen(*wp),
-                        5.,
+                    painter.rect(
+                        Rect::from_center_size(self.screen(*wp), Vec2::splat(7.5)),
+                        1.,
                         Color32::WHITE,
-                        Stroke::new(1.8_f32, rgb(ACC)),
+                        Stroke::new(1.6_f32, rgb(VISIO_GREEN)),
+                        StrokeKind::Inside,
                     );
                 }
             }
@@ -1041,7 +1068,8 @@ impl Editor {
         for n in sh.nodes.iter().filter(|n| n.kind != Kind::Container) {
             draw_canvas_node(n);
         }
-        let guide_color = rgb(0xe04f7b);
+        // Signature MS Visio Dynamic Grid alignment & equal-spacing guides (Visio Green)
+        let guide_color = rgb(VISIO_GREEN);
         let guide_stroke = Stroke::new(1.1_f32, guide_color);
         for g in &self.guides {
             match *g {
@@ -1091,28 +1119,33 @@ impl Editor {
                 }
             }
         }
+        // Signature MS Visio light-blue translucent AutoConnect directional triangles
         for (at, d) in self.arrows() {
             let hot = hover.is_some_and(|m| m.distance(at) < 10.);
-            let a = if hot { 8. } else { 6. };
+            let a = if hot { 8.5 } else { 6.5 };
             let side = vec2(-d.y, d.x) * a;
             painter.add(Shape::convex_polygon(
                 vec![at + d * a, at - d * 4. + side, at - d * 4. - side],
-                rgb(if hot { 0x004993 } else { 0x2676cb }),
-                Stroke::new(1_f32, Color32::WHITE),
+                if hot {
+                    rgb(ACC)
+                } else {
+                    Color32::from_rgba_unmultiplied(113, 175, 229, 210)
+                },
+                Stroke::new(1_f32, rgb(if hot { 0x104599 } else { VISIO_BLUE })),
             ));
         }
         if let Some(m) = mouse {
             if let Some(start) = self.source.and_then(|i| sh.node(i)) {
                 let a = self.screen(start.anchor(self.world(m)));
                 if a.distance(m) > 4. {
-                    painter.arrow(a, m - a, Stroke::new(2_f32, rgb(ACC)));
+                    painter.arrow(a, m - a, Stroke::new(1.8_f32, rgb(VISIO_GREEN)));
                 }
             }
             if let Gesture::Box(start, _) = self.gesture {
                 painter.rect(
                     Rect::from_two_pos(self.screen(start), m),
                     1.,
-                    Color32::from_rgba_unmultiplied(93, 85, 240, 27),
+                    Color32::from_rgba_unmultiplied(24, 90, 189, 26),
                     Stroke::new(1_f32, rgb(ACC)),
                     StrokeKind::Inside,
                 );

@@ -38,9 +38,15 @@ fn command(ui: &Ui, r: Rect, k: Icon, title: &str, tip: &str, on: bool, enabled:
     if hot || on {
         painter.rect(
             r,
-            3.,
-            rgb(if hot { 0xd6e8fc } else { WASH }),
-            Stroke::new(1_f32, rgb(if on { 0x94b9e8 } else { 0xb7cdea })),
+            4.,
+            rgb(if on && hot {
+                0xc2dcf8
+            } else if on {
+                WASH_ACTIVE
+            } else {
+                0xedece9
+            }),
+            Stroke::new(1_f32, rgb(if on { 0x9ac1ec } else { 0xdad8d5 })),
             StrokeKind::Inside,
         );
     }
@@ -50,20 +56,20 @@ fn command(ui: &Ui, r: Rect, k: Icon, title: &str, tip: &str, on: bool, enabled:
     } else if title.is_empty() {
         r.center()
     } else {
-        r.left_center() + vec2(15., 0.)
+        r.left_center() + vec2(14., 0.)
     };
     let tint = match k {
-        Icon::Cut | Icon::Trash => 0xb13c43,
+        Icon::Cut | Icon::Trash => 0xc42b1c,
         Icon::Paste => 0x996617,
         Icon::Pan | Icon::Text => INK,
         _ => ACC,
     };
-    icon(painter, pos, k, rgb(if enabled { tint } else { 0xa7afba }));
+    icon(painter, pos, k, rgb(if enabled { tint } else { 0xa19f9d }));
     if !title.is_empty() {
         let at = if big {
-            r.center_bottom() - vec2(0., 14.)
+            r.center_bottom() - vec2(0., 12.)
         } else {
-            r.left_center() + vec2(30., 0.)
+            r.left_center() + vec2(28., 0.)
         };
         painter.text(
             at,
@@ -73,9 +79,9 @@ fn command(ui: &Ui, r: Rect, k: Icon, title: &str, tip: &str, on: bool, enabled:
                 Align2::LEFT_CENTER
             },
             title,
-            font(13., on),
+            font(12., on),
             rgb(if !enabled {
-                0x8792a2
+                0xa19f9d
             } else if on {
                 ACC
             } else {
@@ -85,63 +91,40 @@ fn command(ui: &Ui, r: Rect, k: Icon, title: &str, tip: &str, on: bool, enabled:
     }
     res
 }
-fn header_button(
-    ui: &Ui,
-    r: Rect,
-    k: Option<Icon>,
-    label: &str,
-    tip: &str,
-    active: bool,
-    enabled: bool,
-) -> Response {
+fn qat_button(ui: &Ui, r: Rect, k: Icon, tip: &str, enabled: bool) -> Response {
     let res = hit(ui, r, tip, enabled);
     let p = ui.painter();
-    let c = rgb(if active {
-        ACC
-    } else if enabled {
-        WHITE
-    } else {
-        0x9ab4d5
-    });
+    if enabled && (res.hovered() || res.has_focus()) {
+        p.rect_filled(r, 4., rgb(CHROME_HOVER));
+    }
+    icon(
+        p,
+        r.center(),
+        k,
+        rgb(if enabled { 0x323130 } else { 0xb3b0ad }),
+    );
+    res
+}
+fn tab_button(ui: &Ui, r: Rect, label: &str, tip: &str, active: bool) -> Response {
+    let res = hit(ui, r, tip, true);
+    let p = ui.painter();
+    if res.hovered() || res.has_focus() {
+        p.rect_filled(r.shrink2(vec2(2., 2.)), 4., rgb(CHROME_HOVER));
+    }
+    p.text(
+        r.center() - vec2(0., 1.),
+        Align2::CENTER_CENTER,
+        label,
+        font(13., active),
+        rgb(if active { ACC } else { 0x323130 }),
+    );
     if active {
-        p.rect_filled(
-            r,
-            CornerRadius {
-                nw: 4,
-                ne: 4,
-                sw: 0,
-                se: 0,
-            },
-            Color32::WHITE,
+        // Signature Office 365 / Windows 11 Fluent active tab underline indicator
+        let bar = Rect::from_min_max(
+            pos2(r.left() + 10., r.bottom() - 3.5),
+            pos2(r.right() - 10., r.bottom() - 1.),
         );
-    } else if enabled && (res.hovered() || res.has_focus()) {
-        p.rect_filled(r, 3., rgb(0x3469ab));
-    }
-    if let Some(k) = k {
-        icon(
-            p,
-            if label.is_empty() {
-                r.center()
-            } else {
-                r.left_center() + vec2(16., 0.)
-            },
-            k,
-            c,
-        );
-    }
-    if !label.is_empty() {
-        p.text(
-            r.center()
-                + if k.is_some() {
-                    vec2(11., 0.)
-                } else {
-                    Vec2::ZERO
-                },
-            Align2::CENTER_CENTER,
-            label,
-            font(14., active),
-            c,
-        );
+        p.rect_filled(bar, 1.5, rgb(ACC));
     }
     res
 }
@@ -157,25 +140,25 @@ fn menu(ui: &mut Ui, response: &Response, items: &[(&str, &str)]) -> Option<usiz
         response,
         PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
-            ui.set_min_width(218.);
+            ui.set_min_width(222.);
             ui.spacing_mut().item_spacing.y = 1.;
             for (i, (text, key)) in items.iter().enumerate() {
-                let (r, res) = ui.allocate_exact_size(vec2(218., 31.), Sense::click());
+                let (r, res) = ui.allocate_exact_size(vec2(222., 30.), Sense::click());
                 if res.hovered() || res.has_focus() {
-                    ui.painter().rect_filled(r, 2., rgb(WASH));
+                    ui.painter().rect_filled(r, 4., rgb(WASH));
                 }
                 ui.painter().text(
-                    r.left_center() + vec2(9., 0.),
+                    r.left_center() + vec2(10., 0.),
                     Align2::LEFT_CENTER,
                     text,
-                    font(14., false),
+                    font(13.5, false),
                     rgb(INK),
                 );
                 ui.painter().text(
-                    r.right_center() - vec2(9., 0.),
+                    r.right_center() - vec2(10., 0.),
                     Align2::RIGHT_CENTER,
                     key,
-                    font(12., false),
+                    font(11.5, false),
                     rgb(MUTED),
                 );
                 if res.clicked() {
@@ -193,88 +176,231 @@ struct Strip {
 }
 impl Strip {
     fn group(&mut self, ui: &Ui, w: f32, title: &str) -> Rect {
-        let r = area(self.r, self.x, 5., w, 56.);
+        let r = area(self.r, self.x, 4., w, 56.);
         let p = ui.painter();
-        if self.x > 10. {
+        if self.x > 12. {
             p.vline(
                 r.left() - 9.,
-                r.top() + 3. ..=r.bottom() + 17.,
-                Stroke::new(1_f32, rgb(0xd4dbe4)),
+                r.top() + 3. ..=r.bottom() + 15.,
+                Stroke::new(1_f32, rgb(BORDER_SUBTLE)),
             );
         }
         p.text(
-            r.center_bottom() + vec2(0., 12.),
+            r.center_bottom() + vec2(0., 11.),
             Align2::CENTER_CENTER,
             title,
-            font(12., false),
+            font(11., false),
             rgb(MUTED),
         );
         self.x += w + 18.;
         r
     }
+    fn launcher(&self, ui: &Ui, group_rect: Rect, tip: &str) -> bool {
+        let r = Rect::from_min_size(
+            pos2(group_rect.right() - 11., group_rect.bottom() + 4.),
+            vec2(14., 14.),
+        );
+        let res = hit(ui, r, tip, true);
+        let p = ui.painter();
+        if res.hovered() {
+            p.rect_filled(r, 2., rgb(CHROME_HOVER));
+        }
+        let c = rgb(if res.hovered() { ACC } else { MUTED });
+        let s = Stroke::new(1.1_f32, c);
+        let o = r.center();
+        // Tiny Office Dialog Box Launcher glyph (corner bracket + diagonal arrow)
+        p.line_segment([o + vec2(-3.5, -3.5), o + vec2(1.5, -3.5)], s);
+        p.line_segment([o + vec2(-3.5, -3.5), o + vec2(-3.5, 1.5)], s);
+        p.line_segment([o + vec2(-1.5, -1.5), o + vec2(3.5, 3.5)], s);
+        p.line_segment([o + vec2(3.5, 3.5), o + vec2(0.5, 3.5)], s);
+        p.line_segment([o + vec2(3.5, 3.5), o + vec2(3.5, 0.5)], s);
+        res.clicked()
+    }
 }
 
 impl Editor {
     pub(super) fn ribbon(&mut self, ctx: &Context) {
-        TopBottomPanel::top("tabs")
-            .exact_height(41.)
-            .frame(Frame::new().fill(rgb(0x1c4b89)))
+        // Row 1: Visio 365 Fluent Title Bar (Quick Access Toolbar + Doc Title + Search Pill + Actions)
+        TopBottomPanel::top("titlebar")
+            .exact_height(36.)
+            .frame(Frame::new().fill(rgb(CHROME)))
             .show(ctx, |ui| {
                 let b = ui.max_rect();
                 let w = b.width();
-                icon(
-                    ui.painter(),
-                    b.min + vec2(23., 20.),
-                    Icon::Logo,
-                    Color32::WHITE,
-                );
+                // Visio-style blue app badge on far left
+                let badge = Rect::from_center_size(b.min + vec2(22., 18.), Vec2::splat(22.));
+                ui.painter().rect_filled(badge, 5., rgb(VISIO_BLUE));
                 ui.painter().text(
-                    b.min + vec2(44., 20.),
-                    Align2::LEFT_CENTER,
-                    "LinkCraft",
-                    font(17., true),
+                    badge.center(),
+                    Align2::CENTER_CENTER,
+                    "V",
+                    font(13., true),
                     Color32::WHITE,
                 );
-                let quick = |x, k, tip, enabled| {
-                    header_button(
-                        ui,
-                        area(b, x, 4., 32., 33.),
-                        Some(k),
-                        "",
-                        tip,
-                        false,
-                        enabled,
-                    )
-                    .clicked()
-                };
-                if quick(132., Icon::Save, "Save   Ctrl+S", true) && self.save(false) {
+                // Quick Access Toolbar (Save, Undo, Redo)
+                if qat_button(
+                    ui,
+                    area(b, 40., 4., 28., 28.),
+                    Icon::Save,
+                    "Save   Ctrl+S",
+                    true,
+                )
+                .clicked()
+                    && self.save(false)
+                {
                     self.hint(ctx, "Diagram saved")
                 }
-                if quick(
-                    166.,
+                if qat_button(
+                    ui,
+                    area(b, 70., 4., 28., 28.),
                     Icon::Undo,
                     "Undo   Ctrl+Z",
                     !self.undo.is_empty() || self.edit.is_some(),
-                ) {
+                )
+                .clicked()
+                {
                     self.history(false)
                 }
-                if quick(200., Icon::Redo, "Redo   Ctrl+Y", !self.redo.is_empty()) {
+                if qat_button(
+                    ui,
+                    area(b, 100., 4., 28., 28.),
+                    Icon::Redo,
+                    "Redo   Ctrl+Y",
+                    !self.redo.is_empty(),
+                )
+                .clicked()
+                {
                     self.history(true)
                 }
                 ui.painter().vline(
-                    b.left() + 242.,
-                    b.top() + 10. ..=b.top() + 31.,
-                    Stroke::new(1_f32, rgb(0x6185b1)),
+                    b.left() + 134.,
+                    b.top() + 9. ..=b.top() + 27.,
+                    Stroke::new(1_f32, rgb(BORDER)),
                 );
-                let file = header_button(
+                // Document filename
+                let doc_name = format!("{}{}", self.name, if self.dirty() { " •" } else { "" });
+                let title_max_w = ((w - 480.) * 0.5).clamp(90., 240.);
+                let title_rect = area(b, 144., 0., title_max_w, 36.);
+                let galley =
+                    ui.painter()
+                        .layout(doc_name, font(12.5, true), rgb(0x323130), f32::INFINITY);
+                if galley.size().x <= title_rect.width() {
+                    ui.painter().galley(
+                        pos2(
+                            title_rect.left(),
+                            title_rect.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        rgb(0x323130),
+                    );
+                }
+                // Centered Office 365 Search / Tell Me pill
+                let search_w = (w - 580.).clamp(190., 340.);
+                if w >= 820. {
+                    let sr = Rect::from_center_size(b.center(), vec2(search_w, 26.));
+                    let p = ui.painter().clone();
+                    p.rect(
+                        sr,
+                        4.,
+                        Color32::WHITE,
+                        Stroke::new(1_f32, rgb(BORDER_SUBTLE)),
+                        StrokeKind::Inside,
+                    );
+                    icon(&p, sr.left_center() + vec2(15., 0.), Icon::Search, rgb(ACC));
+                    let search_input = ui.put(
+                        sr.shrink2(vec2(28., 2.)),
+                        TextEdit::singleline(&mut self.search)
+                            .frame(false)
+                            .hint_text("Search shapes (Alt+Q)")
+                            .char_limit(40)
+                            .margin(Margin::symmetric(0, 3)),
+                    );
+                    if search_input.has_focus() {
+                        p.rect_stroke(sr, 4., Stroke::new(1.5_f32, rgb(ACC)), StrokeKind::Inside);
+                    }
+                    if search_input.changed() && !self.search.is_empty() {
+                        self.shapes_open = true;
+                    }
+                }
+                // Right-side Export pill & Help
+                let exp_r = area(b, w - 126., 5., 82., 26.);
+                let exp_res = hit(
                     ui,
-                    area(b, 249., 4., 56., 37.),
-                    None,
-                    "File",
-                    "File",
-                    false,
-                    true,
+                    exp_r,
+                    "Export current page",
+                    !self.sheet().nodes.is_empty(),
                 );
+                {
+                    let p = ui.painter();
+                    let enabled = !self.sheet().nodes.is_empty();
+                    let hot = enabled && (exp_res.hovered() || exp_res.has_focus());
+                    p.rect(
+                        exp_r,
+                        4.,
+                        rgb(if !enabled {
+                            CHROME_HOVER
+                        } else if hot {
+                            0x104599
+                        } else {
+                            ACC
+                        }),
+                        Stroke::NONE,
+                        StrokeKind::Inside,
+                    );
+                    let fg = rgb(if enabled { WHITE } else { MUTED });
+                    icon(p, exp_r.left_center() + vec2(15., 0.), Icon::Export, fg);
+                    p.text(
+                        exp_r.left_center() + vec2(29., 0.),
+                        Align2::LEFT_CENTER,
+                        "Export",
+                        font(12.5, true),
+                        fg,
+                    );
+                }
+                if let Some(i) = menu(
+                    ui,
+                    &exp_res,
+                    &[
+                        ("SVG vector", "Ctrl+E"),
+                        ("PNG image  2×", "Ctrl+Shift+E"),
+                        ("PDF document", ""),
+                        ("Mermaid (.mmd)", ""),
+                        ("Copy SVG", ""),
+                        ("Copy PNG", ""),
+                        ("Copy Mermaid", ""),
+                    ],
+                ) {
+                    match i {
+                        0 => self.export(ctx, ExportFormat::Svg),
+                        1 => self.export(ctx, ExportFormat::Png),
+                        2 => self.export(ctx, ExportFormat::Pdf),
+                        3 => self.export(ctx, ExportFormat::Mermaid),
+                        4 => self.copy_svg(ctx),
+                        5 => self.copy_png(ctx),
+                        _ => self.copy_mermaid(ctx),
+                    }
+                }
+                if qat_button(
+                    ui,
+                    area(b, w - 38., 4., 28., 28.),
+                    Icon::Help,
+                    "Keyboard shortcuts   F1",
+                    true,
+                )
+                .clicked()
+                {
+                    self.help = true
+                }
+            });
+
+        // Row 2: Visio 365 Fluent Ribbon Tab Bar (File | Home | Insert | Design | View)
+        TopBottomPanel::top("tabs")
+            .exact_height(30.)
+            .frame(Frame::new().fill(rgb(CHROME)))
+            .show(ctx, |ui| {
+                let b = ui.max_rect();
+                let w = b.width();
+                let file = tab_button(ui, area(b, 10., 1., 52., 28.), "File", "File", false);
                 if let Some(i) = menu(
                     ui,
                     &file,
@@ -318,102 +444,61 @@ impl Editor {
                 .iter()
                 .enumerate()
                 {
-                    let res = header_button(
+                    let res = tab_button(
                         ui,
-                        area(b, 305. + i as f32 * 73., 5., 73., 36.),
-                        None,
+                        area(b, 66. + i as f32 * 64., 1., 62., 28.),
                         label,
                         label,
                         self.tab == *t && !self.collapsed,
-                        true,
                     );
                     if res.clicked() {
                         self.tab = *t;
                         self.collapsed = repeated_click(&res, res.id);
                     }
                 }
-                let title = area(b, 611., 0., w - 611. - 180., 41.);
-                let name = format!("{}{}", self.name, if self.dirty() { "  *" } else { "" });
-                let galley =
-                    ui.painter()
-                        .layout(name, font(14., false), rgb(0xe7f0fd), f32::INFINITY);
-                if galley.size().x < title.width() {
-                    ui.painter().galley(
-                        title.center() - galley.size() * 0.5,
-                        galley,
-                        Color32::WHITE,
-                    );
-                }
-                let export = header_button(
+                if qat_button(
                     ui,
-                    area(b, w - 166., 4., 86., 33.),
-                    Some(Icon::Export),
-                    "Export",
-                    "Export current page",
-                    false,
-                    !self.sheet().nodes.is_empty(),
-                );
-                if let Some(i) = menu(
-                    ui,
-                    &export,
-                    &[
-                        ("SVG vector", "Ctrl+E"),
-                        ("PNG image  2×", "Ctrl+Shift+E"),
-                        ("PDF document", ""),
-                        ("Mermaid (.mmd)", ""),
-                        ("Copy SVG", ""),
-                        ("Copy PNG", ""),
-                        ("Copy Mermaid", ""),
-                    ],
-                ) {
-                    match i {
-                        0 => self.export(ctx, ExportFormat::Svg),
-                        1 => self.export(ctx, ExportFormat::Png),
-                        2 => self.export(ctx, ExportFormat::Pdf),
-                        3 => self.export(ctx, ExportFormat::Mermaid),
-                        4 => self.copy_svg(ctx),
-                        5 => self.copy_png(ctx),
-                        _ => self.copy_mermaid(ctx),
-                    }
-                }
-                if header_button(
-                    ui,
-                    area(b, w - 76., 4., 34., 33.),
-                    Some(Icon::Help),
-                    "",
-                    "Keyboard shortcuts   F1",
-                    false,
-                    true,
-                )
-                .clicked()
-                {
-                    self.help = true
-                }
-                if header_button(
-                    ui,
-                    area(b, w - 40., 4., 34., 33.),
-                    Some(if self.collapsed { Icon::Down } else { Icon::Up }),
-                    "",
-                    "Toggle ribbon   Ctrl+F1",
-                    false,
+                    area(b, w - 38., 1., 28., 28.),
+                    if self.collapsed { Icon::Down } else { Icon::Up },
+                    "Collapse the Ribbon   Ctrl+F1",
                     true,
                 )
                 .clicked()
                 {
                     self.collapsed = !self.collapsed
                 }
+                if self.collapsed {
+                    ui.painter().hline(
+                        b.x_range(),
+                        b.bottom() - 0.5,
+                        Stroke::new(1_f32, rgb(BORDER)),
+                    );
+                }
             });
         if self.collapsed {
             return;
         }
+        // Row 3: Floating White Rounded Fluent Ribbon Card over #F3F2F1 chrome
         TopBottomPanel::top("ribbon")
-            .exact_height(86.)
-            .frame(Frame::new().fill(Color32::WHITE))
+            .exact_height(92.)
+            .frame(Frame::new().fill(rgb(CHROME)))
             .show(ctx, |ui| {
-                let mut bar = Strip {
-                    r: ui.max_rect(),
-                    x: 10.,
-                };
+                let outer = ui.max_rect();
+                let card = Rect::from_min_max(outer.min + vec2(8., 2.), outer.max - vec2(8., 6.));
+                // Subtle Fluent card elevation shadow + white rounded card
+                ui.painter().rect_filled(
+                    card.translate(vec2(0., 1.5)),
+                    6.,
+                    Color32::from_black_alpha(12),
+                );
+                ui.painter().rect(
+                    card,
+                    6.,
+                    Color32::WHITE,
+                    Stroke::new(1_f32, rgb(BORDER_SUBTLE)),
+                    StrokeKind::Inside,
+                );
+                let mut bar = Strip { r: card, x: 10. };
                 match self.tab {
                     Tab::Home => self.home(ui, &mut bar),
                     Tab::Insert => self.insert_tab(ui, &mut bar),
@@ -421,9 +506,9 @@ impl Editor {
                     Tab::View => self.view(ui, &mut bar),
                 }
                 ui.painter().hline(
-                    bar.r.x_range(),
-                    bar.r.bottom() - 0.5,
-                    Stroke::new(1_f32, rgb(0xc3cbd7)),
+                    outer.x_range(),
+                    outer.bottom() - 0.5,
+                    Stroke::new(1_f32, rgb(BORDER)),
                 );
             });
     }
@@ -582,7 +667,10 @@ impl Editor {
         {
             self.edit_label(self.selected[0])
         }
-        let tw = if wide { 260. } else { 222. };
+        if bar.launcher(ui, b, "Format Text   F3") {
+            self.format_open = true;
+        }
+        let tw = if wide { 260. } else { 200. };
         let b = bar.group(ui, tw, "Tools");
         let mut x = 0.;
         for (k, t, label, tip, frac) in [
@@ -620,10 +708,18 @@ impl Editor {
             x += w;
         }
         let count = if wide { 8 } else { 6 };
-        let sw = if wide { 38. } else { 31. };
-        let b = bar.group(ui, count as f32 * sw, "Shape Styles");
+        let sw = if wide { 38. } else { 30. };
+        let b = bar.group(ui, count as f32 * sw + 8., "Shape Styles");
+        // Subtle recessed Visio Quick Styles gallery well
+        ui.painter().rect(
+            area(b, 0., 2., count as f32 * sw + 8., 52.),
+            4.,
+            rgb(SOFT),
+            Stroke::new(1_f32, rgb(BORDER_SUBTLE)),
+            StrokeKind::Inside,
+        );
         for (i, &idx) in [0, 1, 2, 5, 6, 4, 7, 3].iter().take(count).enumerate() {
-            let r = area(b, sw * i as f32, 4., sw, 48.);
+            let r = area(b, 4. + sw * i as f32, 4., sw, 48.);
             let (fill, stroke) = COLORS[idx];
             let selected = node.as_ref().map_or(idx == self.color, |n| n.fill == fill);
             let res = hit(
@@ -639,8 +735,8 @@ impl Editor {
                 p.rect(
                     r,
                     3.,
-                    rgb(WASH),
-                    Stroke::new(1_f32, rgb(0x8db1dd)),
+                    rgb(if selected { WASH_ACTIVE } else { WASH }),
+                    Stroke::new(1_f32, rgb(ACC)),
                     StrokeKind::Inside,
                 );
             }
@@ -656,7 +752,7 @@ impl Editor {
                 tile.center(),
                 Align2::CENTER_CENTER,
                 "Aa",
-                font(13., true),
+                font(12.5, true),
                 rgb(INK),
             );
             if res.clicked() {
@@ -668,10 +764,14 @@ impl Editor {
                 })
             }
         }
-        let b = bar.group(ui, 138., "Arrange");
+        if bar.launcher(ui, b, "Format Shape   F3") {
+            self.format_open = true;
+        }
+        let aw = if wide { 138. } else { 128. };
+        let b = bar.group(ui, aw, "Arrange");
         let align = command(
             ui,
-            area(b, 0., 0., 52., 56.),
+            area(b, 0., 0., 50., 56.),
             Icon::Align,
             "Align",
             "Align selected shapes",
@@ -700,7 +800,7 @@ impl Editor {
         ] {
             if command(
                 ui,
-                area(b, 53., if front { 0. } else { 29. }, 85., 27.),
+                area(b, 51., if front { 0. } else { 29. }, aw - 51., 27.),
                 k,
                 label,
                 label,
@@ -718,10 +818,13 @@ impl Editor {
                 self.commit()
             }
         }
-        let b = bar.group(ui, if wide { 116. } else { 59. }, "Editing");
+        if bar.launcher(ui, b, "Size & Position   F3") {
+            self.format_open = true;
+        }
+        let b = bar.group(ui, if wide { 116. } else { 56. }, "Editing");
         if command(
             ui,
-            area(b, 0., 0., 59., 56.),
+            area(b, 0., 0., if wide { 59. } else { 56. }, 56.),
             Icon::Layers,
             "Format",
             "Format pane   F3",

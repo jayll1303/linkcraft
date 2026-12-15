@@ -76,36 +76,45 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 #[test]
 fn ribbon_commands_work_at_minimum_size() {
     let mut w = Window::new(940., 620.);
-    w.click(pos2(413., 20.));
+    // Insert tab (Row 2: y=36..66, Insert x=130..192)
+    w.click(pos2(161., 51.));
     assert_eq!(w.e.tab, Tab::Insert);
-    w.click(pos2(45., 77.));
+    // New page button inside floating ribbon card (y=72..128)
+    w.click(pos2(52., 100.));
     assert_eq!(w.e.book.pages.len(), 2);
     assert!(w.e.sheet().nodes.is_empty());
-    w.click(pos2(453., 77.));
+    // Decision shape in Insert Shape group
+    w.click(pos2(460., 100.));
     assert_eq!(w.e.sheet().nodes[0].kind, Kind::Decision);
-    w.click(pos2(483., 20.));
+    // Design tab (x=194..256)
+    w.click(pos2(225., 51.));
     assert_eq!(w.e.tab, Tab::Design);
-    w.click(pos2(198., 76.));
+    // Orchid palette (i=2)
+    w.click(pos2(205., 100.));
     assert_eq!(w.e.sheet().nodes[0].fill, COLORS[2].0);
-    w.click(pos2(562., 20.));
+    // View tab (x=258..320)
+    w.click(pos2(289., 51.));
     assert_eq!(w.e.tab, Tab::View);
-    w.click(pos2(24., 16. + 41.));
+    // Grid checkbox in Show group
+    w.click(pos2(30., 85.));
     assert!(!w.e.grid);
-    w.click(pos2(339., 20.));
+    // Home tab (x=66..128)
+    w.click(pos2(97., 51.));
     assert_eq!(w.e.tab, Tab::Home);
-    w.click(pos2(910., 77.));
+    // Format button in Editing group (x=858..914 at 940px)
+    w.click(pos2(886., 100.));
     assert!(w.e.format_open);
     w.key(Key::F3, false);
     assert!(!w.e.format_open);
     w.key(Key::F1, true);
     assert!(w.e.collapsed);
-    w.click(pos2(339., 20.));
+    w.click(pos2(97., 51.));
     assert!(!w.e.collapsed);
 }
 #[test]
 fn fast_stencil_drag_autoconnect_and_undo() {
     let mut w = Window::new(1310., 752.);
-    let start = pos2(61., 323.);
+    let start = pos2(61., 360.);
     let end = w.e.screen(pos2(95., 230.));
     w.frame(vec![
         Event::PointerMoved(start),
@@ -194,11 +203,14 @@ fn connect_move_and_switch_tools_with_keyboard() {
 #[test]
 fn new_document_drag_and_edit_next_shape_with_one_click() {
     let mut w = Window::new(1310., 752.);
-    w.click(pos2(272., 22.));
+    // File tab (x=10..62, y=36..66)
+    w.click(pos2(36., 51.));
     assert!(w.ctx.memory(|m| m.any_popup_open()));
-    w.click(pos2(292., 62.));
+    // "New diagram" first menu item below File tab
+    w.click(pos2(60., 84.));
     assert!(w.e.sheet().nodes.is_empty());
-    let shape = pos2(36., 250.);
+    // Quick Shapes Process tile
+    let shape = pos2(36., 270.);
     let target = w.e.screen(pos2(180., 230.));
     w.frame(vec![Event::PointerMoved(shape), button(shape, true)]);
     w.frame(vec![Event::PointerMoved(target)]);
@@ -219,31 +231,39 @@ fn change_color_and_font_then_fit_page() {
     let mut w = Window::new(1310., 752.);
     let at = w.e.screen(w.e.sheet().nodes[0].rect.center());
     w.click(at);
-    w.click(pos2(242., 63.));
+    // Font A+ button (x=239..268, y=73..99)
+    w.click(pos2(253., 86.));
     assert_eq!(w.e.sheet().nodes[0].size, 17.);
-    w.click(pos2(726., 74.));
+    // Green shape style swatch (i=4 -> x=720..758, y=76..124)
+    w.click(pos2(739., 100.));
     assert_eq!(w.e.sheet().nodes[0].fill, COLORS[6].0);
     let initial = w.e.zoom;
-    w.click(pos2(1196., 735.));
+    // Zoom in button in bottom Status Bar (y=726..752)
+    w.click(pos2(1197., 739.));
     assert!(w.e.zoom > initial);
-    w.click(pos2(1282., 735.));
+    // Fit page button in bottom Status Bar (y=726..752)
+    w.click(pos2(1283., 739.));
     assert_eq!(w.e.zoom, initial);
 }
 
 #[test]
 fn search_and_switch_pages_without_losing_edits() {
     let mut w = Window::new(1310., 752.);
-    w.click(pos2(91., 187.));
+    // Shapes pane search input (x=10..226, y=200..230)
+    w.click(pos2(100., 215.));
     w.frame(vec![Event::Text("diamond".into())]);
     assert_eq!(w.e.search, "diamond");
     w.frame(vec![]);
-    w.click(pos2(54., 265.));
+    // First search result (Decision)
+    w.click(pos2(60., 305.));
     assert_eq!(w.e.sheet().nodes.len(), 8);
     assert_eq!(w.e.sheet().nodes.last().unwrap().kind, Kind::Decision);
-    w.click(pos2(26., 732.));
+    // Insert Page (+) button in Page Tabs bar (y=698..726) right after "Page 1" tab
+    w.click(pos2(84., 712.));
     assert_eq!(w.e.book.pages.len(), 2);
     assert!(w.e.sheet().nodes.is_empty());
-    w.click(pos2(75., 732.));
+    // Switch back to Page 1 tab
+    w.click(pos2(36., 712.));
     assert_eq!(w.e.book.active, 0);
     assert_eq!(w.e.sheet().nodes.len(), 8);
 }

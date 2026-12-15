@@ -1,9 +1,16 @@
 use super::*;
-pub const ACC: u32 = 0x20559b;
-pub const WASH: u32 = 0xe4effc;
-pub const BORDER: u32 = 0xdde2ed;
-pub const MUTED: u32 = 0x5b6980;
-pub const SOFT: u32 = 0xf4f6fa;
+pub const ACC: u32 = 0x185abd;
+pub const VISIO_BLUE: u32 = 0x3955a3;
+pub const VISIO_GREEN: u32 = 0x107c10;
+pub const WASH: u32 = 0xe8f1fb;
+pub const WASH_ACTIVE: u32 = 0xcfe4fa;
+pub const CHROME: u32 = 0xf3f2f1;
+pub const CHROME_HOVER: u32 = 0xe1dfdd;
+pub const CANVAS_BG: u32 = 0xe6e6e6;
+pub const BORDER: u32 = 0xd2d0ce;
+pub const BORDER_SUBTLE: u32 = 0xe1dfdd;
+pub const MUTED: u32 = 0x605e5c;
+pub const SOFT: u32 = 0xfaf9f8;
 pub const WHITE: u32 = 0xffffff;
 pub fn font(size: f32, bold: bool) -> FontId {
     FontId::new(
@@ -37,25 +44,25 @@ pub fn setup(ctx: &Context) {
     ctx.set_fonts(defs);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = vec2(6., 6.);
-        s.spacing.button_padding = vec2(10., 6.);
-        s.spacing.interact_size.y = 28.;
+        s.spacing.button_padding = vec2(9., 5.);
+        s.spacing.interact_size.y = 26.;
         s.visuals.override_text_color = Some(rgb(INK));
-        s.visuals.panel_fill = Color32::WHITE;
+        s.visuals.panel_fill = rgb(CHROME);
         s.visuals.window_fill = Color32::WHITE;
-        s.visuals.extreme_bg_color = rgb(SOFT);
-        s.visuals.selection.bg_fill = rgb(0xbfdbff);
+        s.visuals.extreme_bg_color = Color32::WHITE;
+        s.visuals.selection.bg_fill = rgb(WASH_ACTIVE);
         s.visuals.selection.stroke.color = rgb(ACC);
-        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, rgb(BORDER));
+        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, rgb(BORDER_SUBTLE));
         s.visuals.widgets.inactive.bg_fill = rgb(SOFT);
         s.visuals.widgets.inactive.weak_bg_fill = rgb(SOFT);
         s.visuals.widgets.hovered.weak_bg_fill = rgb(WASH);
         s.visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, rgb(ACC));
         s.visuals.widgets.active.bg_stroke = Stroke::new(1_f32, rgb(ACC));
         for (key, size) in [
-            (TextStyle::Body, 14.),
-            (TextStyle::Button, 14.),
-            (TextStyle::Small, 12.),
-            (TextStyle::Heading, 18.),
+            (TextStyle::Body, 13.5),
+            (TextStyle::Button, 13.5),
+            (TextStyle::Small, 11.5),
+            (TextStyle::Heading, 17.),
         ] {
             s.text_styles.insert(key, font(size, false));
         }
@@ -152,6 +159,7 @@ pub enum Icon {
     Search,
     Up,
     Down,
+    CollapseLeft,
 }
 pub fn icon(p: &Painter, at: Pos2, k: Icon, c: Color32) {
     let pt = |x: f32, y: f32| at + vec2(x, y);
@@ -182,6 +190,10 @@ pub fn icon(p: &Painter, at: Pos2, k: Icon, c: Color32) {
         Icon::Up | Icon::Down => {
             let d = if k == Icon::Up { 1. } else { -1. };
             line(&[(-5., 2. * d), (0., -3. * d), (5., 2. * d)]);
+        }
+        Icon::CollapseLeft => {
+            line(&[(1., -4.5), (-3.5, 0.), (1., 4.5)]);
+            line(&[(5.5, -4.5), (1., 0.), (5.5, 4.5)]);
         }
         Icon::Paste => {
             rect(-7., -7., 12., 14., 1.5);
@@ -415,33 +427,31 @@ pub fn action(ui: &mut Ui, k: Icon, label: &str, tip: &str, active: bool, enable
     res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, tip));
     let hover = res.hovered() && enabled;
     let bg = if primary {
-        if hover {
-            0x163c76
-        } else {
-            ACC
-        }
+        Some(rgb(if hover { 0x104599 } else { ACC }))
     } else if active {
-        WASH
+        Some(rgb(WASH_ACTIVE))
     } else if hover {
-        0xebeff7
+        Some(rgb(CHROME_HOVER))
     } else {
-        WHITE
+        None
     };
     let ink = if !enabled {
-        0xbac1d0
+        0xa19f9d
     } else if primary {
         WHITE
     } else if k == Icon::Trash {
-        0xc94452
+        0xc42b1c
     } else if active {
         ACC
     } else {
-        0x39475e
+        0x323130
     };
     let p = ui.painter();
-    p.rect_filled(rect, 7., rgb(bg));
+    if let Some(fill) = bg {
+        p.rect_filled(rect, 4., fill);
+    }
     if res.has_focus() {
-        p.rect_stroke(rect, 7., Stroke::new(1_f32, rgb(ACC)), StrokeKind::Outside);
+        p.rect_stroke(rect, 4., Stroke::new(1_f32, rgb(ACC)), StrokeKind::Outside);
     }
     icon(
         p,
@@ -466,11 +476,6 @@ pub fn action(ui: &mut Ui, k: Icon, label: &str, tip: &str, active: bool, enable
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
     }
     res.on_hover_text(tip).clicked() && enabled
-}
-pub fn rule(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(9., 22.), Sense::hover());
-    ui.painter()
-        .vline(r.center().x, r.y_range(), Stroke::new(1_f32, rgb(BORDER)));
 }
 // egui counts nearby clicks in time across widgets, even across distant shapes.
 pub fn repeated_click(response: &Response, target: eg::Id) -> bool {
