@@ -121,6 +121,11 @@ jobs:
           EOF
           dpkg-deb --build --root-owner-group "${DEB}" "dist/linkcraft-${VERSION}-linux-x86_64.deb"
 
+      - name: Package MCP bundle (.mcpb)
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: packaging/mcpb.sh target/release/linkcraft linux-x86_64 linux "${VERSION}" dist
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -152,6 +157,12 @@ jobs:
           Copy-Item target\release\linkcraft.exe stage-win\linkcraft.exe
           Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE stage-win\
           Compress-Archive -Path stage-win\* -DestinationPath "dist\linkcraft-$env:VERSION-windows-x64-portable.zip" -Force
+
+      - name: Package MCP bundle (.mcpb)
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: packaging/mcpb.sh target/release/linkcraft.exe windows-x64 win32 "${VERSION}" dist
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -252,6 +263,11 @@ jobs:
             -format UDZO \
             "dist/LinkCraft-${VERSION}-macos-${ARCH}.dmg"
 
+      - name: Package MCP bundle (.mcpb)
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: packaging/mcpb.sh "target/${{ matrix.target }}/release/linkcraft" "macos-${{ matrix.arch }}" darwin "${VERSION}" dist
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -265,11 +281,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate MCP Registry server.json
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          packaging/server-json.sh "${VERSION}" release-assets > server.json.tmp
+          mv server.json.tmp release-assets/server.json
+          cat release-assets/server.json
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets

@@ -4,5 +4,6 @@ pub mod layout;
 pub mod mcp;
 pub mod mermaid;
 pub mod model;
+pub mod sandbox;
 pub mod templates;
 pub mod vsdx;

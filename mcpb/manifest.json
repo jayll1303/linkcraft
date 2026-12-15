@@ -1,0 +1,57 @@
+{
+  "manifest_version": "0.3",
+  "name": "linkcraft",
+  "display_name": "LinkCraft",
+  "version": "0.3.0",
+  "description": "Create, lay out, validate and export .drawio / Mermaid / Visio diagrams from your AI agent.",
+  "long_description": "LinkCraft is a native diagram editor with a built-in MCP server. Agents can turn Mermaid flowcharts into laid-out .drawio files (from_mermaid), check them for overlaps (validate_diagram), edit shapes and connectors, and export SVG, PNG, PDF or Mermaid. File access is confined to the workspace folder you pick.",
+  "author": {
+    "name": "jayll1303",
+    "url": "https://github.com/jayll1303"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jayll1303/linkcraft"
+  },
+  "homepage": "https://github.com/jayll1303/linkcraft",
+  "documentation": "https://github.com/jayll1303/linkcraft/blob/main/docs/mcp-install.md",
+  "support": "https://github.com/jayll1303/linkcraft/issues",
+  "icon": "icon.png",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["diagram", "drawio", "mermaid", "flowchart", "visio", "architecture"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/linkcraft",
+    "mcp_config": {
+      "command": "${__dirname}/server/linkcraft",
+      "args": ["mcp", "--root", "${user_config.workspace}"],
+      "env": {}
+    }
+  },
+  "user_config": {
+    "workspace": {
+      "type": "directory",
+      "title": "Workspace folder",
+      "description": "LinkCraft may only read and write diagram files inside this folder.",
+      "required": true,
+      "default": "${DOCUMENTS}"
+    }
+  },
+  "tools": [
+    {"name": "from_mermaid", "description": "Turn Mermaid flowchart text into a laid-out .drawio file"},
+    {"name": "validate_diagram", "description": "Report overlapping shapes, isolated nodes and empty labels"},
+    {"name": "auto_layout", "description": "Apply hierarchical top-down or left-right layout"},
+    {"name": "inspect_diagram", "description": "Read pages, shapes and connectors as JSON"},
+    {"name": "create_diagram", "description": "Create a .drawio file from explicit nodes and links"},
+    {"name": "add_nodes", "description": "Add shapes to an existing diagram"},
+    {"name": "add_links", "description": "Connect existing shapes"},
+    {"name": "update_node", "description": "Change a shape's text, kind, size, position or parent"},
+    {"name": "group_nodes", "description": "Wrap shapes in a container"},
+    {"name": "delete_items", "description": "Remove shapes or connectors"},
+    {"name": "export_diagram", "description": "Export to SVG, PNG, PDF, Mermaid or .drawio"},
+    {"name": "to_mermaid", "description": "Serialize a diagram page as Mermaid"}
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"]
+  }
+}
