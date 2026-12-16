@@ -3,7 +3,7 @@
   "name": "io.github.jayll1303/linkcraft",
   "title": "LinkCraft",
   "description": "Create, lay out, validate and export .drawio, Mermaid and Visio diagrams.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "websiteUrl": "https://github.com/jayll1303/linkcraft",
   "repository": {
     "url": "https://github.com/jayll1303/linkcraft",
@@ -12,29 +12,29 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.3.0/linkcraft-linux-x86_64.mcpb",
-      "version": "0.3.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.4.0/linkcraft-linux-x86_64.mcpb",
+      "version": "0.4.0",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": { "type": "stdio" }
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.3.0/linkcraft-macos-aarch64.mcpb",
-      "version": "0.3.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.4.0/linkcraft-macos-aarch64.mcpb",
+      "version": "0.4.0",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": { "type": "stdio" }
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.3.0/linkcraft-macos-x86_64.mcpb",
-      "version": "0.3.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.4.0/linkcraft-macos-x86_64.mcpb",
+      "version": "0.4.0",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": { "type": "stdio" }
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.3.0/linkcraft-windows-x64.mcpb",
-      "version": "0.3.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.4.0/linkcraft-windows-x64.mcpb",
+      "version": "0.4.0",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": { "type": "stdio" }
     }

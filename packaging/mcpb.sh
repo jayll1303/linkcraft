@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build one platform's MCP bundle: packaging/mcpb.sh <binary> <asset-suffix> <darwin|win32|linux> <version> <out-dir>
-# e.g. packaging/mcpb.sh target/release/linkcraft linux-x86_64 linux 0.3.0 dist
+# e.g. packaging/mcpb.sh target/release/linkcraft linux-x86_64 linux 0.4.0 dist
 set -euo pipefail
 BIN="$1"; SUFFIX="$2"; PLATFORM="$3"; VERSION="$4"; OUT="$5"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

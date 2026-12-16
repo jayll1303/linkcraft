@@ -1,6 +1,6 @@
 [package]
 name = "linkcraft"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Lightweight native Rust .drawio-first diagram editor with 2-way Mermaid, Auto-Layout, and AI/MCP Live Reload"
 license = "MIT OR Apache-2.0"
