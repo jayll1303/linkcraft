@@ -70,9 +70,9 @@ args = ["mcp", "--root", "/path/to/project"]
 
 Claude Desktop users can instead double-click the `linkcraft-<os>-<arch>.mcpb` bundle attached to each release. Then ask, for example: *"Draw this repo's architecture with `from_mermaid` into `docs/architecture.drawio`, then run `validate_diagram` and fix any overlaps."* More clients, the sandbox rules and registry details: [docs/mcp-install.md](docs/mcp-install.md).
 
-<!-- Demo GIF placeholder: record docs/screenshots/ai-demo.gif and uncomment.
-<p align="center"><img src="docs/screenshots/ai-demo.gif" alt="An agent drawing a diagram with LinkCraft MCP" width="900"></p>
--->
+<p align="center">
+  <img src="docs/screenshots/ai-demo.gif" alt="MCP tool calls draw, extend, group and validate a checkout diagram while the open LinkCraft editor live-reloads each change" width="900">
+</p>
 
 ## Review diagrams in pull requests
 

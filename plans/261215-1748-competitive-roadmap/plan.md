@@ -23,11 +23,11 @@ bằng một dòng. Không đua tính năng Visio (ghi `.vsdx`, stencil, in ấn
 
 | # | Phase | Status | Branch | Depends on | File |
 |---|-------|--------|--------|------------|------|
-| 1 | Giữ layout khi round-trip Mermaid | PR #8 mở, cần push bản rebase | `feat/mermaid-layout-roundtrip` | — | [phase-01](phase-01-mermaid-layout-roundtrip.md) |
-| 2 | Proptest round-trip + cargo-fuzz parser | pending | `test/roundtrip-fuzz` | 1 merged | [phase-02](phase-02-roundtrip-and-fuzz-tests.md) |
-| 3 | `linkcraft diff` + GitHub Action render PR | pending | `feat/diagram-diff-ci` | 1 merged | [phase-03](phase-03-diagram-diff-and-ci.md) |
-| 4 | Phân phối: cài MCP 1 dòng, `.mcpb`, registry | pending | `feat/mcp-distribution` | — | [phase-04](phase-04-mcp-distribution.md) |
-| 5 | Mermaid `erDiagram` + `classDiagram` | pending | `feat/mermaid-er-class` | 1 merged; tốt nhất sau 2 | [phase-05](phase-05-mermaid-er-class.md) |
+| 1 | Giữ layout khi round-trip Mermaid | done, merged ([#8](https://github.com/jayll1303/linkcraft/pull/8)) | `feat/mermaid-layout-roundtrip` | — | [phase-01](phase-01-mermaid-layout-roundtrip.md) |
+| 2 | Proptest round-trip + cargo-fuzz parser | done, merged ([#11](https://github.com/jayll1303/linkcraft/pull/11)) | `test/roundtrip-fuzz` | 1 merged | [phase-02](phase-02-roundtrip-and-fuzz-tests.md) |
+| 3 | `linkcraft diff` + GitHub Action render PR | done, merged ([#12](https://github.com/jayll1303/linkcraft/pull/12)) | `feat/diagram-diff-ci` | 1 merged | [phase-03](phase-03-diagram-diff-and-ci.md) |
+| 4 | Phân phối: cài MCP 1 dòng, `.mcpb`, registry | done, merged ([#9](https://github.com/jayll1303/linkcraft/pull/9)) | `feat/mcp-distribution` | — | [phase-04](phase-04-mcp-distribution.md) |
+| 5 | Mermaid `erDiagram` + `classDiagram` | done, merged ([#13](https://github.com/jayll1303/linkcraft/pull/13)) | `feat/mermaid-er-class` | 1 merged; tốt nhất sau 2 | [phase-05](phase-05-mermaid-er-class.md) |
 
 ## Thứ tự chạy trên cloud
 
@@ -64,5 +64,4 @@ Phase 4 không phụ thuộc code của phase 1, có thể chạy ngay từ đ�
 ## Việc chỉ bạn làm được (không giao cho cloud)
 
 - Publish lên MCP registry (`mcp-publisher login github` cần tài khoản của bạn).
-- Quay GIF demo, đăng Show HN / r/rust.
-- Merge các PR.
+- Đăng Show HN / r/rust.
