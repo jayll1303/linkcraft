@@ -11,7 +11,7 @@
 - Nút Import và live sync trong `src/ui.rs` truyền trang hiện tại làm prior. MCP `from_mermaid` dùng file đích đang có làm prior, trừ khi truyền `direction`.
 - 7 test mới trong `src/mermaid.rs`. Trước khi rebase đã qua fmt, clippy và 49 test.
 
-## Chưa xong (đang nằm ở máy local, chưa commit)
+## Phần bổ sung (đã xong, merge cùng PR #8)
 
 1. `src/ui.rs`: `load_path(p, prior: Option<&Sheet>)`. `open` truyền `None`, còn `reload_from_disk` truyền `Some(self.sheet())`, để file-watch reload `.mmd` (AI sửa file trên đĩa) không làm mất layout.
 2. `src/ui/interactions.rs`: test `mermaid_reload_from_disk_keeps_arranged_nodes`.

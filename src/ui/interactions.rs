@@ -1,5 +1,7 @@
 use super::*;
 
+mod agent_demo;
+
 #[test]
 fn search_includes_flowchart_aliases() {
     assert_eq!(panels::matching_shapes("diamond"), [Kind::Decision]);
@@ -30,6 +32,9 @@ impl Window {
         win
     }
     fn frame(&mut self, events: Vec<Event>) {
+        assert!(!self.run(events).shapes.is_empty());
+    }
+    fn run(&mut self, events: Vec<Event>) -> FullOutput {
         self.time += 0.05;
         let raw = RawInput {
             time: Some(self.time),
@@ -37,11 +42,10 @@ impl Window {
             events,
             ..Default::default()
         };
-        let out = self.ctx.run(raw, |ctx| {
+        self.ctx.run(raw, |ctx| {
             self.e.shortcuts(ctx);
             self.e.panels(ctx);
-        });
-        assert!(!out.shapes.is_empty());
+        })
     }
     fn click(&mut self, p: Pos2) {
         self.frame(vec![Event::PointerMoved(p), button(p, true)]);
