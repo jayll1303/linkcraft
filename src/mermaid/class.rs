@@ -6,7 +6,10 @@
 //! in [`Link::heads`] and whose multiplicities (`"1" --> "*"`) are kept in
 //! [`Link::end_labels`]. `namespace` blocks become containers.
 
-use super::{assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction};
+use super::{
+    assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction,
+    source_map::{reference_kind, SourceMap, StmtKind},
+};
 use crate::{
     layout::Direction,
     model::{Head, Id, Kind, Link, Node, Sheet},
@@ -29,7 +32,7 @@ const RESERVED: &[&str] = &[
     "end",
 ];
 
-fn is_valid_key(k: &str) -> bool {
+pub(super) fn is_valid_key(k: &str) -> bool {
     let mut chars = k.chars();
     chars
         .next()
@@ -49,8 +52,12 @@ impl Classes {
     fn upsert(&mut self, sheet: &mut Sheet, expr: &str, parent: Option<Id>) -> Option<Id> {
         let (key, title) = parse_class_name(expr)?;
         if let Some(&id) = self.by_key.get(&key) {
-            if let (Some(t), Some(n)) = (title, sheet.nodes.iter_mut().find(|n| n.id == id)) {
-                n.text = t;
+            if let Some(n) = sheet.nodes.iter_mut().find(|n| n.id == id) {
+                if let Some(t) = title {
+                    n.text = t;
+                }
+                // A relation may name the class before its namespace declares it.
+                n.parent = n.parent.or(parent);
             }
             return Some(id);
         }
@@ -87,7 +94,7 @@ fn valid_name(s: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
-pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
+pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
     let mut sheet = Sheet::blank("Mermaid Diagram");
     let mut dir = Direction::TopDown;
     let mut classes = Classes::default();
@@ -97,21 +104,36 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
     for line in content_lines(source) {
         let line = line.trim_end_matches(';').trim();
         let lower = line.to_ascii_lowercase();
-        if line.is_empty() || lower.starts_with("classdiagram") {
+        let parent = namespaces.last().copied();
+        if line.is_empty() {
+            continue;
+        }
+        if lower.starts_with("classdiagram") {
+            map.push(line, parent, StmtKind::Header);
             continue;
         }
         if let Some(id) = open {
-            if line == "}" {
+            let kind = if line == "}" {
                 open = None;
-            } else if is_annotation(line) {
-                classes.annotations.entry(id).or_default().push(line.into());
+                StmtKind::Close(id)
             } else {
-                classes.members.entry(id).or_default().push(line.into());
-            }
+                let list = if is_annotation(line) {
+                    &mut classes.annotations
+                } else {
+                    &mut classes.members
+                };
+                list.entry(id).or_default().push(line.into());
+                StmtKind::Member {
+                    node: id,
+                    text: map.span(line),
+                }
+            };
+            map.push(line, parent, kind);
             continue;
         }
         if let Some(d) = parse_direction(line) {
             dir = d;
+            map.push(line, parent, StmtKind::Direction);
             continue;
         }
         if [
@@ -128,10 +150,13 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
         .any(|p| lower.starts_with(p))
             || lower == "note"
         {
+            let kind = reference_kind(map, line).unwrap_or(StmtKind::Other);
+            map.push(line, parent, kind);
             continue;
         }
         if line == "}" {
-            namespaces.pop();
+            let kind = namespaces.pop().map_or(StmtKind::Other, StmtKind::Close);
+            map.push(line, parent, kind);
             continue;
         }
         if lower.starts_with("namespace ") {
@@ -142,13 +167,16 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
                 ns.text = name.to_string();
                 ns.bold = true;
                 ns.key = name.to_string();
-                ns.parent = namespaces.last().copied();
+                ns.parent = parent;
                 sheet.nodes.push(ns);
                 namespaces.push(id);
+                let mention = map.mention(id, line, name, None, None);
+                map.push(line, parent, StmtKind::Open(mention));
+            } else {
+                map.push(line, parent, StmtKind::Other);
             }
             continue;
         }
-        let parent = namespaces.last().copied();
         if lower.starts_with("class ") {
             let rest = line[6..].trim();
             let (decl, block) = match rest.strip_suffix('{') {
@@ -160,6 +188,10 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
                 },
             };
             let id = classes.upsert(&mut sheet, decl, parent);
+            match id {
+                Some(id) => map.push_decl(line, parent, id, decl, block),
+                None => map.push(line, parent, StmtKind::Other),
+            }
             if block {
                 open = id;
             }
@@ -173,15 +205,21 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
                     .entry(id)
                     .or_default()
                     .push(line[..end].to_string());
+                let text = map.span(&line[..end]);
+                map.push(line, parent, StmtKind::Member { node: id, text });
+            } else {
+                map.push(line, parent, StmtKind::Other);
             }
             continue;
         }
         if let Some(rel) = parse_relation(line) {
-            let a = classes.upsert(&mut sheet, &rel.from, parent);
-            let b = classes.upsert(&mut sheet, &rel.to, parent);
+            let a = classes.upsert(&mut sheet, rel.from, parent);
+            let b = classes.upsert(&mut sheet, rel.to, parent);
             if let (Some(a), Some(b)) = (a, b) {
+                let mut id = None;
                 if a != b {
                     let mut link = Link::new(sheet.next(), a, b);
+                    id = Some(link.id);
                     link.text = rel.label;
                     link.dashed = rel.dashed;
                     link.start_arrow = rel.arrows[0];
@@ -190,6 +228,16 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
                     link.end_labels = rel.ends;
                     sheet.links.push(link);
                 }
+                map.push_relation(
+                    line,
+                    parent,
+                    [(a, rel.from), (b, rel.to)],
+                    rel.op,
+                    rel.raw_label,
+                    id,
+                );
+            } else {
+                map.push(line, parent, StmtKind::Other);
             }
             continue;
         }
@@ -197,21 +245,24 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
             // `Animal : +int age`
             if let Some(id) = classes.upsert(&mut sheet, name.trim(), parent) {
                 let member = member.trim();
-                if !member.is_empty() {
+                if member.is_empty() {
+                    map.push_decl(line, parent, id, name.trim(), false);
+                } else {
                     classes.members.entry(id).or_default().push(member.into());
+                    let text = map.span(member);
+                    map.push(line, parent, StmtKind::Member { node: id, text });
                 }
+            } else {
+                map.push(line, parent, StmtKind::Other);
             }
             continue;
         }
-        classes.upsert(&mut sheet, line, parent);
+        match classes.upsert(&mut sheet, line, parent) {
+            Some(id) => map.push_decl(line, parent, id, line, false),
+            None => map.push(line, parent, StmtKind::Other),
+        }
     }
 
-    if sheet.nodes.iter().all(|n| n.kind == Kind::Container) {
-        return Err(
-            "No Mermaid classDiagram classes found. Example:\nclassDiagram\n  Animal <|-- Duck"
-                .into(),
-        );
-    }
     for n in sheet.nodes.iter_mut().filter(|n| n.kind == Kind::Class) {
         if let Some(notes) = classes.annotations.remove(&n.id) {
             n.text = format!("{}\n{}", notes.join("\n"), n.text);
@@ -219,7 +270,8 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
         let members = classes.members.remove(&n.id).unwrap_or_default();
         class_box(n, &members);
     }
-    Ok((sheet, dir))
+    sheet.ensure_parent_order();
+    (sheet, dir)
 }
 
 fn is_annotation(line: &str) -> bool {
@@ -230,9 +282,12 @@ fn is_annotation_prefix(line: &str) -> bool {
     line.starts_with("<<") && line.contains(">>") && !line.ends_with(">>")
 }
 
-struct Relation {
-    from: String,
-    to: String,
+struct Relation<'a> {
+    from: &'a str,
+    to: &'a str,
+    /// Everything between the two names: multiplicities and operator.
+    op: &'a str,
+    raw_label: Option<&'a str>,
     heads: [Head; 2],
     arrows: [bool; 2],
     dashed: bool,
@@ -241,7 +296,7 @@ struct Relation {
 }
 
 /// `A "1" <|-- "*" B : label`, every part but the two names optional.
-fn parse_relation(line: &str) -> Option<Relation> {
+fn parse_relation(line: &str) -> Option<Relation<'_>> {
     let (left, label) = split_outside_quotes(line, ':');
     let bytes = left.as_bytes();
     let mut quoted = false;
@@ -303,8 +358,10 @@ fn parse_relation(line: &str) -> Option<Relation> {
         return None;
     }
     Some(Relation {
-        from: from.into(),
-        to: to.into(),
+        from,
+        to,
+        op: left[from.len()..left.len() - to.len()].trim(),
+        raw_label: label,
         heads,
         arrows,
         dashed,
@@ -408,45 +465,60 @@ pub(super) fn encode(
         if l.from == l.to || !written.contains(&l.from) || !written.contains(&l.to) {
             continue;
         }
-        let start = match l.heads[0] {
-            Head::Triangle => "<|",
-            Head::FilledDiamond => "*",
-            Head::Diamond => "o",
-            _ if l.start_arrow => "<",
-            _ => "",
-        };
-        let end = match l.heads[1] {
-            Head::Triangle => "|>",
-            Head::FilledDiamond => "*",
-            Head::Diamond => "o",
-            _ if l.arrow => ">",
-            _ => "",
-        };
-        let mut line = format!("    {}", keys[&l.from]);
-        let [a, b] = [end_text(&l.end_labels[0]), end_text(&l.end_labels[1])];
-        if !a.is_empty() {
-            line.push_str(&format!(" \"{a}\""));
-        }
-        line.push_str(&format!(
-            " {start}{}{end}",
-            if l.dashed { ".." } else { "--" }
+        out.push_str(&format!(
+            "    {}\n",
+            format_link(l, &keys[&l.from], &keys[&l.to])
         ));
-        if !b.is_empty() {
-            line.push_str(&format!(" \"{b}\""));
-        }
-        line.push_str(&format!(" {}", keys[&l.to]));
-        let label = clean_label(&l.text);
-        if !label.is_empty() {
-            line.push_str(&format!(" : {label}"));
-        }
-        out.push_str(&line);
-        out.push('\n');
     }
     keys
 }
 
+/// Operator with its multiplicities, e.g. `"1" --> "*"`.
+pub(super) fn format_op(l: &Link) -> String {
+    let start = match l.heads[0] {
+        Head::Triangle => "<|",
+        Head::FilledDiamond => "*",
+        Head::Diamond => "o",
+        _ if l.start_arrow => "<",
+        _ => "",
+    };
+    let end = match l.heads[1] {
+        Head::Triangle => "|>",
+        Head::FilledDiamond => "*",
+        Head::Diamond => "o",
+        _ if l.arrow => ">",
+        _ => "",
+    };
+    let mut op = format!("{start}{}{end}", if l.dashed { ".." } else { "--" });
+    let [a, b] = [end_text(&l.end_labels[0]), end_text(&l.end_labels[1])];
+    if !a.is_empty() {
+        op = format!("\"{a}\" {op}");
+    }
+    if !b.is_empty() {
+        op = format!("{op} \"{b}\"");
+    }
+    op
+}
+
+pub(super) fn format_link(l: &Link, a: &str, b: &str) -> String {
+    let label = clean_label(&l.text);
+    let label = if label.is_empty() {
+        label
+    } else {
+        format!(" : {label}")
+    };
+    format!("{a} {} {b}{label}", format_op(l))
+}
+
 fn write_class(n: &Node, key: &str, indent: &str, order: &mut Vec<Id>, out: &mut String) {
     order.push(n.id);
+    for line in class_lines(n, key) {
+        out.push_str(&format!("{indent}{line}\n"));
+    }
+}
+
+/// Declaration of a class, one string per line.
+pub(super) fn class_lines(n: &Node, key: &str) -> Vec<String> {
     let mut lines = n.text.lines().map(str::trim).peekable();
     let mut notes = Vec::new();
     while let Some(l) = lines.next_if(|l| is_annotation(l)) {
@@ -463,14 +535,17 @@ fn write_class(n: &Node, key: &str, indent: &str, order: &mut Vec<Id>, out: &mut
         format!("class {key}[\"{}\"]", clean_label(title))
     };
     if notes.is_empty() && members.is_empty() {
-        out.push_str(&format!("{indent}{head}\n"));
-        return;
+        return vec![head];
     }
-    out.push_str(&format!("{indent}{head} {{\n"));
-    for l in notes.into_iter().chain(members) {
-        out.push_str(&format!("{indent}    {}\n", l.replace(['{', '}'], "")));
-    }
-    out.push_str(&format!("{indent}}}\n"));
+    let mut out = vec![format!("{head} {{")];
+    out.extend(
+        notes
+            .into_iter()
+            .chain(members)
+            .map(|l| format!("    {}", l.replace(['{', '}'], ""))),
+    );
+    out.push("}".into());
+    out
 }
 
 #[cfg(test)]

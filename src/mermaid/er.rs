@@ -6,16 +6,19 @@
 //! (drawn as crow's feet) and its label as link text; non-identifying (`..`)
 //! relationships are dashed.
 
-use super::{assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction};
+use super::{
+    assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction,
+    source_map::{reference_kind, SourceMap, StmtKind},
+};
 use crate::{
     layout::Direction,
-    model::{Head, Id, Kind, Link, Sheet},
+    model::{Head, Id, Kind, Link, Node, Sheet},
 };
 use std::collections::{HashMap, HashSet};
 
 const RESERVED: &[&str] = &["erdiagram", "direction", "style", "classdef", "class", "to"];
 
-fn is_valid_key(k: &str) -> bool {
+pub(super) fn is_valid_key(k: &str) -> bool {
     let mut chars = k.chars();
     chars
         .next()
@@ -27,7 +30,7 @@ fn is_valid_key(k: &str) -> bool {
         && !RESERVED.contains(&k.to_ascii_lowercase().as_str())
 }
 
-pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
+pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
     let mut sheet = Sheet::blank("Mermaid Diagram");
     let mut dir = Direction::TopDown;
     let mut entities = Entities::default();
@@ -35,19 +38,32 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
 
     for line in content_lines(source) {
         let line = line.trim_end_matches(';').trim();
-        if line.is_empty() || line.to_ascii_lowercase().starts_with("erdiagram") {
+        if line.is_empty() {
+            continue;
+        }
+        if line.to_ascii_lowercase().starts_with("erdiagram") {
+            map.push(line, None, StmtKind::Header);
             continue;
         }
         if let Some(id) = open {
-            if line == "}" {
+            let kind = if line == "}" {
                 open = None;
+                StmtKind::Close(id)
             } else if let Some(attr) = parse_attribute(line) {
                 entities.attrs.entry(id).or_default().push(attr);
-            }
+                StmtKind::Member {
+                    node: id,
+                    text: map.span(line),
+                }
+            } else {
+                StmtKind::Other
+            };
+            map.push(line, None, kind);
             continue;
         }
         if let Some(d) = parse_direction(line) {
             dir = d;
+            map.push(line, None, StmtKind::Direction);
             continue;
         }
         let lower = line.to_ascii_lowercase();
@@ -55,14 +71,18 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
             .iter()
             .any(|p| lower.starts_with(p))
         {
+            let kind = reference_kind(map, line).unwrap_or(StmtKind::Other);
+            map.push(line, None, kind);
             continue;
         }
         if let Some(rel) = parse_relationship(line) {
-            let a = entities.upsert(&mut sheet, &rel.from);
-            let b = entities.upsert(&mut sheet, &rel.to);
+            let a = entities.upsert(&mut sheet, rel.from);
+            let b = entities.upsert(&mut sheet, rel.to);
             if let (Some(a), Some(b)) = (a, b) {
+                let mut id = None;
                 if a != b {
                     let mut link = Link::new(sheet.next(), a, b);
+                    id = Some(link.id);
                     link.text = rel.label;
                     link.dashed = rel.dashed;
                     link.start_arrow = false;
@@ -70,34 +90,43 @@ pub(super) fn parse(source: &str) -> Result<(Sheet, Direction), String> {
                     link.heads = rel.heads;
                     sheet.links.push(link);
                 }
+                map.push_relation(
+                    line,
+                    None,
+                    [(a, rel.from), (b, rel.to)],
+                    rel.op,
+                    rel.raw_label,
+                    id,
+                );
+            } else {
+                map.push(line, None, StmtKind::Other);
             }
             continue;
         }
         if let Some(head) = line.strip_suffix('{') {
             open = entities.upsert(&mut sheet, head.trim());
-            continue;
-        }
-        if let Some(head) = line.strip_suffix('}') {
-            // `NAME { }` or `NAME {}`: an entity without attributes.
-            if let Some(head) = head.trim_end().strip_suffix('{') {
-                entities.upsert(&mut sheet, head.trim());
+            match open {
+                Some(id) => map.push_decl(line, None, id, head.trim(), true),
+                None => map.push(line, None, StmtKind::Other),
             }
             continue;
         }
-        entities.upsert(&mut sheet, line);
+        // `NAME { }` or `NAME {}`: an entity without attributes.
+        let head = match line.strip_suffix('}') {
+            Some(head) => head.trim_end().strip_suffix('{').map(str::trim),
+            None => Some(line),
+        };
+        match head.and_then(|h| Some((entities.upsert(&mut sheet, h)?, h))) {
+            Some((id, head)) => map.push_decl(line, None, id, head, false),
+            None => map.push(line, None, StmtKind::Other),
+        }
     }
 
-    if sheet.nodes.is_empty() {
-        return Err(
-            "No Mermaid erDiagram entities found. Example:\nerDiagram\n  CUSTOMER ||--o{ ORDER : places"
-                .into(),
-        );
-    }
     for n in &mut sheet.nodes {
         let attrs = entities.attrs.remove(&n.id).unwrap_or_default();
         class_box(n, &attrs);
     }
-    Ok((sheet, dir))
+    (sheet, dir)
 }
 
 #[derive(Default)]
@@ -216,7 +245,7 @@ fn is_valid_name(name: &str) -> bool {
 /// A member line back in Mermaid order (`type name KEYS "comment"`). Lines an
 /// editor typed freely are kept readable: `type name` passes through, anything
 /// else becomes a `string` attribute.
-fn attribute_to_mermaid(line: &str) -> String {
+pub(super) fn attribute_to_mermaid(line: &str) -> String {
     let (body, comment) = split_comment(line);
     let comment = comment.map(|c| format!(" \"{}\"", c.replace('"', "'")));
     if let Some((name, rest)) = body.split_once(": ").filter(|_| is_attribute_line(line)) {
@@ -252,27 +281,32 @@ fn attribute_to_mermaid(line: &str) -> String {
     format!("{text}{}", comment.unwrap_or_default())
 }
 
-struct Relationship {
-    from: String,
-    to: String,
+struct Relationship<'a> {
+    from: &'a str,
+    to: &'a str,
+    /// Everything between the two names.
+    op: &'a str,
+    raw_label: Option<&'a str>,
     heads: [Head; 2],
     dashed: bool,
     label: String,
 }
 
-fn parse_relationship(line: &str) -> Option<Relationship> {
-    let (left, label) = match split_label(line) {
-        Some((l, r)) => (l, decode_label(r)),
-        None => (line, String::new()),
+fn parse_relationship(line: &str) -> Option<Relationship<'_>> {
+    let (left, raw_label) = match split_label(line) {
+        Some((l, r)) => (l, Some(r)),
+        None => (line, None),
     };
     symbolic(left)
         .or_else(|| worded(left))
         .map(|(from, heads, dashed, to)| Relationship {
             from,
             to,
+            op: left[from.len()..left.len() - to.len()].trim(),
+            raw_label,
             heads,
             dashed,
-            label,
+            label: raw_label.map(decode_label).unwrap_or_default(),
         })
 }
 
@@ -293,10 +327,10 @@ fn split_label(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-type Parsed = (String, [Head; 2], bool, String);
+type Parsed<'a> = (&'a str, [Head; 2], bool, &'a str);
 
 /// `A ||--o{ B` (spaces optional).
-fn symbolic(left: &str) -> Option<Parsed> {
+fn symbolic(left: &str) -> Option<Parsed<'_>> {
     let at = left.find("--").or_else(|| left.find(".."))?;
     let dashed = left[at..].starts_with("..");
     let a_card = left.get(at.checked_sub(2)?..at)?;
@@ -317,12 +351,11 @@ fn symbolic(left: &str) -> Option<Parsed> {
     };
     let from = left[..at - 2].trim();
     let to = left[at + 4..].trim();
-    (!from.is_empty() && !to.is_empty())
-        .then(|| (from.to_string(), [start, end], dashed, to.to_string()))
+    (!from.is_empty() && !to.is_empty()).then_some((from, [start, end], dashed, to))
 }
 
 /// `A one or more to zero or many B`, `A 1 optionally to 0+ B`.
-fn worded(left: &str) -> Option<Parsed> {
+fn worded(left: &str) -> Option<Parsed<'_>> {
     let words: Vec<&str> = left.split_whitespace().collect();
     let to = words.iter().position(|w| w.eq_ignore_ascii_case("to"))?;
     let dashed = to > 0 && words[to - 1].eq_ignore_ascii_case("optionally");
@@ -332,12 +365,7 @@ fn worded(left: &str) -> Option<Parsed> {
     }
     let start = word_card(&words[1..a_end].join(" "))?;
     let end = word_card(&words[to + 1..words.len() - 1].join(" "))?;
-    Some((
-        words[0].to_string(),
-        [start, end],
-        dashed,
-        words[words.len() - 1].to_string(),
-    ))
+    Some((words[0], [start, end], dashed, words[words.len() - 1]))
 }
 
 fn word_card(s: &str) -> Option<Head> {
@@ -378,24 +406,9 @@ pub(super) fn encode(
     // ER has no grouping, so containers are left out.
     for n in sheet.nodes.iter().filter(|n| n.kind != Kind::Container) {
         order.push(n.id);
-        let key = &keys[&n.id];
-        let mut lines = n.text.lines();
-        let title = lines.next().unwrap_or("").trim();
-        let head = if title == key.as_str() {
-            key.clone()
-        } else {
-            format!("{key}[\"{}\"]", clean_label(title))
-        };
-        let attrs: Vec<&str> = lines.filter(|l| !l.trim().is_empty()).collect();
-        if attrs.is_empty() {
-            out.push_str(&format!("    {head}\n"));
-            continue;
+        for line in entity_lines(n, &keys[&n.id]) {
+            out.push_str(&format!("    {line}\n"));
         }
-        out.push_str(&format!("    {head} {{\n"));
-        for a in attrs {
-            out.push_str(&format!("        {}\n", attribute_to_mermaid(a)));
-        }
-        out.push_str("    }\n");
     }
     let written: HashSet<Id> = order.iter().copied().collect();
     for l in &sheet.links {
@@ -403,16 +416,47 @@ pub(super) fn encode(
             continue;
         }
         out.push_str(&format!(
-            "    {} {}{}{} {} : \"{}\"\n",
-            keys[&l.from],
-            card(l.heads[0], true),
-            if l.dashed { ".." } else { "--" },
-            card(l.heads[1], false),
-            keys[&l.to],
-            clean_label(&l.text)
+            "    {}\n",
+            format_link(l, &keys[&l.from], &keys[&l.to])
         ));
     }
     keys
+}
+
+/// Declaration of an entity, one string per line.
+pub(super) fn entity_lines(n: &Node, key: &str) -> Vec<String> {
+    let mut lines = n.text.lines();
+    let title = lines.next().unwrap_or("").trim();
+    let head = if title == key {
+        key.to_string()
+    } else {
+        format!("{key}[\"{}\"]", clean_label(title))
+    };
+    let attrs: Vec<&str> = lines.filter(|l| !l.trim().is_empty()).collect();
+    if attrs.is_empty() {
+        return vec![head];
+    }
+    let mut out = vec![format!("{head} {{")];
+    out.extend(
+        attrs
+            .iter()
+            .map(|a| format!("    {}", attribute_to_mermaid(a))),
+    );
+    out.push("}".into());
+    out
+}
+
+pub(super) fn format_op(l: &Link) -> String {
+    format!(
+        "{}{}{}",
+        card(l.heads[0], true),
+        if l.dashed { ".." } else { "--" },
+        card(l.heads[1], false)
+    )
+}
+
+pub(super) fn format_link(l: &Link, a: &str, b: &str) -> String {
+    format!("{a} {} {b} : \"{}\"", format_op(l), clean_label(&l.text))
 }
 
 #[cfg(test)]

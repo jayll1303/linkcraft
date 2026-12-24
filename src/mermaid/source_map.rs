@@ -1,0 +1,271 @@
+//! Which bytes of a Mermaid text belong to which shape.
+//!
+//! Parsers record every statement they understand while they read it, so the map
+//! can never disagree with the diagram. The minimal-diff writer ([`super::patch`])
+//! edits these ranges, and an editor can look up the lines of a shape or the shape
+//! under the cursor.
+//!
+//! To support another diagram type, call [`SourceMap::push`] from its parser with
+//! slices of the source text; nothing else is needed for lookups.
+
+use crate::model::Id;
+use std::ops::Range;
+
+/// One appearance of a node in the text: `A`, `A[Label]`, `A[Label]:::css`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mention {
+    pub node: Id,
+    pub range: Range<usize>,
+    /// The identifier itself.
+    pub key: Range<usize>,
+    /// Brackets and label (`[Label]`), when the mention declares them.
+    pub shape: Option<Range<usize>>,
+    /// Text between the brackets, quotes included.
+    pub label: Option<Range<usize>>,
+}
+
+/// The connector between two neighbouring groups of a statement. `A & B --> C`
+/// draws two links with one hop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hop {
+    /// Operator plus its label.
+    pub range: Range<usize>,
+    /// Operator alone; contains the label when it is written inline (`-- text -->`).
+    pub op: Range<usize>,
+    /// Raw label text, quotes included.
+    pub label: Option<Range<usize>>,
+    pub links: Vec<HopLink>,
+}
+
+/// `id` is `None` when the text draws a link that has no canvas counterpart
+/// (a self-loop or an invisible `~~~` link); it still counts for `linkStyle`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HopLink {
+    pub id: Option<Id>,
+    pub from: Id,
+    pub to: Id,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StmtKind {
+    /// `flowchart LR`, `erDiagram`, ...
+    Header,
+    /// Node declarations and edges: groups of nodes joined by hops. `block` marks
+    /// a declaration that opens a `{ ... }` body.
+    Graph {
+        groups: Vec<Vec<Mention>>,
+        hops: Vec<Hop>,
+        block: bool,
+    },
+    /// `subgraph ...` / `namespace ... {`.
+    Open(Mention),
+    /// `end` / `}` of a container or of a declaration body.
+    Close(Id),
+    /// An attribute, method or annotation line of `node`; `text` is the member alone.
+    Member { node: Id, text: Range<usize> },
+    /// `style`, `class`, `click`, `note for`, ... : names the nodes it applies to.
+    Refs(Vec<Range<usize>>),
+    /// `linkStyle 0,1 ...`: the index list.
+    LinkRefs(Range<usize>),
+    /// `direction LR`.
+    Direction,
+    /// Anything the parser skips.
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stmt {
+    /// The statement without indentation, separators or trailing comment.
+    pub range: Range<usize>,
+    /// Innermost container the statement is written in.
+    pub parent: Option<Id>,
+    pub kind: StmtKind,
+}
+
+impl Stmt {
+    pub fn mentions(&self) -> impl Iterator<Item = &Mention> {
+        let (groups, open): (&[Vec<Mention>], Option<&Mention>) = match &self.kind {
+            StmtKind::Graph { groups, .. } => (groups, None),
+            StmtKind::Open(m) => (&[], Some(m)),
+            _ => (&[], None),
+        };
+        groups.iter().flatten().chain(open)
+    }
+    pub fn hops(&self) -> &[Hop] {
+        match &self.kind {
+            StmtKind::Graph { hops, .. } => hops,
+            _ => &[],
+        }
+    }
+}
+
+/// Statements of one Mermaid text, in reading order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceMap {
+    pub stmts: Vec<Stmt>,
+    base: usize,
+    len: usize,
+}
+
+impl SourceMap {
+    pub(super) fn new(source: &str) -> Self {
+        Self {
+            stmts: Vec::new(),
+            base: source.as_ptr() as usize,
+            len: source.len(),
+        }
+    }
+
+    /// Byte range of `part`, which must be a slice of the source text.
+    pub(super) fn span(&self, part: &str) -> Range<usize> {
+        let start = (part.as_ptr() as usize).wrapping_sub(self.base);
+        debug_assert!(start <= self.len && start + part.len() <= self.len);
+        start..start + part.len()
+    }
+
+    pub(super) fn push(&mut self, stmt: &str, parent: Option<Id>, kind: StmtKind) {
+        let range = self.span(stmt);
+        self.stmts.push(Stmt {
+            range,
+            parent,
+            kind,
+        });
+    }
+
+    pub(super) fn mention(
+        &self,
+        node: Id,
+        expr: &str,
+        key: &str,
+        shape: Option<&str>,
+        label: Option<&str>,
+    ) -> Mention {
+        Mention {
+            node,
+            range: self.span(expr),
+            key: self.span(key),
+            shape: shape.map(|s| self.span(s)),
+            label: label.map(|s| self.span(s)),
+        }
+    }
+
+    /// A container header whose name part is `rest`: `K["Title"]` or a bare title.
+    pub(super) fn header_mention(&self, node: Id, stmt: &str, rest: &str) -> Mention {
+        let Some(at) = rest.find('[') else {
+            return self.mention(node, stmt, rest, None, None);
+        };
+        let shape = &rest[at..];
+        let label = shape[1..].trim_end_matches(']').trim();
+        self.mention(node, stmt, rest[..at].trim(), Some(shape), Some(label))
+    }
+
+    /// An entity or class name: `NAME`, `NAME["Label"]`, `NAME~T~`, `NAME:::css`.
+    pub(super) fn name_mention(&self, node: Id, expr: &str) -> Mention {
+        let core = expr.split(":::").next().unwrap_or(expr).trim();
+        let Some(at) = core.find('[') else {
+            return self.mention(node, expr, core, None, None);
+        };
+        let shape = &core[at..];
+        let label = shape[1..].trim_end_matches(']').trim();
+        self.mention(node, expr, core[..at].trim(), Some(shape), Some(label))
+    }
+
+    /// A declaration of one name, optionally opening a `{ ... }` body.
+    pub(super) fn push_decl(
+        &mut self,
+        stmt: &str,
+        parent: Option<Id>,
+        node: Id,
+        expr: &str,
+        block: bool,
+    ) {
+        let groups = vec![vec![self.name_mention(node, expr)]];
+        self.push(
+            stmt,
+            parent,
+            StmtKind::Graph {
+                groups,
+                hops: vec![],
+                block,
+            },
+        );
+    }
+
+    /// A relation between two names; `label` is the text after `:`.
+    pub(super) fn push_relation(
+        &mut self,
+        stmt: &str,
+        parent: Option<Id>,
+        ends: [(Id, &str); 2],
+        op: &str,
+        label: Option<&str>,
+        id: Option<Id>,
+    ) {
+        let [(from, a), (to, b)] = ends;
+        let groups = vec![
+            vec![self.name_mention(from, a)],
+            vec![self.name_mention(to, b)],
+        ];
+        let hops = vec![self.hop(op, op, label, vec![HopLink { id, from, to }])];
+        self.push(
+            stmt,
+            parent,
+            StmtKind::Graph {
+                groups,
+                hops,
+                block: false,
+            },
+        );
+    }
+
+    pub(super) fn hop(
+        &self,
+        token: &str,
+        op: &str,
+        label: Option<&str>,
+        links: Vec<HopLink>,
+    ) -> Hop {
+        Hop {
+            range: self.span(token),
+            op: self.span(op),
+            label: label.map(|l| self.span(l)),
+            links,
+        }
+    }
+
+    /// Every link the text draws, in the order `linkStyle` counts them.
+    pub fn links(&self) -> impl Iterator<Item = &HopLink> {
+        self.stmts
+            .iter()
+            .flat_map(|s| s.hops())
+            .flat_map(|h| &h.links)
+    }
+}
+
+/// Kind of a styling or interaction statement (`style A ...`, `class A,B hot`,
+/// `click A ...`, `note for A ...`, `linkStyle 0 ...`), or `None` for others.
+pub(super) fn reference_kind(map: &SourceMap, stmt: &str) -> Option<StmtKind> {
+    let mut words = stmt.split_whitespace();
+    let word = words.next()?.to_ascii_lowercase();
+    let names = match word.as_str() {
+        "style" | "class" | "click" | "callback" | "link" => words.next()?,
+        "cssclass" => words.next()?.trim_matches('"'),
+        "note" if words.next()?.eq_ignore_ascii_case("for") => {
+            words.next()?.split('"').next().unwrap_or("")
+        }
+        "linkstyle" => {
+            let list = words.next()?;
+            return list
+                .starts_with(|c: char| c.is_ascii_digit())
+                .then(|| StmtKind::LinkRefs(map.span(list)));
+        }
+        _ => return None,
+    };
+    let names: Vec<_> = names
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(|n| map.span(n))
+        .collect();
+    (!names.is_empty()).then_some(StmtKind::Refs(names))
+}

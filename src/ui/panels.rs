@@ -694,7 +694,7 @@ impl Editor {
                 self.finish_edit();
                 self.commit();
                 self.begin_book();
-                self.book.pages.remove(self.book.active);
+                self.book.remove_page(self.book.active);
                 self.book.active = self.book.active.saturating_sub(1);
                 self.commit();
                 self.reset_view();
@@ -1090,6 +1090,7 @@ impl Editor {
             self.mermaid_open = false;
             return;
         }
+        self.sync_mermaid_panel();
         let ctrl_enter =
             ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(Key::Enter));
         if ctrl_enter {
@@ -1191,7 +1192,7 @@ impl Editor {
 
                     let prev_live = self.mermaid_live;
                     ui.checkbox(&mut self.mermaid_live, "Live")
-                        .on_hover_text("Auto-sync Mermaid code to canvas after 250 ms pause");
+                        .on_hover_text("Keep code and canvas in sync: typed code is imported after a 250 ms pause, canvas edits change only the lines they need");
                     if self.mermaid_live && !prev_live {
                         self.mermaid_dirty_at = Some(ctx.input(|i| i.time));
                         ctx.request_repaint_after(std::time::Duration::from_millis(260));
@@ -1222,9 +1223,7 @@ impl Editor {
         if do_import {
             self.import_mermaid(ctx);
         } else if do_load {
-            self.mermaid_text = mermaid::encode(self.sheet());
-            self.mermaid_error = None;
-            self.mermaid_dirty_at = None;
+            self.mermaid_from_canvas();
         } else if do_copy {
             ctx.copy_text(self.mermaid_text.clone());
             self.hint(ctx, "Mermaid copied");

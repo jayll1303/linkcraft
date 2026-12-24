@@ -1,7 +1,11 @@
 //! Parsers must return `Ok` or `Err`, never panic, for any input: random
 //! strings and "almost valid" documents spliced together from real seeds.
 
-use linkcraft::{drawio, mcp, mermaid, vsdx};
+use linkcraft::{
+    drawio, mcp, mermaid,
+    model::{Link, Sheet},
+    vsdx,
+};
 use proptest::prelude::*;
 
 const MERMAID_SEEDS: &[&str] = &[
@@ -115,6 +119,23 @@ fn near(seeds: &'static [&'static str]) -> impl Strategy<Value = String> {
         .prop_map(|(seed, edits)| mutate(seed, &edits))
 }
 
+/// Canvas edits on whatever was read must give a text that draws the same shapes.
+fn patch_mermaid(src: &str, mut sheet: Sheet) {
+    let source = mermaid::Source::new(src, &sheet);
+    assert_eq!(source.patch(&sheet).text, src);
+    let (first, last) = (sheet.nodes[0].id, sheet.nodes[sheet.nodes.len() - 1].id);
+    sheet.nodes[0].text = "Renamed \"é\"".into();
+    if first != last {
+        let link = Link::new(sheet.next(), last, first);
+        sheet.links.push(link);
+    }
+    let _ = source.patch(&sheet);
+    sheet.remove(&[first]);
+    let text = source.patch(&sheet).text;
+    let left = mermaid::decode(&text).map_or(0, |s| s.nodes.len());
+    assert!(left <= sheet.nodes.len(), "{src:?} -> {text:?}");
+}
+
 fn exercise_mermaid(src: &str) {
     if let Ok(sheet) = mermaid::decode(src) {
         let text = mermaid::encode(&sheet);
@@ -123,6 +144,7 @@ fn exercise_mermaid(src: &str) {
             "encoded Mermaid does not decode:\n{text}"
         );
         let _ = mermaid::decode_with_prior(src, Some(&sheet));
+        patch_mermaid(src, sheet);
     }
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 
 mod agent_demo;
+mod mermaid_text;
 
 #[test]
 fn search_includes_flowchart_aliases() {

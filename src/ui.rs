@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 mod cache;
 mod canvas;
 mod context_menu;
+mod mermaid_sync;
 mod panels;
 mod paper;
 mod platform;
@@ -59,10 +60,16 @@ struct Edit {
 struct Book {
     pages: Vec<Sheet>,
     active: usize,
+    /// Mermaid text behind each page; may be shorter than `pages`.
+    sources: Vec<Option<mermaid::Source>>,
 }
 #[derive(Clone, PartialEq)]
 enum Snapshot {
-    Sheet { page: usize, sheet: Sheet },
+    Sheet {
+        page: usize,
+        sheet: Sheet,
+        source: Option<mermaid::Source>,
+    },
     Book(Book),
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -111,6 +118,7 @@ struct Editor {
     mermaid_error: Option<String>,
     mermaid_live: bool,
     mermaid_dirty_at: Option<f64>,
+    mermaid_synced: mermaid_sync::Synced,
     notice: Option<(String, f64)>,
     last_view: Rect,
     tab: Tab,
@@ -140,6 +148,17 @@ struct Editor {
 fn message(title: &str, body: impl AsRef<str>) {
     platform::alert(title, body.as_ref());
 }
+fn mermaid_document(
+    text: String,
+    prior: Option<&Sheet>,
+) -> Result<(drawio::Loaded, Option<String>), String> {
+    let doc = drawio::Loaded {
+        pages: vec![mermaid::decode_with_prior(&text, prior)?],
+        imported: true,
+        skipped: 0,
+    };
+    Ok((doc, Some(text)))
+}
 impl Editor {
     fn new() -> Self {
         #[cfg(target_arch = "wasm32")]
@@ -150,10 +169,7 @@ impl Editor {
         #[cfg(not(target_arch = "wasm32"))]
         let (pages, name) = (vec![Sheet::demo()], "Publishing workflow".to_string());
         Self {
-            book: Book {
-                pages: pages.clone(),
-                active: 0,
-            },
+            book: Book::new(pages.clone()),
             saved: pages,
             file: None,
             name,
@@ -185,6 +201,7 @@ impl Editor {
             mermaid_error: None,
             mermaid_live: false,
             mermaid_dirty_at: None,
+            mermaid_synced: Default::default(),
             notice: None,
             last_view: Rect::NOTHING,
             tab: Tab::Home,
@@ -231,6 +248,7 @@ impl Editor {
             self.before = Some(Snapshot::Sheet {
                 page,
                 sheet: self.book.pages[page].clone(),
+                source: self.book.source(page).cloned(),
             });
         }
     }
@@ -242,8 +260,13 @@ impl Editor {
     fn commit(&mut self) {
         if let Some(snap) = self.before.take() {
             let changed = match &snap {
-                Snapshot::Sheet { page, sheet } => {
+                Snapshot::Sheet {
+                    page,
+                    sheet,
+                    source,
+                } => {
                     self.book.pages.get(*page).is_none_or(|cur| cur != sheet)
+                        || source.is_some() && self.book.source(*page) != source.as_ref()
                 }
                 Snapshot::Book(book) => book != &self.book,
             };
@@ -259,7 +282,7 @@ impl Editor {
     fn cancel(&mut self) {
         if let Some(snap) = self.before.take() {
             match snap {
-                Snapshot::Sheet { page, sheet } => {
+                Snapshot::Sheet { page, sheet, .. } => {
                     if let Some(slot) = self.book.pages.get_mut(page) {
                         *slot = sheet;
                     }
@@ -290,11 +313,24 @@ impl Editor {
         };
         if let Some(snap) = from {
             let (switched, inverse) = match snap {
-                Snapshot::Sheet { page, sheet } if page < self.book.pages.len() => {
+                Snapshot::Sheet {
+                    page,
+                    sheet,
+                    source,
+                } if page < self.book.pages.len() => {
                     let switched = self.book.active != page;
                     self.book.active = page;
                     let old = std::mem::replace(&mut self.book.pages[page], sheet);
-                    (switched, Snapshot::Sheet { page, sheet: old })
+                    let old_source = self.book.source(page).cloned();
+                    if let Some(source) = source {
+                        self.book.set_source(page, source);
+                    }
+                    let inverse = Snapshot::Sheet {
+                        page,
+                        sheet: old,
+                        source: old_source,
+                    };
+                    (switched, inverse)
                 }
                 Snapshot::Sheet { .. } => return,
                 Snapshot::Book(book) => {
@@ -583,7 +619,8 @@ impl Editor {
         }
         copy.name = name;
         let insert_at = idx + 1;
-        self.book.pages.insert(insert_at, copy);
+        let source = self.book.source(idx).cloned();
+        self.book.insert_page(insert_at, copy, source);
         self.book.active = insert_at;
         self.commit();
         self.reset_view();
@@ -595,7 +632,7 @@ impl Editor {
         self.finish_edit();
         self.commit();
         self.begin_book();
-        self.book.pages.remove(idx);
+        self.book.remove_page(idx);
         if self.book.active >= self.book.pages.len() {
             self.book.active = self.book.pages.len() - 1;
         } else if idx < self.book.active {
@@ -696,10 +733,7 @@ impl Editor {
         }
         self.file = file;
         self.name = name.into();
-        self.book = Book {
-            pages: pages.clone(),
-            active: 0,
-        };
+        self.book = Book::new(pages.clone());
         self.saved = pages;
         self.undo.clear();
         self.redo.clear();
@@ -736,60 +770,6 @@ impl Editor {
             },
         );
     }
-    fn copy_mermaid(&mut self, ctx: &Context) {
-        self.finish_edit();
-        let target = self.selection_or_page_sheet();
-        ctx.copy_text(mermaid::encode(&target));
-        self.hint(ctx, "Mermaid copied");
-    }
-    fn open_mermaid_modal(&mut self) {
-        self.finish_edit();
-        if self.mermaid_text.trim().is_empty() {
-            self.mermaid_text = mermaid::encode(self.sheet());
-        }
-        self.mermaid_error = None;
-        self.mermaid_dirty_at = None;
-        self.mermaid_open = true;
-    }
-    fn import_mermaid(&mut self, ctx: &Context) {
-        self.mermaid_dirty_at = None;
-        match mermaid::decode_with_prior(&self.mermaid_text, Some(self.sheet())) {
-            Ok(sheet) => {
-                self.begin();
-                let active = self.book.active;
-                self.book.pages[active] = sheet;
-                self.selected.clear();
-                self.commit();
-                self.fit = true;
-                self.mermaid_error = None;
-                self.mermaid_open = false;
-                self.hint(ctx, "Mermaid imported");
-            }
-            Err(e) => {
-                self.mermaid_error = Some(e);
-            }
-        }
-    }
-    fn import_mermaid_live(&mut self) {
-        self.mermaid_dirty_at = None;
-        match mermaid::decode_with_prior(&self.mermaid_text, Some(self.sheet())) {
-            Ok(sheet) => {
-                let was_empty = self.sheet().nodes.is_empty();
-                self.begin();
-                let active = self.book.active;
-                self.book.pages[active] = sheet;
-                self.selected.clear();
-                self.commit();
-                if was_empty {
-                    self.fit = true;
-                }
-                self.mermaid_error = None;
-            }
-            Err(e) => {
-                self.mermaid_error = Some(e);
-            }
-        }
-    }
     fn browse(&mut self, ctx: &Context) {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -809,7 +789,14 @@ impl Editor {
             platform::trigger_web_file_open(self.web_inbox.clone(), ctx.clone());
         }
     }
-    fn apply_loaded(&mut self, doc: drawio::Loaded, mut name: String, file: Option<PathBuf>) {
+    /// `text` is the Mermaid text `doc` was read from, if it was.
+    fn apply_loaded(
+        &mut self,
+        doc: drawio::Loaded,
+        text: Option<String>,
+        mut name: String,
+        file: Option<PathBuf>,
+    ) {
         if !self.allow_discard() {
             return;
         }
@@ -825,6 +812,10 @@ impl Editor {
             name.push_str(" - copy");
         }
         self.replace(doc.pages, &name, (!doc.imported).then_some(file).flatten());
+        if let Some(text) = text {
+            let source = mermaid::Source::new(&text, self.sheet());
+            self.book.set_source(0, source);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = watch {
             self.watch_stamp = file_stamp(&path);
@@ -833,29 +824,30 @@ impl Editor {
     }
     #[cfg(not(target_arch = "wasm32"))]
     /// `prior` lets a Mermaid reload keep the positions of nodes already on screen.
-    fn load_path(p: &Path, prior: Option<&Sheet>) -> Result<drawio::Loaded, String> {
+    /// The second value is the text of a Mermaid file.
+    fn load_path(
+        p: &Path,
+        prior: Option<&Sheet>,
+    ) -> Result<(drawio::Loaded, Option<String>), String> {
         let ext = p
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        match ext.as_str() {
-            "vsdx" => vsdx::load(p),
-            "vdx" => vsdx::load_vdx(p),
-            "mmd" | "mermaid" => std::fs::read_to_string(p)
-                .map_err(|e| e.to_string())
-                .and_then(|s| mermaid::decode_with_prior(&s, prior))
-                .map(|sheet| drawio::Loaded {
-                    pages: vec![sheet],
-                    imported: true,
-                    skipped: 0,
-                }),
-            _ => drawio::load(p),
-        }
+        let doc = match ext.as_str() {
+            "vsdx" => vsdx::load(p)?,
+            "vdx" => vsdx::load_vdx(p)?,
+            "mmd" | "mermaid" => {
+                let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+                return mermaid_document(text, prior);
+            }
+            _ => drawio::load(p)?,
+        };
+        Ok((doc, None))
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn open(&mut self, p: PathBuf) {
-        let doc = match Self::load_path(&p, None) {
+        let (doc, text) = match Self::load_path(&p, None) {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
@@ -863,7 +855,7 @@ impl Editor {
             }
         };
         let name = stem(&p);
-        self.apply_loaded(doc, name, Some(p));
+        self.apply_loaded(doc, text, name, Some(p));
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn reload_from_disk(&mut self, ctx: &Context, silent_on_err: bool) -> bool {
@@ -872,13 +864,14 @@ impl Editor {
         };
         let stamp = file_stamp(&path);
         match Self::load_path(&path, Some(self.sheet())) {
-            Ok(doc) => {
+            Ok((doc, text)) => {
                 let active = self.book.active.min(doc.pages.len().saturating_sub(1));
                 let was_empty = self.sheet().nodes.is_empty();
                 self.cancel();
                 self.book = Book {
                     pages: doc.pages.clone(),
                     active,
+                    sources: vec![text.map(|t| mermaid::Source::new(&t, &doc.pages[0]))],
                 };
                 self.saved = doc.pages;
                 let sheet = &self.book.pages[self.book.active];
@@ -889,10 +882,7 @@ impl Editor {
                 if was_empty {
                     self.fit = true;
                 }
-                if self.mermaid_open {
-                    self.mermaid_text = mermaid::encode(self.sheet());
-                    self.mermaid_error = None;
-                }
+                self.refresh_mermaid_panel();
                 self.hint(ctx, "Live reloaded from disk");
                 true
             }
@@ -943,23 +933,20 @@ impl Editor {
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
         let doc = match ext.as_str() {
-            "vsdx" => vsdx::decode(bytes),
+            "vsdx" => vsdx::decode(bytes).map(|d| (d, None)),
             "vdx" => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 in .vdx: {e}"))
-                .and_then(vsdx::decode_vdx),
+                .and_then(vsdx::decode_vdx)
+                .map(|d| (d, None)),
             "mmd" | "mermaid" => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 in Mermaid file: {e}"))
-                .and_then(mermaid::decode)
-                .map(|sheet| drawio::Loaded {
-                    pages: vec![sheet],
-                    imported: true,
-                    skipped: 0,
-                }),
+                .and_then(|s| mermaid_document(s.to_owned(), None)),
             _ => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 XML: {e}"))
-                .and_then(drawio::decode),
+                .and_then(drawio::decode)
+                .map(|d| (d, None)),
         };
-        let doc = match doc {
+        let (doc, text) = match doc {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
@@ -972,7 +959,7 @@ impl Editor {
         } else {
             name
         };
-        self.apply_loaded(doc, name, None);
+        self.apply_loaded(doc, text, name, None);
     }
     fn save(&mut self, as_new: bool) -> bool {
         self.finish_edit();
@@ -1031,7 +1018,7 @@ impl Editor {
             ExportFormat::Mermaid => ("mmd", "text/plain"),
         };
         let payload: Result<Vec<u8>, String> = match fmt {
-            ExportFormat::Mermaid => Ok(mermaid::encode(self.sheet()).into_bytes()),
+            ExportFormat::Mermaid => Ok(self.page_mermaid().into_bytes()),
             ExportFormat::Svg => export::svg(self.sheet()).map(String::into_bytes),
             ExportFormat::Png => export::svg(self.sheet()).and_then(|s| export::png(&s)),
             ExportFormat::Pdf => export::svg(self.sheet()).and_then(|s| export::pdf(&s)),
@@ -1046,20 +1033,34 @@ impl Editor {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = mime;
-            if let Some(mut p) = rfd::FileDialog::new()
+            let mut dialog = rfd::FileDialog::new()
                 .add_filter(ext.to_uppercase(), &[ext])
-                .set_file_name(format!("{}.{}", self.name, ext))
-                .save_file()
-            {
+                .set_file_name(format!("{}.{}", self.name, ext));
+            // Offer the Mermaid file the diagram came from.
+            if let Some(p) = (self.opened_mermaid_file()).filter(|_| fmt == ExportFormat::Mermaid) {
+                if let (Some(dir), Some(file)) = (p.parent(), p.file_name()) {
+                    dialog = (dialog.set_directory(dir)).set_file_name(file.to_string_lossy());
+                }
+            }
+            if let Some(mut p) = dialog.save_file() {
                 if p.extension().is_none() {
                     p.set_extension(ext);
                 }
-                if !p.extension().is_some_and(|v| v.eq_ignore_ascii_case(ext)) {
+                let fits = |v: &std::ffi::OsStr| {
+                    v.eq_ignore_ascii_case(ext) || ext == "mmd" && v.eq_ignore_ascii_case("mermaid")
+                };
+                if !p.extension().is_some_and(fits) {
                     message("Export", format!("Choose a .{ext} file."));
                     return;
                 }
                 match drawio::write(&p, &bytes) {
-                    Ok(_) => self.hint(ctx, "Diagram exported"),
+                    Ok(_) => {
+                        // Our own write is not an outside change.
+                        if self.watch_file.as_deref() == Some(p.as_path()) {
+                            self.watch_stamp = file_stamp(&p);
+                        }
+                        self.hint(ctx, "Diagram exported")
+                    }
                     Err(e) => message("Export failed", e),
                 }
             }

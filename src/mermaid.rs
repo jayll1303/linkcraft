@@ -10,12 +10,19 @@
 
 mod class;
 mod er;
+mod flow_syntax;
+mod patch;
+pub mod source_map;
+mod style;
+
+pub use patch::{write_new, Patched, Scope, Source};
 
 use crate::{
     layout::{self, Direction},
     model::{Id, Kind, Link, Node, Sheet},
 };
 use eframe::egui::{pos2, vec2, Pos2, Rect};
+use source_map::{HopLink, SourceMap, StmtKind};
 use std::collections::{HashMap, HashSet};
 
 const LAYOUT_NOTE: &str =
@@ -31,6 +38,54 @@ pub fn decode(source: &str) -> Result<Sheet, String> {
 /// position from `prior` unless the text carries its own `%% @pos` line.
 /// Used by live sync and repeated AI imports so edits never reset the layout.
 pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, String> {
+    let Parsed {
+        mut sheet,
+        dir,
+        mut saved,
+        ..
+    } = parse(source)?;
+    if let Some(prior) = prior {
+        saved.merge_prior(prior);
+    }
+    if !restore_layout(&mut sheet, &saved, dir) {
+        layout::apply(&mut sheet, dir);
+    }
+    Ok(sheet)
+}
+
+/// Read the shapes of a text together with the source ranges they came from.
+/// Positions are not laid out; ids match the ones [`decode`] gives.
+pub fn locate(source: &str) -> Result<(Sheet, SourceMap), String> {
+    parse(source).map(|p| (p.sheet, p.map))
+}
+
+struct Parsed {
+    flavor: Flavor,
+    sheet: Sheet,
+    dir: Direction,
+    map: SourceMap,
+    saved: SavedLayout,
+}
+
+fn parse(source: &str) -> Result<Parsed, String> {
+    let parsed = scan(source);
+    let empty = match parsed.flavor {
+        Flavor::Class => parsed.sheet.nodes.iter().all(|n| n.kind == Kind::Container),
+        _ => parsed.sheet.nodes.is_empty(),
+    };
+    if !empty {
+        return Ok(parsed);
+    }
+    Err(match parsed.flavor {
+        Flavor::Flowchart => "No Mermaid flowchart nodes found. Example:\nflowchart LR\n  A([Start]) --> B[Process] --> C{Approved?}",
+        Flavor::Er => "No Mermaid erDiagram entities found. Example:\nerDiagram\n  CUSTOMER ||--o{ ORDER : places",
+        Flavor::Class => "No Mermaid classDiagram classes found. Example:\nclassDiagram\n  Animal <|-- Duck",
+    }
+    .into())
+}
+
+/// [`parse`] without the check that the text draws anything.
+fn scan(source: &str) -> Parsed {
     let mut saved = SavedLayout::default();
     for line in source.lines() {
         if let Some(directive) = line.trim().strip_prefix("%%") {
@@ -40,18 +95,20 @@ pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, S
     let flavor = header_flavor(source)
         .or(saved.flavor)
         .unwrap_or(Flavor::Flowchart);
+    let mut map = SourceMap::new(source);
     let (mut sheet, dir) = match flavor {
-        Flavor::Flowchart => parse_flowchart(source)?,
-        Flavor::Er => er::parse(source)?,
-        Flavor::Class => class::parse(source)?,
+        Flavor::Flowchart => parse_flowchart(source, &mut map),
+        Flavor::Er => er::parse(source, &mut map),
+        Flavor::Class => class::parse(source, &mut map),
     };
-    if let Some(prior) = prior {
-        saved.merge_prior(prior);
+    style::apply(source, &map, &mut sheet);
+    Parsed {
+        flavor,
+        sheet,
+        dir,
+        map,
+        saved,
     }
-    if !restore_layout(&mut sheet, &saved, dir) {
-        layout::apply(&mut sheet, dir);
-    }
-    Ok(sheet)
 }
 
 /// Kind of Mermaid diagram. `encode` picks one from the sheet; `decode` reads
@@ -84,7 +141,7 @@ impl Flavor {
 /// Lines that carry diagram content: YAML front matter, blank lines and
 /// whole-line `%%` comments are dropped, trailing `%%` comments are cut.
 fn content_lines(source: &str) -> impl Iterator<Item = &str> {
-    let mut lines = source.lines().peekable();
+    let mut lines = source.trim_start_matches('\u{feff}').lines().peekable();
     if lines.peek().is_some_and(|l| l.trim() == "---") {
         lines.next();
         for l in lines.by_ref() {
@@ -122,114 +179,134 @@ fn parse_direction(line: &str) -> Option<Direction> {
         .map(Direction::parse)
 }
 
-fn parse_flowchart(source: &str) -> Result<(Sheet, Direction), String> {
+fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
     let mut sheet = Sheet::blank("Mermaid Diagram");
     let mut dir = Direction::TopDown;
     let mut key_to_id: HashMap<String, Id> = HashMap::new();
     let mut container_stack: Vec<Id> = Vec::new();
     let mut saw_header = false;
 
-    for raw_line in source.lines() {
-        if raw_line.trim().starts_with("%%") {
-            continue;
-        }
-        // Strip Mermaid `%%` comments and trailing semicolons.
-        let line = raw_line.split("%%").next().unwrap_or("").trim();
-        let line = line.trim_end_matches(';').trim();
-        if line.is_empty() {
-            continue;
-        }
-
+    for line in content_lines(source).flat_map(flow_syntax::statements) {
+        let parent = container_stack.last().copied();
         let lower = line.to_ascii_lowercase();
         if !saw_header && (lower.starts_with("flowchart") || lower.starts_with("graph")) {
             saw_header = true;
             if let Some(tok) = line.split_whitespace().nth(1) {
                 dir = Direction::parse(tok);
             }
+            map.push(line, parent, StmtKind::Header);
             continue;
         }
 
+        if let Some(d) = parse_direction(line) {
+            dir = d;
+            map.push(line, parent, StmtKind::Direction);
+            continue;
+        }
         // Skip non-structural directives gracefully.
-        if lower.starts_with("classdef ")
-            || lower.starts_with("class ")
-            || lower.starts_with("style ")
-            || lower.starts_with("linkstyle ")
-            || lower.starts_with("click ")
-            || lower.starts_with("direction ")
+        if ["classdef ", "class ", "style ", "linkstyle ", "click "]
+            .iter()
+            .any(|p| lower.starts_with(p))
         {
-            if lower.starts_with("direction ") {
-                if let Some(tok) = line.split_whitespace().nth(1) {
-                    dir = Direction::parse(tok);
-                }
-            }
+            let kind = source_map::reference_kind(map, line).unwrap_or(StmtKind::Other);
+            map.push(line, parent, kind);
             continue;
         }
 
         if lower.starts_with("subgraph ") || lower == "subgraph" {
             let rest = line[8..].trim();
             let (sg_key, sg_title) = parse_subgraph_header(rest);
-            let cid = sheet.next();
-            let mut cont = Node::new(cid, Kind::Container, pos2(60., 60.), 1);
-            cont.text = sg_title;
-            cont.bold = true;
-            cont.parent = container_stack.last().copied();
-            cont.key = sg_key.clone();
-            sheet.nodes.push(cont);
+            // An edge may have named the subgraph before its header.
+            let known = key_to_id.get(&sg_key).copied();
+            let cid = known.unwrap_or_else(|| sheet.next());
+            if known.is_none() {
+                sheet
+                    .nodes
+                    .push(Node::new(cid, Kind::Container, pos2(60., 60.), 1));
+            }
+            if let Some(cont) = sheet.nodes.iter_mut().find(|n| n.id == cid) {
+                cont.kind = Kind::Container;
+                cont.rect = Rect::from_min_size(cont.rect.min, Kind::Container.size());
+                cont.text = sg_title;
+                cont.bold = true;
+                cont.parent = cont.parent.or(parent.filter(|p| *p != cid));
+                cont.key = sg_key.clone();
+            }
             if !sg_key.is_empty() {
                 key_to_id.insert(sg_key, cid);
             }
             container_stack.push(cid);
+            let mention = map.header_mention(cid, line, rest);
+            map.push(line, parent, StmtKind::Open(mention));
             continue;
         }
 
         if lower == "end" {
-            container_stack.pop();
+            let kind = container_stack
+                .pop()
+                .map_or(StmtKind::Other, StmtKind::Close);
+            map.push(line, parent, kind);
             continue;
         }
 
-        // Try parsing an edge statement (supports chained `A --> B --> C`).
-        if let Some(chain) = split_edge_chain(line) {
-            let mut prev_id: Option<Id> = None;
-            for (node_expr, outgoing) in chain {
-                let id = upsert_node(
-                    &mut sheet,
-                    &mut key_to_id,
-                    &node_expr,
-                    container_stack.last().copied(),
-                )?;
-                if let Some((from_id, edge_meta)) = prev_id.zip(outgoing.prev_edge) {
-                    if from_id != id {
-                        let mut link = Link::new(sheet.next(), from_id, id);
-                        link.text = edge_meta.label;
-                        link.dashed = edge_meta.dashed;
-                        link.start_arrow = edge_meta.start_arrow;
-                        link.arrow = edge_meta.end_arrow;
+        // An edge statement (supports chained `A --> B & C --> D`), or a
+        // standalone node declaration like `A[Start]`.
+        let chain = flow_syntax::chain(line).or_else(|| {
+            flow_syntax::declaration(line).map(|group| flow_syntax::Chain {
+                groups: vec![group],
+                hops: vec![],
+            })
+        });
+        let Some(chain) = chain else {
+            map.push(line, parent, StmtKind::Other);
+            continue;
+        };
+        let mut groups = Vec::with_capacity(chain.groups.len());
+        for group in &chain.groups {
+            let mut mentions = Vec::with_capacity(group.len());
+            for expr in group {
+                let id = upsert_node(&mut sheet, &mut key_to_id, expr, parent);
+                mentions.push(map.mention(id, expr.expr, expr.key, expr.shape, expr.label));
+            }
+            groups.push(mentions);
+        }
+        let mut hops = Vec::with_capacity(chain.hops.len());
+        for (i, edge) in chain.hops.iter().enumerate() {
+            let mut links = Vec::new();
+            for a in &groups[i] {
+                for b in &groups[i + 1] {
+                    let mut id = None;
+                    if a.node != b.node && !edge.invisible {
+                        let mut link = Link::new(sheet.next(), a.node, b.node);
+                        link.text = edge.label.map(decode_label).unwrap_or_default();
+                        link.dashed = edge.dashed;
+                        link.start_arrow = edge.start_arrow;
+                        link.arrow = edge.end_arrow;
+                        id = Some(link.id);
                         sheet.links.push(link);
                     }
+                    links.push(HopLink {
+                        id,
+                        from: a.node,
+                        to: b.node,
+                    });
                 }
-                prev_id = Some(id);
             }
-            continue;
+            hops.push(map.hop(edge.token, edge.op, edge.label, links));
         }
-
-        // Otherwise, standalone node declaration like `A[Start]`.
-        if looks_like_node_decl(line) {
-            let _ = upsert_node(
-                &mut sheet,
-                &mut key_to_id,
-                line,
-                container_stack.last().copied(),
-            )?;
-        }
-    }
-
-    if sheet.nodes.is_empty() {
-        return Err(
-            "No Mermaid flowchart nodes found. Example:\nflowchart LR\n  A([Start]) --> B[Process] --> C{Approved?}"
-                .into(),
+        map.push(
+            line,
+            parent,
+            StmtKind::Graph {
+                groups,
+                hops,
+                block: false,
+            },
         );
     }
-    Ok((sheet, dir))
+
+    sheet.ensure_parent_order();
+    (sheet, dir)
 }
 
 /// Positions and routes recovered from `%% @pos` / `%% @route` lines or a prior sheet.
@@ -548,6 +625,11 @@ pub fn flavor_of(sheet: &Sheet) -> Flavor {
 
 /// [`encode`] with a chosen diagram type.
 pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
+    encode_keyed(sheet, flavor).0
+}
+
+/// [`encode_as`], plus the key each node got.
+fn encode_keyed(sheet: &Sheet, flavor: Flavor) -> (String, HashMap<Id, String>) {
     let mut out = String::new();
     let dir = infer_direction(sheet);
     // Nodes in the order they appear in the text, which is also the order `decode`
@@ -563,7 +645,7 @@ pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
         Flavor::Class => class::encode(sheet, dir, &mut order, &mut out),
     };
     if order.is_empty() {
-        return out;
+        return (out, id_to_key);
     }
     out.push('\n');
     out.push_str(LAYOUT_NOTE);
@@ -573,14 +655,8 @@ pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
     }
     for n in order.iter().filter_map(|&id| sheet.node(id)) {
         let r = n.rect;
-        out.push_str(&format!(
-            "%% @pos {} {} {} {} {}\n",
-            id_to_key[&n.id],
-            fmt_num(r.min.x),
-            fmt_num(r.min.y),
-            fmt_num(r.width()),
-            fmt_num(r.height())
-        ));
+        out.push_str(&pos_line(&id_to_key[&n.id], r));
+        out.push('\n');
     }
     let emitted: HashSet<Id> = order.iter().copied().collect();
     let routed = routed_pairs(&sheet.links);
@@ -595,14 +671,10 @@ pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
         if !emitted.contains(&l.from) || !emitted.contains(&l.to) {
             continue;
         }
-        let mut line = format!("%% @route {a} {b}");
-        for p in &l.waypoints {
-            line.push_str(&format!(" {},{}", fmt_num(p.x), fmt_num(p.y)));
-        }
-        out.push_str(&line);
+        out.push_str(&route_line(a, b, &l.waypoints));
         out.push('\n');
     }
-    out
+    (out, id_to_key)
 }
 
 fn encode_flowchart(
@@ -659,23 +731,31 @@ fn encode_flowchart(
         let (Some(a), Some(b)) = (id_to_key.get(&l.from), id_to_key.get(&l.to)) else {
             continue;
         };
-        // Mermaid has no start-only arrow; it becomes a plain arrow but keeps its dash style.
-        let both = l.start_arrow && l.arrow;
-        let head = l.start_arrow || l.arrow;
-        let op = match (both, l.dashed, head) {
-            (true, false, _) => "<-->",
-            (true, true, _) => "<-.->",
-            (false, true, true) => "-.->",
-            (false, true, false) => "-.-",
-            (false, false, true) => "-->",
-            (false, false, false) => "---",
-        };
-        let lbl = clean_label(&l.text).replace('|', "/");
-        if lbl.is_empty() {
-            out.push_str(&format!("    {a} {op} {b}\n"));
-        } else {
-            out.push_str(&format!("    {a} {op}|\"{lbl}\"| {b}\n"));
-        }
+        out.push_str(&format!("    {}\n", format_link(l, a, b)));
+    }
+}
+
+fn format_link(l: &Link, a: &str, b: &str) -> String {
+    let op = format_op(l);
+    let lbl = clean_label(&l.text).replace('|', "/");
+    if lbl.is_empty() {
+        format!("{a} {op} {b}")
+    } else {
+        format!("{a} {op}|\"{lbl}\"| {b}")
+    }
+}
+
+fn format_op(l: &Link) -> &'static str {
+    // Mermaid has no start-only arrow; it becomes a plain arrow but keeps its dash style.
+    let both = l.start_arrow && l.arrow;
+    let head = l.start_arrow || l.arrow;
+    match (both, l.dashed, head) {
+        (true, false, _) => "<-->",
+        (true, true, _) => "<-.->",
+        (false, true, true) => "-.->",
+        (false, true, false) => "-.-",
+        (false, false, true) => "-->",
+        (false, false, false) => "---",
     }
 }
 
@@ -687,6 +767,24 @@ fn routed_pairs(links: &[Link]) -> HashSet<(Id, Id)> {
         .filter(|l| !l.waypoints.is_empty())
         .map(|l| (l.from, l.to))
         .collect()
+}
+
+fn pos_line(key: &str, r: Rect) -> String {
+    format!(
+        "%% @pos {key} {} {} {} {}",
+        fmt_num(r.min.x),
+        fmt_num(r.min.y),
+        fmt_num(r.width()),
+        fmt_num(r.height())
+    )
+}
+
+fn route_line(a: &str, b: &str, points: &[Pos2]) -> String {
+    let mut line = format!("%% @route {a} {b}");
+    for p in points {
+        line.push_str(&format!(" {},{}", fmt_num(p.x), fmt_num(p.y)));
+    }
+    line
 }
 
 fn fmt_num(v: f32) -> String {
@@ -730,30 +828,33 @@ fn assign_keys(sheet: &Sheet, valid: fn(&str) -> bool) -> HashMap<Id, String> {
         }
     }
     for (idx, n) in sheet.nodes.iter().enumerate() {
-        if out.contains_key(&n.id) {
-            continue;
-        }
-        let slug: String = n
-            .text
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .take(4)
-            .collect::<Vec<_>>()
-            .join("_");
-        let base = if valid(&slug) && !slug.starts_with(|c: char| c.is_ascii_digit()) {
-            slug
-        } else {
-            format!("N{}", idx + 1)
-        };
-        let mut key = base.clone();
-        let mut i = 2;
-        while !taken.insert(key.clone()) {
-            key = format!("{base}_{i}");
-            i += 1;
-        }
-        out.insert(n.id, key);
+        out.entry(n.id)
+            .or_insert_with(|| fresh_key(n, idx, valid, &mut taken));
     }
     out
+}
+
+/// A readable unused key: a slug of the label, else `N<index>`.
+fn fresh_key(n: &Node, idx: usize, valid: fn(&str) -> bool, taken: &mut HashSet<String>) -> String {
+    let slug: String = n
+        .text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(4)
+        .collect::<Vec<_>>()
+        .join("_");
+    let base = if valid(&slug) && !slug.starts_with(|c: char| c.is_ascii_digit()) {
+        slug
+    } else {
+        format!("N{}", idx + 1)
+    };
+    let mut key = base.clone();
+    let mut i = 2;
+    while !taken.insert(key.clone()) {
+        key = format!("{base}_{i}");
+        i += 1;
+    }
+    key
 }
 
 fn emit_node(
@@ -878,166 +979,39 @@ fn parse_subgraph_header(rest: &str) -> (String, String) {
     (key, cleaned)
 }
 
-#[derive(Clone, Debug)]
-struct EdgeMeta {
-    label: String,
-    dashed: bool,
-    start_arrow: bool,
-    end_arrow: bool,
-}
-
-#[derive(Clone, Debug)]
-struct ChainStep {
-    prev_edge: Option<EdgeMeta>,
-}
-
-/// Split a Mermaid line like `A[Start] -->|Yes| B{Check} -.-> C([Done])` into
-/// `(node_expr, incoming_edge)` segments. Returns `None` if no edge operator exists.
-fn split_edge_chain(line: &str) -> Option<Vec<(String, ChainStep)>> {
-    let mut parts: Vec<(String, ChainStep)> = Vec::new();
-    let mut rest = line;
-    let mut pending_edge: Option<EdgeMeta> = None;
-    let mut found_any = false;
-
-    while let Some((left, meta, right)) = find_next_edge(rest) {
-        found_any = true;
-        let left = left.trim();
-        if !left.is_empty() {
-            parts.push((
-                left.to_string(),
-                ChainStep {
-                    prev_edge: pending_edge.take(),
-                },
-            ));
-        }
-        pending_edge = Some(meta);
-        rest = right.trim();
-    }
-
-    if !found_any {
-        return None;
-    }
-    let tail = rest.trim();
-    if !tail.is_empty() {
-        parts.push((
-            tail.to_string(),
-            ChainStep {
-                prev_edge: pending_edge.take(),
-            },
-        ));
-    }
-    (parts.len() >= 2).then_some(parts)
-}
-
-fn find_next_edge(s: &str) -> Option<(&str, EdgeMeta, &str)> {
-    const OPS: &[(&str, bool, bool, bool)] = &[
-        ("<-.->", true, true, true),
-        ("<-->", false, true, true),
-        ("-.->", true, false, true),
-        ("==>", false, false, true),
-        ("-->", false, false, true),
-        ("-.-", true, false, false),
-        ("---", false, false, false),
-    ];
-
-    let mut depth_sq = 0i32;
-    let mut depth_paren = 0i32;
-    let mut depth_brace = 0i32;
-    let mut in_quote = false;
-
-    for (i, ch) in s.char_indices() {
-        if ch == '"' {
-            in_quote = !in_quote;
-            continue;
-        }
-        if !in_quote {
-            match ch {
-                '[' => depth_sq += 1,
-                ']' => depth_sq = (depth_sq - 1).max(0),
-                '(' => depth_paren += 1,
-                ')' => depth_paren = (depth_paren - 1).max(0),
-                '{' => depth_brace += 1,
-                '}' => depth_brace = (depth_brace - 1).max(0),
-                _ => {}
-            }
-            if depth_sq == 0 && depth_paren == 0 && depth_brace == 0 {
-                let tail = &s[i..];
-                for &(op, dashed, start_arrow, end_arrow) in OPS {
-                    if let Some(after_op) = tail.strip_prefix(op) {
-                        let after_trim = after_op.trim_start();
-                        let (label, remainder) =
-                            if let Some(after_pipe) = after_trim.strip_prefix('|') {
-                                if let Some(end_pipe) = after_pipe.find('|') {
-                                    let lbl = decode_label(&after_pipe[..end_pipe]);
-                                    (lbl, &after_pipe[end_pipe + 1..])
-                                } else {
-                                    (String::new(), after_op)
-                                }
-                            } else {
-                                (String::new(), after_op)
-                            };
-                        return Some((
-                            &s[..i],
-                            EdgeMeta {
-                                label,
-                                dashed,
-                                start_arrow,
-                                end_arrow,
-                            },
-                            remainder,
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// `A[Label]`, `A(Label)`, `A{Label}` or a bare node id such as `A`.
-fn looks_like_node_decl(s: &str) -> bool {
-    let starts_ok = s
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-    let bare_id = s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    starts_ok && (bare_id || s.contains('[') || s.contains('(') || s.contains('{'))
-}
-
 fn upsert_node(
     sheet: &mut Sheet,
     key_to_id: &mut HashMap<String, Id>,
-    expr: &str,
+    expr: &flow_syntax::NodeExpr,
     parent: Option<Id>,
-) -> Result<Id, String> {
-    let (key, parsed_kind, parsed_label) = parse_node_expr(expr)?;
-    if let Some(&existing) = key_to_id.get(&key) {
+) -> Id {
+    if let Some(&existing) = key_to_id.get(&expr.name) {
         if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == existing) {
-            if let Some(k) = parsed_kind {
+            if let Some(k) = expr.kind.filter(|_| node.kind != Kind::Container) {
                 node.kind = k;
-                node.rect = eframe::egui::Rect::from_min_size(node.rect.min, k.size());
+                node.rect = Rect::from_min_size(node.rect.min, k.size());
             }
-            if let Some(lbl) = parsed_label {
+            if let Some(lbl) = expr.text() {
                 node.text = lbl;
             }
             if node.parent.is_none() && parent.is_some() && parent != Some(existing) {
                 node.parent = parent;
             }
         }
-        return Ok(existing);
+        return existing;
     }
 
-    let kind = parsed_kind.unwrap_or(Kind::Round);
+    let kind = expr.kind.unwrap_or(Kind::Round);
     let color = default_color_for_kind(kind);
     let id = sheet.next();
     let mut node = Node::new(id, kind, pos2(60., 60.), color);
-    node.text = parsed_label.unwrap_or_else(|| key.clone());
+    node.text = expr.text().unwrap_or_else(|| expr.name.clone());
     node.bold = true;
     node.parent = parent;
-    node.key = key.clone();
+    node.key = expr.name.clone();
     sheet.nodes.push(node);
-    key_to_id.insert(key, id);
-    Ok(id)
+    key_to_id.insert(expr.name.clone(), id);
+    id
 }
 
 fn default_color_for_kind(kind: Kind) -> usize {
@@ -1049,57 +1023,6 @@ fn default_color_for_kind(kind: Kind) -> usize {
         Kind::Data | Kind::Hexagon => 2,
         _ => 1,
     }
-}
-
-fn parse_node_expr(expr: &str) -> Result<(String, Option<Kind>, Option<String>), String> {
-    let s = expr.trim();
-    if s.is_empty() {
-        return Err("Empty Mermaid node expression".into());
-    }
-    let delim_pos = s.find(['[', '(', '{']);
-    let Some(idx) = delim_pos else {
-        let key = s.split_whitespace().next().unwrap_or(s).to_string();
-        return Ok((key, None, None));
-    };
-
-    let key = s[..idx].trim().to_string();
-    let rest = s[idx..].trim();
-    let (kind, raw_label) = if let Some(inner) = strip_pair(rest, "([", "])") {
-        (Kind::Terminal, inner)
-    } else if let Some(inner) = strip_pair(rest, "[(", ")]") {
-        (Kind::Store, inner)
-    } else if let Some(inner) = strip_pair(rest, "((", "))") {
-        (Kind::Ellipse, inner)
-    } else if let Some(inner) = strip_pair(rest, "[[", "]]") {
-        (Kind::Step, inner)
-    } else if let Some(inner) = strip_pair(rest, "{{", "}}") {
-        (Kind::Hexagon, inner)
-    } else if let Some(inner) = strip_pair(rest, "[/", "/]") {
-        (Kind::Data, inner)
-    } else if let Some(inner) = strip_pair(rest, "{", "}") {
-        (Kind::Decision, inner)
-    } else if let Some(inner) = strip_pair(rest, "(", ")") {
-        (Kind::Round, inner)
-    } else if let Some(inner) = strip_pair(rest, "[", "]") {
-        (Kind::Process, inner)
-    } else {
-        (Kind::Round, rest)
-    };
-
-    let label = decode_label(raw_label);
-    let key = if key.is_empty() {
-        label
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '_')
-            .collect()
-    } else {
-        key
-    };
-    Ok((key, Some(kind), Some(label)))
-}
-
-fn strip_pair<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
-    s.strip_prefix(open).and_then(|r| r.strip_suffix(close))
 }
 
 #[cfg(test)]
