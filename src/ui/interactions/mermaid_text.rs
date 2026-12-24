@@ -39,24 +39,24 @@ fn rename(w: &mut Window, key: &str, text: &str) {
 #[test]
 fn opened_file_is_exported_unchanged_until_it_is_edited() {
     let (_dir, path, mut w) = opened(FLOW);
-    assert_eq!(w.e.page_mermaid(), FLOW);
+    assert_eq!(w.e.page_mermaid().text, FLOW);
     assert_eq!(w.e.opened_mermaid_file(), Some(path.as_path()));
 
     rename(&mut w, "C", "Deploy");
     let renamed = FLOW.replace("C[Ship]", "C[Deploy]");
-    assert_eq!(w.e.page_mermaid(), renamed);
+    assert_eq!(w.e.page_mermaid().text, renamed);
     let ship = id_of(&w, "C");
     w.e.selected = vec![ship];
     w.e.delete();
     let cut = FLOW.replace("    B -->|yes| C[Ship]\n", "");
-    assert_eq!(w.e.page_mermaid(), cut);
+    assert_eq!(w.e.page_mermaid().text, cut);
 
     w.e.history(false);
-    assert_eq!(w.e.page_mermaid(), renamed);
+    assert_eq!(w.e.page_mermaid().text, renamed);
     w.e.history(false);
-    assert_eq!(w.e.page_mermaid(), FLOW);
+    assert_eq!(w.e.page_mermaid().text, FLOW);
     w.e.history(true);
-    assert_eq!(w.e.page_mermaid(), renamed);
+    assert_eq!(w.e.page_mermaid().text, renamed);
 }
 
 #[test]
@@ -117,11 +117,11 @@ fn undoing_an_import_brings_the_old_text_back() {
     let ctx = w.ctx.clone();
     w.e.mermaid_text = "graph TD\n  X --> Y %% new\n".into();
     w.e.import_mermaid(&ctx);
-    assert_eq!(w.e.page_mermaid(), "graph TD\n  X --> Y %% new\n");
+    assert_eq!(w.e.page_mermaid().text, "graph TD\n  X --> Y %% new\n");
     w.e.history(false);
-    assert_eq!(w.e.page_mermaid(), FLOW);
+    assert_eq!(w.e.page_mermaid().text, FLOW);
     w.e.history(true);
-    assert_eq!(w.e.page_mermaid(), "graph TD\n  X --> Y %% new\n");
+    assert_eq!(w.e.page_mermaid().text, "graph TD\n  X --> Y %% new\n");
 }
 
 #[test]
@@ -129,14 +129,14 @@ fn every_page_keeps_its_own_text() {
     let (_dir, _path, mut w) = opened(FLOW);
     w.e.add_page();
     w.e.insert(Kind::Process, pos2(100., 100.));
-    assert!(!w.e.page_mermaid().contains("owner"));
+    assert!(!w.e.page_mermaid().text.contains("owner"));
     w.e.duplicate_page(0);
-    assert_eq!(w.e.page_mermaid(), FLOW);
+    assert_eq!(w.e.page_mermaid().text, FLOW);
     rename(&mut w, "C", "Deploy");
     w.e.book.active = 0;
-    assert_eq!(w.e.page_mermaid(), FLOW);
+    assert_eq!(w.e.page_mermaid().text, FLOW);
     w.e.delete_page(0);
-    assert!(w.e.page_mermaid().contains("Deploy"));
+    assert!(w.e.page_mermaid().text.contains("Deploy"));
     w.e.history(false);
-    assert_eq!(w.e.page_mermaid(), FLOW);
+    assert_eq!(w.e.page_mermaid().text, FLOW);
 }

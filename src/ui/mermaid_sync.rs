@@ -60,8 +60,9 @@ impl Book {
 
 impl Editor {
     /// Put `sheet`, read from the Mermaid `text`, on the current page.
-    fn set_page_from_mermaid(&mut self, text: &str, sheet: Sheet) {
+    fn set_page_from_mermaid(&mut self, text: &str, mut sheet: Sheet) {
         let active = self.book.active;
+        sequence::keep_others(self.sheet(), &mut sheet);
         // Give undo a text to return to.
         if self.book.source(active).is_none() && !self.sheet().nodes.is_empty() {
             let old = Source::encode(self.sheet());
@@ -80,10 +81,22 @@ impl Editor {
     }
 
     /// The current page as Mermaid: its own text with the canvas edits patched in.
-    pub(super) fn page_mermaid(&self) -> String {
+    pub(super) fn page_mermaid(&self) -> mermaid::Patched {
         match self.book.source(self.book.active) {
-            Some(s) => s.patch(self.sheet()).text,
-            None => mermaid::encode(self.sheet()),
+            Some(s) => s.patch(self.sheet()),
+            None => mermaid::write_new(self.sheet()),
+        }
+    }
+
+    /// What to tell when `sheet` was written as `text`: `done`, and what is
+    /// missing there.
+    pub(super) fn mermaid_notice(done: &str, sheet: &Sheet, text: &mermaid::Patched) -> String {
+        let ids = sheet.nodes.iter().map(|n| n.id);
+        let ids = ids.chain(sheet.links.iter().map(|l| l.id));
+        match ids.filter(|id| !text.ids.contains_key(id)).count() {
+            0 => done.into(),
+            1 => format!("{done}. 1 item has no Mermaid form and was left out"),
+            n => format!("{done}. {n} items have no Mermaid form and were left out"),
         }
     }
 
@@ -145,12 +158,14 @@ impl Editor {
     pub(super) fn copy_mermaid(&mut self, ctx: &Context) {
         self.finish_edit();
         let target = self.selection_or_page_sheet();
-        ctx.copy_text(if target == *self.sheet() {
+        let new = if target == *self.sheet() {
             self.page_mermaid()
         } else {
-            mermaid::encode(&target)
-        });
-        self.hint(ctx, "Mermaid copied");
+            mermaid::write_new(&target)
+        };
+        let done = Self::mermaid_notice("Mermaid copied", &target, &new);
+        ctx.copy_text(new.text);
+        self.hint(ctx, &done);
     }
 
     pub(super) fn open_mermaid_modal(&mut self) {

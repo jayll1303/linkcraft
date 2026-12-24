@@ -7,6 +7,8 @@
 //! - an arrow or its text: that connector; `A & B --> C` selects both
 //! - `subgraph` / `namespace` and their `end`: the group
 //! - an attribute or method: its entity or class
+//! - `activate`, `Note`, `loop`, `else` and so on: that bar, note, block or section
+//! - `+` or `-` after a message arrow: the bar it starts or ends
 //! - a comment, an empty line, a header or unknown syntax: nothing changes
 //!
 //! Only moving the cursor selects; typing and text written by the app do not. The
@@ -17,53 +19,112 @@ use super::{
     *,
 };
 use linkcraft::mermaid::Mark;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Names that stay the same when a text is read again, with the canvas id each
-/// had when text and canvas last agreed.
+/// Something in a text, recognised when the text is read again. Several can share
+/// a `group`, such as the messages between two participants; `label` and order
+/// tell those apart.
+struct Named {
+    group: String,
+    label: String,
+    id: Item,
+}
+
+/// The parts of a text, with the canvas id each had when text and canvas last
+/// agreed.
 #[derive(Default)]
-pub(super) struct Names {
-    nodes: HashMap<String, Item>,
-    links: HashMap<(String, String, usize), Item>,
-}
-
-fn link_names(sheet: &Sheet) -> impl Iterator<Item = ((String, String, usize), Item)> + '_ {
-    let keys: HashMap<Item, &str> = sheet.nodes.iter().map(|n| (n.id, n.key.as_str())).collect();
-    let mut nth: HashMap<(Item, Item), usize> = HashMap::new();
-    sheet.links.iter().filter_map(move |l| {
-        let n = nth.entry((l.from, l.to)).or_default();
-        *n += 1;
-        let (a, b) = (keys.get(&l.from)?, keys.get(&l.to)?);
-        Some(((a.to_string(), b.to_string(), *n), l.id))
-    })
-}
+pub(super) struct Names(Vec<Named>);
 
 impl Names {
+    fn read(sheet: &Sheet) -> Self {
+        let nodes: HashMap<Item, &Node> = sheet.nodes.iter().map(|n| (n.id, n)).collect();
+        let key = |id: Item| nodes.get(&id).map_or("", |n| n.key.as_str());
+        let shapes = sheet.nodes.iter().map(|n| match &n.key[..] {
+            // Notes, blocks and bars of a sequence diagram have no name.
+            "" => Named {
+                group: format!("{:?} {}", n.kind, n.parent.map_or("", key)),
+                label: n.text.clone(),
+                id: n.id,
+            },
+            key => Named {
+                group: format!("{key}\0"),
+                label: String::new(),
+                id: n.id,
+            },
+        });
+        let links = sheet.links.iter().map(|l| {
+            let message = nodes.get(&l.from).is_some_and(|n| n.kind.is_lifeline());
+            Named {
+                group: format!("{}\0{}", key(l.from), key(l.to)),
+                label: if message {
+                    l.text.clone()
+                } else {
+                    String::new()
+                },
+                id: l.id,
+            }
+        });
+        Self(shapes.chain(links).collect())
+    }
+
     /// `ids` gives the id in `text` of each canvas id.
     pub(super) fn of(text: &str, ids: &HashMap<Item, Item>) -> Self {
         let Ok((sheet, _)) = mermaid::locate(text) else {
             return Self::default();
         };
         let canvas: HashMap<Item, Item> = ids.iter().map(|(c, t)| (*t, *c)).collect();
-        let on_canvas = |id: Item| canvas.get(&id).copied();
-        Self {
-            nodes: (sheet.nodes.iter())
-                .filter_map(|n| Some((n.key.clone(), on_canvas(n.id)?)))
-                .collect(),
-            links: link_names(&sheet)
-                .filter_map(|(name, id)| Some((name, on_canvas(id)?)))
-                .collect(),
+        let mut out = Self::read(&sheet);
+        out.0.retain_mut(|n| match canvas.get(&n.id) {
+            Some(id) => {
+                n.id = *id;
+                true
+            }
+            None => false,
+        });
+        out
+    }
+
+    /// For each part of `new` that was already here: its id there and here.
+    fn pairs(&self, new: &Names) -> Vec<(Item, Item)> {
+        let mut groups: HashMap<&str, [Vec<&Named>; 2]> = HashMap::new();
+        for (side, names) in [self, new].into_iter().enumerate() {
+            for n in &names.0 {
+                groups.entry(&n.group).or_default()[side].push(n);
+            }
         }
+        let mut out = vec![];
+        for [old, new] in groups.into_values() {
+            let mut by_label: HashMap<&str, VecDeque<Item>> = HashMap::new();
+            for n in &old {
+                by_label.entry(&n.label).or_default().push_back(n.id);
+            }
+            let mut found = HashSet::new();
+            let mut open = vec![];
+            for n in new {
+                match by_label.get_mut(&n.label[..]).and_then(VecDeque::pop_front) {
+                    Some(id) => {
+                        found.insert(id);
+                        out.push((n.id, id));
+                    }
+                    None => open.push(n.id),
+                }
+            }
+            // Only the label was edited.
+            let rest: Vec<Item> = (old.iter().map(|n| n.id))
+                .filter(|id| !found.contains(id))
+                .collect();
+            if rest.len() == open.len() {
+                out.extend(open.into_iter().zip(rest));
+            }
+        }
+        out
     }
 
     /// The ids in `new` of the shapes that `ids` are here.
     pub(super) fn follow(&self, ids: &[Item], new: &Names) -> Vec<Item> {
-        let nodes = (self.nodes.iter()).filter_map(|(k, id)| Some((id, new.nodes.get(k)?)));
-        let links = (self.links.iter()).filter_map(|(k, id)| Some((id, new.links.get(k)?)));
-        let moved: HashMap<_, _> = nodes.chain(links).collect();
-        ids.iter()
-            .filter_map(|id| moved.get(id).map(|n| **n))
-            .collect()
+        let moved: HashMap<Item, Item> =
+            (self.pairs(new).into_iter()).map(|(n, o)| (o, n)).collect();
+        ids.iter().filter_map(|id| moved.get(id).copied()).collect()
     }
 }
 
@@ -80,10 +141,8 @@ impl Reading {
     fn new(text: &str, names: &Names) -> Self {
         let mut marks = vec![];
         if let Ok((sheet, map)) = mermaid::locate(text) {
-            let nodes =
-                (sheet.nodes.iter()).filter_map(|n| Some((n.id, *names.nodes.get(&n.key)?)));
-            let links = link_names(&sheet).filter_map(|(k, id)| Some((id, *names.links.get(&k)?)));
-            let canvas: HashMap<Item, Item> = nodes.chain(links).collect();
+            let canvas: HashMap<Item, Item> =
+                names.pairs(&Names::read(&sheet)).into_iter().collect();
             marks = map.marks(text, &sheet);
             marks.retain_mut(|m| match canvas.get(&m.id) {
                 Some(id) => {
@@ -107,7 +166,7 @@ impl Reading {
 
     /// Lines about any of `ids`, sorted.
     fn lines_of(&self, ids: &[Item]) -> Vec<usize> {
-        let ids: std::collections::HashSet<&Item> = ids.iter().collect();
+        let ids: HashSet<&Item> = ids.iter().collect();
         let mut out: Vec<usize> = (self.marks.iter())
             .filter(|m| ids.contains(&m.id))
             .flat_map(|m| self.line(m.stmt.start)..=self.line(m.stmt.end))

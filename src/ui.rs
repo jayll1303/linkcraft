@@ -1065,8 +1065,13 @@ impl Editor {
             ExportFormat::Pdf => ("pdf", "application/pdf"),
             ExportFormat::Mermaid => ("mmd", "text/plain"),
         };
+        let mut done = String::from("Diagram exported");
         let payload: Result<Vec<u8>, String> = match fmt {
-            ExportFormat::Mermaid => Ok(self.page_mermaid().into_bytes()),
+            ExportFormat::Mermaid => {
+                let new = self.page_mermaid();
+                done = Self::mermaid_notice(&done, self.sheet(), &new);
+                Ok(new.text.into_bytes())
+            }
             ExportFormat::Svg => export::svg(self.sheet()).map(String::into_bytes),
             ExportFormat::Png => export::svg(self.sheet()).and_then(|s| export::png(&s)),
             ExportFormat::Pdf => export::svg(self.sheet()).and_then(|s| export::pdf(&s)),
@@ -1107,7 +1112,7 @@ impl Editor {
                         if self.watch_file.as_deref() == Some(p.as_path()) {
                             self.watch_stamp = file_stamp(&p);
                         }
-                        self.hint(ctx, "Diagram exported")
+                        self.hint(ctx, &done)
                     }
                     Err(e) => message("Export failed", e),
                 }
@@ -1117,7 +1122,7 @@ impl Editor {
         {
             let filename = format!("{}.{}", self.name, ext);
             match platform::trigger_web_download(&filename, mime, &bytes) {
-                Ok(_) => self.hint(ctx, "Diagram exported"),
+                Ok(_) => self.hint(ctx, &done),
                 Err(e) => message("Export failed", e),
             }
         }

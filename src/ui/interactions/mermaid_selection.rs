@@ -212,6 +212,118 @@ fn entities_classes_and_unicode_are_found_too() {
     assert_eq!(marked(&mut w).len(), 2);
 }
 
+const CALLS: &str = "sequenceDiagram
+    actor U as Khách
+    %% the order
+    U->>+Shop: Order
+    Note over U,Shop: Slow
+    loop Every item
+        Shop->>Shop: Count
+        Shop->>Shop: Pack
+    end
+    Shop-->>-U: Done
+";
+
+fn shape_of(w: &Window, kind: Kind) -> Item {
+    w.e.sheet()
+        .nodes
+        .iter()
+        .find(|n| n.kind == kind)
+        .unwrap()
+        .id
+}
+fn message_of(w: &Window, text: &str) -> Item {
+    w.e.sheet()
+        .links
+        .iter()
+        .find(|l| l.text == text)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn sequence_statements_and_shapes_select_each_other() {
+    let mut w = panel(CALLS);
+    let (u, bar) = (id_of(&w, "U"), shape_of(&w, Kind::Activation));
+    let (note, block) = (shape_of(&w, Kind::Note), shape_of(&w, Kind::Frame));
+    let pack = message_of(&w, "Pack");
+    for (id, lines) in [
+        (
+            u,
+            &[
+                "    actor U as Khách",
+                "    U->>+Shop: Order",
+                "    Note over U,Shop: Slow",
+                "    Shop-->>-U: Done",
+            ][..],
+        ),
+        (bar, &["    U->>+Shop: Order", "    Shop-->>-U: Done"]),
+        (note, &["    Note over U,Shop: Slow"]),
+        (block, &["    loop Every item", "    end"]),
+        (pack, &["        Shop->>Shop: Pack"]),
+    ] {
+        w.e.selected = vec![id];
+        assert_eq!(marked(&mut w), lines);
+    }
+    assert_eq!(click(&mut w, "actor U as Khách", "Khách"), [u]);
+    assert_eq!(
+        click(&mut w, "Shop: Order", "Order"),
+        [message_of(&w, "Order")]
+    );
+    assert_eq!(click(&mut w, "Shop->>Shop: Pack", "->>"), [pack]);
+    assert_eq!(click(&mut w, "Note over U,Shop: Slow", "Slow"), [note]);
+    assert_eq!(click(&mut w, "Note over U", "U"), [u]);
+    assert_eq!(click(&mut w, "loop Every", "Every"), [block]);
+    assert_eq!(
+        click(&mut w, "%% the order", "order"),
+        [block],
+        "a comment changes nothing"
+    );
+    assert_eq!(click(&mut w, "    end", "end"), [block]);
+}
+
+#[test]
+fn a_live_sequence_edit_keeps_the_selection_and_other_shapes() {
+    let mut w = panel(CALLS);
+    let service = linkcraft::cloud::find("aws/lambda").unwrap();
+    let cloud = service.node(w.e.sheet().next(), pos2(900., 100.));
+    w.e.begin();
+    w.e.sheet_mut().nodes.push(cloud);
+    w.e.commit();
+    w.frame(vec![]);
+    assert_eq!(w.e.mermaid_text, CALLS, "a sequence has no place for it");
+    let new = w.e.page_mermaid();
+    let told = Editor::mermaid_notice("Done", w.e.sheet(), &new);
+    assert_eq!(told, "Done. 1 item has no Mermaid form and was left out");
+
+    w.e.selected = vec![message_of(&w, "Pack")];
+    w.e.mermaid_text = CALLS
+        .replace("Shop: Count", "Shop: Count\n        Shop->>Shop: Check")
+        .replace("Pack", "Wrap");
+    w.frame(vec![]);
+    let draft = marked(&mut w);
+    assert!(
+        draft.is_empty() || draft == ["        Shop->>Shop: Wrap"],
+        "{draft:?}"
+    );
+    w.e.import_mermaid_live();
+    assert_eq!(w.e.mermaid_error, None);
+    assert_eq!(
+        w.e.sheet()
+            .nodes
+            .iter()
+            .filter(|n| n.icon == "aws/lambda")
+            .count(),
+        1
+    );
+    assert_eq!(w.e.sheet().links.len(), 5);
+    let text = w.e.mermaid_text.replace("Order", "Buy");
+    w.e.selected = vec![message_of(&w, "Order")];
+    w.e.mermaid_text = text;
+    w.e.import_mermaid_live();
+    assert_eq!(w.e.selected, [message_of(&w, "Buy")]);
+}
+
 #[test]
 fn arrow_keys_select_without_moving_the_canvas() {
     let mut w = panel(FLOW);
