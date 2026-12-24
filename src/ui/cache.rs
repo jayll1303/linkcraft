@@ -1,7 +1,7 @@
 use eframe::egui::{Pos2, Rect};
 use linkcraft::{
     export,
-    model::{Id as Item, Kind, Link, Node, Sheet},
+    model::{End, Id as Item, Kind, Link, Look, Node, Sheet},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -10,6 +10,7 @@ pub(super) struct CachedRoute {
     to: Item,
     elbow: bool,
     waypoints: Vec<Pos2>,
+    ends: [End; 2],
     pub(super) pts: Vec<Pos2>,
     pub(super) bounds: Rect,
 }
@@ -96,6 +97,7 @@ impl RouteCache {
                 && c.to == link.to
                 && c.elbow == link.elbow
                 && c.waypoints == link.waypoints
+                && c.ends == link.ends
         });
         if hit {
             #[cfg(test)]
@@ -119,6 +121,7 @@ impl RouteCache {
                 to: link.to,
                 elbow: link.elbow,
                 waypoints: link.waypoints.clone(),
+                ends: link.ends,
                 pts,
                 bounds,
             },
@@ -143,7 +146,7 @@ impl RouteCache {
             .pts
             .windows(2)
             .any(|s| dist_to_segment(p, s[0], s[1]) < radius)
-            || (!link.text.is_empty() && linkcraft::model::midpoint(&cached.pts).distance(p) < 17.)
+            || (!link.text.is_empty() && link.label_point(&cached.pts).distance(p) < 17.)
     }
 
     #[cfg(test)]
@@ -158,6 +161,7 @@ struct CachedText {
     size_bits: u32,
     kind: Kind,
     label_below: bool,
+    look: Look,
     formatted: String,
 }
 
@@ -175,6 +179,7 @@ impl TextCache {
                 && c.size_bits == size_bits
                 && c.kind == n.kind
                 && c.label_below == n.label_below
+                && c.look == n.look
                 && c.text == n.text
         });
         if !hit {
@@ -190,6 +195,7 @@ impl TextCache {
                     size_bits,
                     kind: n.kind,
                     label_below: n.label_below,
+                    look: n.look,
                     formatted,
                 },
             );

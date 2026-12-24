@@ -797,3 +797,32 @@ fn sequence_diagram_is_edited_on_the_canvas_and_exported_again() {
     w.frame(vec![Event::PointerMoved(q), button(q, false)]);
     assert_eq!(body(&w), [first, second, "Ann->>Bob: drawn", note]);
 }
+
+#[test]
+fn real_drawio_files_can_be_edited_on_the_canvas() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/drawio-files");
+    for name in ["fishbone", "bpmn", "cloud-azure", "uml-use-case"] {
+        let loaded = drawio::load(&dir.join(format!("{name}.drawio"))).unwrap();
+        let mut w = Window::new(1310., 752.);
+        w.e.book.pages = loaded.pages;
+        w.e.book.active = 0;
+        w.e.selected.clear();
+        w.frame(vec![]);
+        let (nodes, links) = (w.e.sheet().nodes.len(), w.e.sheet().links.len());
+        // Connectors with a loose end can be selected, copied and deleted too.
+        w.e.selected = w.e.sheet().nodes.iter().map(|n| n.id).collect();
+        let ids: Vec<Item> = w.e.sheet().links.iter().map(|l| l.id).collect();
+        w.e.selected.extend(ids);
+        w.frame(vec![]);
+        w.e.copy();
+        w.e.paste();
+        w.frame(vec![]);
+        assert_eq!(w.e.sheet().nodes.len(), nodes * 2, "{name}");
+        assert_eq!(w.e.sheet().links.len(), links * 2, "{name}");
+        let id = w.e.sheet().links[0].id;
+        w.e.selected = vec![id];
+        w.frame(vec![]);
+        w.key(Key::Delete, false);
+        assert!(w.e.sheet().link(id).is_none(), "{name}");
+    }
+}

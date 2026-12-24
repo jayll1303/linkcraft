@@ -1,7 +1,7 @@
 //! Deterministic, pure-Rust hierarchical Auto-Layout (`TopDown` / `LeftRight`)
 //! and diagram validation for AI agents and interactive cleanup.
 
-use crate::model::{Id, Kind, Sheet};
+use crate::model::{End, Id, Kind, Sheet};
 use eframe::egui::{pos2, vec2, Rect};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -50,6 +50,11 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
     // Clear stale manual waypoints so connectors route cleanly around new positions.
     for link in &mut sheet.links {
         link.waypoints.clear();
+        for end in &mut link.ends {
+            if matches!(end, End::Port { .. }) {
+                *end = End::Auto;
+            }
+        }
     }
 
     let existing_ids: HashSet<Id> = sheet.nodes.iter().map(|n| n.id).collect();

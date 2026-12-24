@@ -2,7 +2,9 @@
 #![allow(dead_code)]
 
 use eframe::egui::{pos2, vec2, Pos2, Rect};
-use linkcraft::model::{Head, Id, Kind, Link, Node, Sheet, HEADS, KINDS};
+use linkcraft::model::{
+    End, Head, Id, Kind, LabelSide, Lane, Link, LinkFont, Look, Node, Place, Sheet, HEADS, KINDS,
+};
 use proptest::prelude::*;
 
 /// Container margins `mermaid::decode` keeps around children (left/top, right/bottom).
@@ -245,6 +247,78 @@ pub fn link_end() -> impl Strategy<Value = (Head, String)> {
             1 => "[a-z0-9*.]{1,4}",
         ],
     )
+}
+
+fn align() -> impl Strategy<Value = Place> {
+    prop::sample::select(vec![Place::Middle, Place::Start, Place::End])
+}
+
+/// Any styling a draw.io file can bring in; often LinkCraft's own default.
+pub fn look() -> impl Strategy<Value = Look> {
+    let lane = (
+        tenth(0, 60),
+        any::<bool>(),
+        prop::option::of(0u32..0x1000000),
+    )
+        .prop_map(|(size, left, body)| Lane { size, left, body });
+    prop_oneof![
+        1 => Just(Look::default()),
+        3 => (
+            any::<[bool; 7]>(),
+            (align(), align()),
+            prop::sample::select(vec![
+                LabelSide::Inside,
+                LabelSide::Above,
+                LabelSide::Left,
+                LabelSide::Right,
+            ]),
+            [tenth(-20, 60), tenth(-20, 60), tenth(-20, 60), tenth(-20, 60)],
+            prop::option::of(lane),
+            (0u8..16, 0u8..4, prop::option::of(tenth(0, 40))),
+        )
+            .prop_map(|(f, (align, valign), side, inset, lane, (open_sides, turn, radius))| Look {
+                no_fill: f[0],
+                no_stroke: f[1],
+                dashed: f[2],
+                italic: f[3],
+                nowrap: f[4],
+                align,
+                valign,
+                side,
+                inset,
+                lane,
+                bare: f[5],
+                sideways: f[6],
+                open_sides,
+                turn,
+                radius,
+            }),
+    ]
+}
+
+/// One end of a connector: floating, on a port, or on nothing.
+pub fn end() -> impl Strategy<Value = End> {
+    let at = |lo, hi| (tenth(lo, hi), tenth(lo, hi));
+    prop_oneof![
+        2 => Just(End::Auto),
+        2 => (0..=20, 0..=20, at(-30, 30), any::<bool>()).prop_map(|(x, y, d, snap)| End::Port {
+            at: vec2(x as f32 / 20., y as f32 / 20.),
+            offset: d.into(),
+            snap,
+        }),
+        1 => at(-1500, 1500).prop_map(|p| End::Free(p.into())),
+    ]
+}
+
+pub fn link_font() -> impl Strategy<Value = LinkFont> {
+    prop_oneof![
+        1 => Just(LinkFont::default()),
+        1 => (6u8..=60, any::<bool>(), 0u32..0x1000000).prop_map(|(size, bold, ink)| LinkFont {
+            size: size as f32,
+            bold,
+            ink,
+        }),
+    ]
 }
 
 /// One-line titles for class / entity boxes (no line breaks, no `<<`).

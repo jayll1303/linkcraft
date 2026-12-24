@@ -58,6 +58,7 @@ pub(super) fn matching_shapes(filter: &str) -> Vec<Kind> {
                 Kind::Cloud => "aws azure gcp network internet",
                 Kind::Document => "doc file report page",
                 Kind::Actor => "uml user person stick",
+                Kind::Line => "divider separator rule",
                 Kind::Lifeline => "sequence participant uml",
                 Kind::ActorLifeline => "sequence participant uml person",
                 Kind::Activation => "sequence bar uml",
@@ -857,6 +858,7 @@ impl Editor {
                 ui.checkbox(&mut e.arrow, "End arrow");
                 if wide(ui, "Reverse direction") {
                     std::mem::swap(&mut e.from, &mut e.to);
+                    e.ends.reverse();
                     std::mem::swap(&mut e.start_arrow, &mut e.arrow);
                     e.waypoints.reverse();
                 }
@@ -987,7 +989,7 @@ impl Editor {
             )
         } else if let Some(l) = self.sheet().link(id) {
             (
-                self.screen(midpoint(&l.path(self.sheet()))),
+                self.screen(l.label_point(&l.path(self.sheet()))),
                 155.,
                 14. * self.zoom,
                 true,

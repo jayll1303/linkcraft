@@ -1021,14 +1021,7 @@ impl Editor {
                     painter.line_segment([pos2(rect.min.x, y), pos2(rect.max.x, y)], node_stroke);
                 }
             } else if n.kind != Kind::Text {
-                draw_shape_in(
-                    &painter,
-                    n.kind,
-                    n.rect,
-                    to_screen,
-                    rgb(n.fill),
-                    node_stroke,
-                );
+                draw_node_shape(&painter, n, to_screen, node_stroke);
             }
             if let (Some(cl), true) = (&class, edit_id != Some(n.id)) {
                 painter.text(
@@ -1066,15 +1059,7 @@ impl Editor {
                 }
             } else if edit_id != Some(n.id) {
                 let text = text_cache.formatted_for(n);
-                let (at, align) = if n.label_below {
-                    (
-                        pos2(rect.center().x, rect.max.y + 4. * z),
-                        Align2::CENTER_TOP,
-                    )
-                } else {
-                    (to_screen(n.kind.text_center(n.rect)), Align2::CENTER_CENTER)
-                };
-                painter.text(at, align, text, font(n.size * z, n.bold), rgb(n.ink));
+                draw_label(&painter, n, text, to_screen(n.label_spot().at), z);
             }
             if sel && selected.len() == 1 {
                 // Signature MS Visio white square handles with green border
@@ -1193,8 +1178,13 @@ impl Editor {
                 }
             }
             if !edge.text.is_empty() && edit_id != Some(edge.id) {
-                let at = to_screen(midpoint(path));
-                let galley = painter.layout_no_wrap(edge.text.clone(), font(14. * z, true), c);
+                let at = to_screen(edge.label_point(path));
+                let galley = painter.layout(
+                    edge.text.clone(),
+                    font(edge.font.size * z, edge.font.bold),
+                    if is_selected { c } else { rgb(edge.font.ink) },
+                    f32::INFINITY,
+                );
                 let bounds = Rect::from_center_size(at, galley.size());
                 painter.rect_filled(bounds.expand2(vec2(6., 2.)), 3., Color32::WHITE);
                 painter.galley(bounds.min, galley, c);

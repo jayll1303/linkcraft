@@ -136,12 +136,85 @@ pub fn draw_shape_in(
 ) {
     let map = |pts: Vec<Pos2>| pts.into_iter().map(&to_screen).collect::<Vec<_>>();
     // A block section is only a divider line.
-    if k != Kind::Section {
+    if !matches!(k, Kind::Section | Kind::Line) {
         p.add(Shape::convex_polygon(map(k.outline(r)), fill, stroke));
     }
     for row in k.details(r) {
         p.add(Shape::line(map(row), stroke));
     }
+}
+/// Draw a shape on the page with its own styling. Parts are measured on the page
+/// and then mapped, so a fixed-size title band scales with the zoom.
+pub fn draw_node_shape(p: &Painter, n: &Node, to_screen: impl Fn(Pos2) -> Pos2, stroke: Stroke) {
+    let map = |pts: Vec<Pos2>| pts.into_iter().map(&to_screen).collect::<Vec<_>>();
+    let line = |mut pts: Vec<Pos2>, closed: bool| {
+        if n.look.no_stroke {
+            return;
+        }
+        if closed {
+            pts.extend(pts.first().copied());
+        }
+        if n.look.dashed {
+            p.extend(Shape::dashed_line(&pts, stroke, 6., 5.));
+        } else {
+            p.add(Shape::line(pts, stroke));
+        }
+    };
+    let outline = map(n.outline());
+    if n.outlined() {
+        if let Some(fill) = n.body_fill() {
+            p.add(Shape::convex_polygon(
+                outline.clone(),
+                rgb(fill),
+                Stroke::NONE,
+            ));
+        }
+        if let Some(b) = n.band().filter(|_| !n.look.no_fill) {
+            let band = Rect::from_min_max(to_screen(b.min), to_screen(b.max));
+            p.rect_filled(band, 0., rgb(n.fill));
+        }
+        match n.sides() {
+            Some(sides) => sides.into_iter().for_each(|side| line(map(side), false)),
+            None => line(outline, true),
+        }
+    }
+    for row in n.details() {
+        line(map(row), false);
+    }
+}
+/// Draw a label at `at`, the screen position of its anchor.
+pub fn draw_label(p: &Painter, n: &Node, text: &str, at: Pos2, zoom: f32) {
+    let spot = n.label_spot();
+    let along = |a: Place| match a {
+        Place::Middle => 0.5,
+        Place::Start => 0.,
+        Place::End => 1.,
+    };
+    let mut job = text::LayoutJob::simple(
+        text.to_owned(),
+        font(n.size * zoom, n.bold),
+        rgb(n.ink),
+        f32::INFINITY,
+    );
+    job.halign = match spot.align {
+        Place::Middle => eframe::egui::Align::Center,
+        Place::Start => eframe::egui::Align::Min,
+        Place::End => eframe::egui::Align::Max,
+    };
+    for s in &mut job.sections {
+        s.format.italics = n.look.italic;
+    }
+    let galley = p.layout_job(job);
+    let h = galley.size().y;
+    if spot.turned {
+        // Turned a quarter left: the text's own "down" points right on screen.
+        let shape = epaint::TextShape::new(at - vec2(h / 2., 0.), galley, rgb(n.ink))
+            .with_angle(-std::f32::consts::FRAC_PI_2);
+        p.add(shape);
+        return;
+    }
+    // `halign` already places the lines around x; only the height is left.
+    p.galley(at - vec2(0., h * along(spot.valign)), galley, rgb(n.ink));
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
