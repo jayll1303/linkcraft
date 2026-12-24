@@ -75,7 +75,7 @@ fn mermaid_bare_node_ids_declare_nodes() {
 #[test]
 fn mermaid_huge_layout_sizes_are_clamped() {
     let s = mermaid::decode("flowchart LR\n A\n%% @pos A 0 0 999999 999999\n").unwrap();
-    assert!(s.nodes[0].rect.width() <= 10_000.);
+    assert!(s.nodes[0].rect.width() <= linkcraft::model::MAX_EXTENT);
 }
 
 #[test]

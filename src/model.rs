@@ -36,8 +36,20 @@ pub enum Kind {
     Cloud,
     Document,
     Actor,
+    /// Sequence participant: a head box with a vertical life line below it.
+    Lifeline,
+    /// Sequence participant drawn as a stick figure.
+    ActorLifeline,
+    /// Thin bar on a life line while the participant is busy.
+    Activation,
+    /// Sequence block (`loop`, `alt`, `opt`, `par`, ...) around some messages.
+    Frame,
+    /// Divider inside a [`Kind::Frame`] (`else`, `and`, `option`).
+    Section,
 }
-pub const KINDS: [Kind; 17] = [
+/// Largest width or height a shape may have, in every format and editor path.
+pub const MAX_EXTENT: f32 = 100_000.;
+pub const KINDS: [Kind; 22] = [
     Kind::Process,
     Kind::Round,
     Kind::Decision,
@@ -55,6 +67,11 @@ pub const KINDS: [Kind; 17] = [
     Kind::Cloud,
     Kind::Document,
     Kind::Actor,
+    Kind::Lifeline,
+    Kind::ActorLifeline,
+    Kind::Activation,
+    Kind::Frame,
+    Kind::Section,
 ];
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -76,7 +93,50 @@ impl Kind {
             Self::Cloud => "Cloud",
             Self::Document => "Document",
             Self::Actor => "Actor",
+            Self::Lifeline => "Lifeline",
+            Self::ActorLifeline => "Actor lifeline",
+            Self::Activation => "Activation",
+            Self::Frame => "Sequence block",
+            Self::Section => "Block section",
         }
+    }
+    /// Label a freshly inserted shape starts with.
+    fn default_text(self) -> &'static str {
+        match self {
+            Self::Activation => "",
+            Self::Frame => "loop",
+            Self::Section => "else",
+            _ => self.name(),
+        }
+    }
+    pub fn is_lifeline(self) -> bool {
+        matches!(self, Self::Lifeline | Self::ActorLifeline)
+    }
+    /// Drawing order: 0 behind everything, 1 above that but behind connectors,
+    /// 2 on top of connectors.
+    pub fn layer(self) -> u8 {
+        match self {
+            Self::Container | Self::Frame | Self::Section => 0,
+            Self::Lifeline | Self::ActorLifeline => 1,
+            _ => 2,
+        }
+    }
+    /// Smallest size the editor lets a shape be resized to.
+    pub fn min_size(self) -> Vec2 {
+        match self {
+            Self::Activation => vec2(8., 12.),
+            Self::Section => vec2(40., 18.),
+            _ => vec2(40., 28.),
+        }
+    }
+    /// Height of the head box at the top of a life line.
+    pub fn head_height(self, r: Rect) -> f32 {
+        let full: f32 = if self == Self::ActorLifeline {
+            64.
+        } else {
+            40.
+        };
+        r.height().min(full.min(r.height() * 0.6))
     }
     pub fn size(self) -> Vec2 {
         match self {
@@ -90,6 +150,10 @@ impl Kind {
             Self::Cloud => vec2(168., 96.),
             Self::Document => vec2(156., 84.),
             Self::Actor => vec2(96., 116.),
+            Self::Lifeline | Self::ActorLifeline => vec2(140., 320.),
+            Self::Activation => vec2(12., 80.),
+            Self::Frame => vec2(280., 160.),
+            Self::Section => vec2(280., 24.),
             _ => vec2(156., 68.),
         }
     }
@@ -105,6 +169,10 @@ impl Kind {
         let (x, y, w, h) = (r.left(), r.top(), r.width(), r.height());
         let q = |u: f32, v: f32| p(x + u * w, y + v * h);
         match self {
+            Self::Lifeline | Self::ActorLifeline => {
+                let head = y + self.head_height(r);
+                vec![q(0., 0.), q(1., 0.), p(x + w, head), p(x, head)]
+            }
             Self::Decision => vec![q(0.5, 0.), q(1., 0.5), q(0.5, 1.), q(0., 0.5)],
             Self::Data => vec![q(0.18, 0.), q(1., 0.), q(0.82, 1.), q(0., 1.)],
             Self::Triangle => vec![q(0., 0.), q(1., 0.5), q(0., 1.)],
@@ -195,6 +263,29 @@ impl Kind {
                 vec![q(0.08, 0.), q(0.08, 1.)],
                 vec![q(0.92, 0.), q(0.92, 1.)],
             ],
+            Self::Section => vec![vec![q(0., 0.), q(1., 0.)]],
+            Self::Lifeline | Self::ActorLifeline => {
+                let h = self.head_height(r);
+                let cx = r.center().x;
+                let mut out = vec![vec![p(cx, r.min.y + h), p(cx, r.max.y)]];
+                if self == Self::ActorLifeline {
+                    // Stick figure in the upper part of the head, above the name.
+                    let u = h / 64.;
+                    let at = |dx: f32, dy: f32| p(cx + dx * u, r.min.y + dy * u);
+                    out.push(
+                        (0..=16)
+                            .map(|i| {
+                                let t = i as f32 * std::f32::consts::TAU / 16.;
+                                at(5. * t.cos(), 10. + 5. * t.sin())
+                            })
+                            .collect(),
+                    );
+                    out.push(vec![at(0., 15.), at(0., 28.)]);
+                    out.push(vec![at(-9., 19.), at(9., 19.)]);
+                    out.push(vec![at(-7., 38.), at(0., 28.), at(7., 38.)]);
+                }
+                out
+            }
             Self::Container => {
                 let h = (r.height() * 0.22).min(34.);
                 vec![vec![p(r.min.x, r.min.y + h), p(r.max.x, r.min.y + h)]]
@@ -230,6 +321,9 @@ impl Kind {
             Self::Triangle => r.center() + vec2(-r.width() * 0.15, 0.),
             Self::Class => r.center() + vec2(0., -r.height() * 0.36),
             Self::Actor => r.center() + vec2(0., r.height() * 0.35),
+            Self::Lifeline => p(r.center().x, r.min.y + self.head_height(r) * 0.5),
+            Self::ActorLifeline => p(r.center().x, r.min.y + self.head_height(r) * 0.8),
+            Self::Frame => p(r.center().x, r.min.y + (r.height() * 0.5).min(14.)),
             _ => r.center(),
         }
     }
@@ -260,7 +354,7 @@ impl Node {
             parent: None,
             kind,
             rect: Rect::from_center_size(pos, kind.size()),
-            text: kind.name().to_owned(),
+            text: kind.default_text().to_owned(),
             fill,
             stroke,
             ink: INK,
@@ -270,6 +364,10 @@ impl Node {
             label_below: false,
             key: String::new(),
         }
+    }
+    /// A `rect` sequence block is only a coloured background; its label is the colour.
+    pub fn label_hidden(&self) -> bool {
+        self.kind == Kind::Frame && self.text.split_whitespace().next() == Some("rect")
     }
     pub fn text_anchor(&self) -> Pos2 {
         if self.label_below {
@@ -282,12 +380,35 @@ impl Node {
         if !self.rect.contains(pos) {
             return false;
         }
+        match self.kind {
+            // The space beside a life line stays free for messages.
+            Kind::Lifeline | Kind::ActorLifeline => {
+                return pos.y <= self.rect.min.y + self.kind.head_height(self.rect)
+                    || (pos.x - self.rect.center().x).abs() <= 6.;
+            }
+            // A block is grabbed by its border or title, not by what it encloses.
+            Kind::Frame => {
+                return !self.rect.shrink(6.).contains(pos) || pos.y <= self.rect.min.y + 26.;
+            }
+            _ => {}
+        }
         let points = self.kind.outline(self.rect);
         let inside = segments(&points).all(|(a, b)| cross(b - a, pos - a) >= -0.001);
         inside
     }
     pub fn anchor(&self, toward: Pos2) -> Pos2 {
         let c = self.rect.center();
+        if self.kind.is_lifeline() {
+            let head = self.rect.min.y + self.kind.head_height(self.rect);
+            let y = toward.y.clamp(self.rect.min.y, self.rect.max.y);
+            return if y > head {
+                p(c.x, y)
+            } else if toward.x < c.x {
+                p(self.rect.min.x, y)
+            } else {
+                p(self.rect.max.x, y)
+            };
+        }
         let d = (toward - c).normalized();
         let points = self.kind.outline(self.rect);
         let mut t = f32::INFINITY;
@@ -337,9 +458,13 @@ pub enum Head {
     OneOrMany,
     /// ER `}o` / `o{`: zero or more.
     ZeroOrMany,
+    /// Cross: a lost message.
+    Cross,
+    /// Open arrow: an asynchronous message.
+    Open,
 }
 
-pub const HEADS: [Head; 8] = [
+pub const HEADS: [Head; 10] = [
     Head::Auto,
     Head::Triangle,
     Head::Diamond,
@@ -348,6 +473,8 @@ pub const HEADS: [Head; 8] = [
     Head::ZeroOrOne,
     Head::OneOrMany,
     Head::ZeroOrMany,
+    Head::Cross,
+    Head::Open,
 ];
 
 impl Head {
@@ -361,6 +488,8 @@ impl Head {
             Head::ZeroOrOne => "zeroOrOne",
             Head::OneOrMany => "oneOrMany",
             Head::ZeroOrMany => "zeroOrMany",
+            Head::Cross => "cross",
+            Head::Open => "open",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -437,6 +566,18 @@ pub fn head_marks(head: Head, tip: Pos2, from: Pos2) -> Vec<MarkPart> {
         Head::ZeroOrOne => vec![bar(6.), circle(15.)],
         Head::OneOrMany => vec![crow, foot, bar(16.)],
         Head::ZeroOrMany => vec![crow, foot, circle(19.)],
+        Head::Cross => [(13., 3.), (3., 13.)]
+            .map(|(a, b)| MarkPart {
+                pts: vec![at(a, 5.), at(b, -5.)],
+                closed: false,
+                fill: None,
+            })
+            .into(),
+        Head::Open => vec![MarkPart {
+            pts: vec![at(10., 5.), tip, at(10., -5.)],
+            closed: false,
+            fill: None,
+        }],
     }
 }
 
@@ -568,6 +709,9 @@ impl Link {
         let (Some(a), Some(b)) = (sheet.node(self.from), sheet.node(self.to)) else {
             return vec![];
         };
+        if let Some(path) = crate::sequence::message_path(self, sheet) {
+            return path;
+        }
         if !self.waypoints.is_empty() {
             let mut v = Vec::with_capacity(self.waypoints.len() + 2);
             v.push(a.anchor(self.waypoints[0]));
@@ -1160,8 +1304,17 @@ mod tests {
     fn all_shapes_have_visible_center_and_a_boundary() {
         for k in KINDS {
             let n = Node::new(2, k, p(0., 0.), 0);
-            assert!(n.contains(p(0., 0.)), "{k:?}");
-            assert!(n.anchor(p(500., 0.)).x > 40.);
+            // A block is grabbed by its border, so its middle belongs to what it encloses.
+            assert_eq!(n.contains(p(0., 0.)), k != Kind::Frame, "{k:?}");
+            if k == Kind::Frame {
+                assert!(n.contains(n.rect.center_top() + vec2(0., 0.5)));
+            }
+            let edge = n.anchor(p(500., 0.)).x;
+            if k.is_lifeline() {
+                assert_eq!(edge, 0., "messages meet the line itself");
+            } else {
+                assert!(edge > k.size().x * 0.25, "{k:?}");
+            }
         }
     }
     #[test]

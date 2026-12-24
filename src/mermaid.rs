@@ -1,5 +1,6 @@
 //! Two-way Mermaid code-to-diagram parser and serializer for `flowchart` /
-//! `graph`, `erDiagram` (see [`er`]) and `classDiagram` (see [`class`]).
+//! `graph`, `erDiagram` (see [`er`]), `classDiagram` (see [`class`]) and
+//! `sequenceDiagram` (see [`mod@sequence`]).
 //! Supports `TD`/`TB`/`LR`/`RL`/`BT`, common node shapes, `subgraph ... end`
 //! containers, edge labels/styles, and automatic hierarchical layout on import.
 //!
@@ -10,10 +11,11 @@
 
 mod class;
 mod er;
+mod sequence;
 
 use crate::{
     layout::{self, Direction},
-    model::{Id, Kind, Link, Node, Sheet},
+    model::{Id, Kind, Link, Node, Sheet, MAX_EXTENT},
 };
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +46,8 @@ pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, S
         Flavor::Flowchart => parse_flowchart(source)?,
         Flavor::Er => er::parse(source)?,
         Flavor::Class => class::parse(source)?,
+        // Order is position here, so it restores its own layout.
+        Flavor::Sequence => return sequence::decode(source, saved, prior),
     };
     if let Some(prior) = prior {
         saved.merge_prior(prior);
@@ -61,6 +65,7 @@ pub enum Flavor {
     Flowchart,
     Er,
     Class,
+    Sequence,
 }
 
 impl Flavor {
@@ -69,6 +74,7 @@ impl Flavor {
             Flavor::Flowchart => "flowchart",
             Flavor::Er => "er",
             Flavor::Class => "class",
+            Flavor::Sequence => "sequence",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -76,6 +82,7 @@ impl Flavor {
             "flowchart" | "graph" => Some(Flavor::Flowchart),
             "er" | "erdiagram" => Some(Flavor::Er),
             "class" | "classdiagram" => Some(Flavor::Class),
+            "sequence" | "sequencediagram" => Some(Flavor::Sequence),
             _ => None,
         }
     }
@@ -105,6 +112,8 @@ fn header_flavor(source: &str) -> Option<Flavor> {
         Some(Flavor::Er)
     } else if first.starts_with("classdiagram") {
         Some(Flavor::Class)
+    } else if first.starts_with("sequencediagram") {
+        Some(Flavor::Sequence)
     } else if first.starts_with("flowchart") || first.starts_with("graph") {
         Some(Flavor::Flowchart)
     } else {
@@ -250,8 +259,10 @@ impl SavedLayout {
                 let nums: Vec<f32> = parts.filter_map(parse_finite).collect();
                 if let [x, y, w, h] = nums[..] {
                     if w > 0. && h > 0. {
-                        let r =
-                            Rect::from_min_size(pos2(x, y), vec2(w.min(10_000.), h.min(10_000.)));
+                        let r = Rect::from_min_size(
+                            pos2(x, y),
+                            vec2(w.min(MAX_EXTENT), h.min(MAX_EXTENT)),
+                        );
                         self.pos.insert(key.to_owned(), r);
                     }
                 }
@@ -491,11 +502,15 @@ pub fn encode(sheet: &Sheet) -> String {
     encode_as(sheet, flavor_of(sheet))
 }
 
-/// The diagram type a sheet reads best as: `erDiagram` when it has crow's-foot
+/// The diagram type a sheet reads best as: `sequenceDiagram` when it is made of
+/// life lines, `erDiagram` when it has crow's-foot
 /// ends or entity attribute lines (and no groups), `classDiagram` when it has
 /// UML ends or every shape is a class box (and no link touches a group),
 /// otherwise `flowchart`.
 pub fn flavor_of(sheet: &Sheet) -> Flavor {
+    if crate::sequence::is_sequence(sheet) {
+        return Flavor::Sequence;
+    }
     // ER has no grouping and class diagrams cannot link to a namespace, so a
     // sheet only takes those forms when nothing would be dropped.
     let groups: HashSet<Id> = sheet
@@ -548,6 +563,9 @@ pub fn flavor_of(sheet: &Sheet) -> Flavor {
 
 /// [`encode`] with a chosen diagram type.
 pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
+    if flavor == Flavor::Sequence {
+        return sequence::encode(sheet);
+    }
     let mut out = String::new();
     let dir = infer_direction(sheet);
     // Nodes in the order they appear in the text, which is also the order `decode`
@@ -561,6 +579,7 @@ pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
         }
         Flavor::Er => er::encode(sheet, dir, &mut order, &mut out),
         Flavor::Class => class::encode(sheet, dir, &mut order, &mut out),
+        Flavor::Sequence => unreachable!("written above"),
     };
     if order.is_empty() {
         return out;

@@ -37,6 +37,9 @@ pub fn font(bold: bool) -> Option<(String, Vec<u8>)> {
 }
 
 pub fn lines(n: &Node) -> Vec<String> {
+    if n.label_hidden() {
+        return vec![];
+    }
     let ratio = match n.kind {
         Kind::Decision => 0.72,
         Kind::Triangle => 0.52,
@@ -209,16 +212,19 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             None => (format!("#{:06x}", n.fill), n.stroke, n.ink, ""),
         };
         if n.kind != Kind::Text || ghost.is_some() {
-            writeln!(
-                s,
-                r##"<polygon points="{}" fill="{}" stroke="#{:06x}" stroke-width="{}"{}/>"##,
-                points(&n.kind.outline(n.rect)),
-                fill,
-                stroke,
-                n.width.max(if ghost.is_some() { 2. } else { 0. }),
-                extra
-            )
-            .unwrap();
+            // A block section is only a divider line.
+            if n.kind != Kind::Section {
+                writeln!(
+                    s,
+                    r##"<polygon points="{}" fill="{}" stroke="#{:06x}" stroke-width="{}"{}/>"##,
+                    points(&n.kind.outline(n.rect)),
+                    fill,
+                    stroke,
+                    n.width.max(if ghost.is_some() { 2. } else { 0. }),
+                    extra
+                )
+                .unwrap();
+            }
             for pts in n
                 .kind
                 .details(n.rect)
@@ -262,8 +268,10 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             .unwrap();
         }
     };
-    for n in page.nodes.iter().filter(|n| n.kind == Kind::Container) {
-        draw_node(&mut s, n, None);
+    for layer in [0, 1] {
+        for n in page.nodes.iter().filter(|n| n.kind.layer() == layer) {
+            draw_node(&mut s, n, None);
+        }
     }
     for e in &page.links {
         let pts = e.path(page);
@@ -353,7 +361,7 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
         .unwrap();
         text(&mut s, r.center(), &lines, 14., true, INK);
     }
-    for n in page.nodes.iter().filter(|n| n.kind != Kind::Container) {
+    for n in page.nodes.iter().filter(|n| n.kind.layer() == 2) {
         draw_node(&mut s, n, None);
     }
     // Removed items go on top, unfilled, so they stay visible where something new now sits.

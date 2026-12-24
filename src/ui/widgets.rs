@@ -122,9 +122,25 @@ mod icon_tests {
     }
 }
 pub fn draw_shape(p: &Painter, k: Kind, r: Rect, fill: Color32, stroke: Stroke) {
-    p.add(Shape::convex_polygon(k.outline(r), fill, stroke));
+    draw_shape_in(p, k, r, |at| at, fill, stroke);
+}
+/// Draw a shape from its size on the page, so parts with a fixed height (such as
+/// a life line's head) scale with the zoom like everything else.
+pub fn draw_shape_in(
+    p: &Painter,
+    k: Kind,
+    r: Rect,
+    to_screen: impl Fn(Pos2) -> Pos2,
+    fill: Color32,
+    stroke: Stroke,
+) {
+    let map = |pts: Vec<Pos2>| pts.into_iter().map(&to_screen).collect::<Vec<_>>();
+    // A block section is only a divider line.
+    if k != Kind::Section {
+        p.add(Shape::convex_polygon(map(k.outline(r)), fill, stroke));
+    }
     for row in k.details(r) {
-        p.add(Shape::line(row, stroke));
+        p.add(Shape::line(map(row), stroke));
     }
 }
 #[derive(Clone, Copy, PartialEq)]
