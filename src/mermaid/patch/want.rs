@@ -330,17 +330,42 @@ impl Want {
         self.by_key.get(key).map(|&i| &self.nodes[i])
     }
 
-    /// The wanted link behind each link of `view`, by link id.
+    /// The wanted link behind each link of `view`, by link id: links of one pair
+    /// of nodes are told apart by their order.
     pub fn assign(&self, view: &View) -> HashMap<Id, usize> {
-        let mut nth: HashMap<Pair, usize> = HashMap::new();
         let mut out = HashMap::new();
-        for l in &view.parsed.sheet.links {
-            let pair = view.pair(l);
-            let k = nth.entry(pair.clone()).or_default();
-            if let Some(&i) = self.pairs.get(&pair).and_then(|v| v.get(*k)) {
-                out.insert(l.id, i);
+        for (pair, texts) in links_by_pair(view) {
+            if let Some(wanted) = self.pairs.get(&pair) {
+                out.extend(texts.iter().copied().zip(wanted.iter().copied()));
             }
-            *k += 1;
+        }
+        out
+    }
+
+    /// Like [`Want::assign`] once statements may have changed places or gone:
+    /// where the order does not fit, links that already look right come first.
+    pub fn assign_moved(&self, view: &View) -> HashMap<Id, usize> {
+        let mut out = HashMap::new();
+        for (pair, texts) in links_by_pair(view) {
+            let Some(wanted) = self.pairs.get(&pair) else {
+                continue;
+            };
+            let fits = |id: &Id, w: usize| {
+                let drawn = view.canon.as_ref().and_then(|c| c.link(*id));
+                drawn.is_some_and(|l| same_link(l, &self.links[w].link))
+            };
+            let mut open = wanted.clone();
+            if texts.iter().zip(wanted).any(|(id, w)| !fits(id, *w)) {
+                for id in &texts {
+                    if let Some(k) = open.iter().position(|w| fits(id, *w)) {
+                        out.insert(*id, open.remove(k));
+                    }
+                }
+            }
+            let rest: Vec<Id> = (texts.into_iter())
+                .filter(|id| !out.contains_key(id))
+                .collect();
+            out.extend(rest.into_iter().zip(open));
         }
         out
     }
@@ -430,7 +455,7 @@ impl Want {
                 return None;
             }
         }
-        let assigned = self.assign(&view);
+        let assigned = self.assign_moved(&view);
         for l in &canon.links {
             let real = style::link_props(view.parsed.sheet.link(l.id)?);
             let w = &self.links[*assigned.get(&l.id)?];
@@ -441,6 +466,14 @@ impl Want {
         }
         Some(ids)
     }
+}
+
+fn links_by_pair(view: &View) -> HashMap<Pair, Vec<Id>> {
+    let mut out: HashMap<Pair, Vec<Id>> = HashMap::new();
+    for l in &view.parsed.sheet.links {
+        out.entry(view.pair(l)).or_default().push(l.id);
+    }
+    out
 }
 
 /// Equal in everything a statement spells out.

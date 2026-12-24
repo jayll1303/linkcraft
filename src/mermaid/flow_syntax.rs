@@ -367,7 +367,7 @@ fn edge_at(s: &str, i: usize) -> Option<(EdgeExpr<'_>, usize)> {
 /// `-- text -->`, `== text ==>`, `-. text .->` with the opening at `j`.
 fn inline_label(s: &str, j: usize) -> Option<(&str, usize, bool)> {
     let b = s.as_bytes();
-    let c = b[j];
+    let c = *b.get(j)?;
     let open = match c {
         b'-' if b.get(j + 1) == Some(&b'.') => 2,
         b'-' | b'=' if run(b, j, c) == 2 => 2,

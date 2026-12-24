@@ -24,12 +24,12 @@ pub(super) fn minimal(base: &View, want: &Want) -> Option<String> {
     let mut text = rename_namespaces(base, want);
     text = remove(&View::of(&text), want)?;
     let view = View::of(&text);
-    text = splice(&text, relabel(&view, want)?);
+    text = splice(&text, relabel(&view, want, want.assign(&view))?);
     text = members(&View::of(&text), want)?;
     text = finish(text, want)?;
     // Moving statements can let another declaration of the same node win.
     let view = View::of(&text);
-    let edits = relabel(&view, want)?;
+    let edits = relabel(&view, want, want.assign_moved(&view))?;
     Some(splice(&text, edits))
 }
 
@@ -811,7 +811,7 @@ fn defining(view: &View, id: Id, flavor: Flavor) -> Option<&Mention> {
 type Edits = Vec<(Range<usize>, String)>;
 
 /// Change labels, shapes and operators where they are written.
-fn relabel(view: &View, want: &Want) -> Option<Edits> {
+fn relabel(view: &View, want: &Want, assigned: HashMap<Id, usize>) -> Option<Edits> {
     let canon = view.canon.as_ref()?;
     let mut edits = Edits::new();
     for n in &canon.nodes {
@@ -865,7 +865,6 @@ fn relabel(view: &View, want: &Want) -> Option<Edits> {
         }
     }
 
-    let assigned = want.assign(view);
     let canon_links: HashMap<Id, &Link> = canon.links.iter().map(|l| (l.id, l)).collect();
     for stmt in view.stmts() {
         for hop in stmt.hops() {
@@ -1400,7 +1399,7 @@ fn add_missing(view: &View, want: &Want) -> String {
         let lines = want.declare(n).into_iter().map(Piece::new).collect();
         index.put(&mut plan, place, lines);
     }
-    let drawn: HashSet<usize> = want.assign(view).into_values().collect();
+    let drawn: HashSet<usize> = want.assign_moved(view).into_values().collect();
     let new: Vec<Piece> = (want.links.iter().enumerate())
         .filter(|(i, _)| !drawn.contains(i))
         .map(|(_, l)| Piece {
@@ -1456,7 +1455,7 @@ fn restyle(text: String, want: &Want) -> String {
         let props = missing(&w.style, style::node_props(n));
         set(own, format!("style {}", n.key), props);
     }
-    let assigned = want.assign(&view);
+    let assigned = want.assign_moved(&view);
     let numbers: HashMap<Id, usize> = (view.parsed.map.links().enumerate())
         .filter_map(|(i, l)| Some((l.id?, i)))
         .collect();
