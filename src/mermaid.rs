@@ -229,9 +229,9 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
                 cont.rect = Rect::from_min_size(cont.rect.min, Kind::Container.size());
                 cont.text = sg_title;
                 cont.bold = true;
-                cont.parent = cont.parent.or(parent.filter(|p| *p != cid));
                 cont.key = sg_key.clone();
             }
+            adopt(&mut sheet, cid, parent);
             if !sg_key.is_empty() {
                 key_to_id.insert(sg_key, cid);
             }
@@ -979,6 +979,20 @@ fn parse_subgraph_header(rest: &str) -> (String, String) {
     (key, cleaned)
 }
 
+/// The first container that mentions a node owns it, unless that is the node
+/// itself or something inside it.
+fn adopt(sheet: &mut Sheet, id: Id, parent: Option<Id>) {
+    let Some(p) = parent.filter(|p| *p != id) else {
+        return;
+    };
+    let mut above = std::iter::successors(Some(p), |p| sheet.node(*p)?.parent);
+    if sheet.node(id).is_some_and(|n| n.parent.is_none()) && above.all(|a| a != id) {
+        if let Some(n) = sheet.nodes.iter_mut().find(|n| n.id == id) {
+            n.parent = Some(p);
+        }
+    }
+}
+
 fn upsert_node(
     sheet: &mut Sheet,
     key_to_id: &mut HashMap<String, Id>,
@@ -994,10 +1008,8 @@ fn upsert_node(
             if let Some(lbl) = expr.text() {
                 node.text = lbl;
             }
-            if node.parent.is_none() && parent.is_some() && parent != Some(existing) {
-                node.parent = parent;
-            }
         }
+        adopt(sheet, existing, parent);
         return existing;
     }
 

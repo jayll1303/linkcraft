@@ -1365,10 +1365,12 @@ fn move_nodes(view: &View, want: &Want) -> String {
         }
         plan.replace.insert(i, names);
     }
+    let seen_in = seen.clone();
     drop_leftovers(&mut plan, leftovers, seen);
     for n in &canon.nodes {
         if let Some(Some(to)) = moving.get(&n.id) {
-            if !arrived.contains(&n.id) {
+            let named = seen_in.get(&n.id).is_some_and(|p| p.contains(&Some(*to)));
+            if !arrived.contains(&n.id) && !named {
                 let name = Piece::new(want.bare(&n_key(view, n.id)));
                 index.put(&mut plan, Place::In(*to), vec![name]);
             }

@@ -123,7 +123,7 @@ fn flow_with_layout() -> String {
     let s = mermaid::decode(FLOW).unwrap();
     let full = mermaid::encode(&s);
     let at = full.find("%% linkcraft layout").unwrap();
-    format!("{FLOW}\n{}", full[at..])
+    format!("{FLOW}\n{}", &full[at..])
 }
 
 #[test]
@@ -997,11 +997,13 @@ fn apply(s: &mut Sheet, e: &Edit) -> Vec<String> {
                 .map(|n| n.id)
                 .collect();
             let node = &s.nodes[n(i)];
-            let (id, container) = (node.id, node.kind == Kind::Container);
+            let id = node.id;
             let to = (p % (groups.len() + 1)).checked_sub(1).map(|g| groups[g]);
-            // An edge written in the old container leaves with the node.
+            // An edge written in the old container leaves with the node, and one in
+            // a moved container leaves when it would now claim the other end.
+            let moved = s.descendants(&[id]);
             let mut touched: Vec<String> = (s.links.iter())
-                .filter(|l| !container && (l.from == id || l.to == id))
+                .filter(|l| moved.contains(&l.from) || moved.contains(&l.to))
                 .flat_map(|l| [l.from, l.to])
                 .map(|id| key(s, id))
                 .collect();
@@ -1011,8 +1013,9 @@ fn apply(s: &mut Sheet, e: &Edit) -> Vec<String> {
         }
         Edit::Group(a, b) => {
             let ids = [s.nodes[n(a)].id, s.nodes[n(b)].id];
+            let moved = s.descendants(&ids);
             let touched: Vec<String> = (s.links.iter())
-                .filter(|l| ids.contains(&l.from) || ids.contains(&l.to))
+                .filter(|l| moved.contains(&l.from) || moved.contains(&l.to))
                 .flat_map(|l| [l.from, l.to])
                 .chain(ids)
                 .map(|id| key(s, id))
@@ -1261,7 +1264,7 @@ proptest! {
         let mut src = if class { CLASS } else { ER }.to_string();
         if with_layout {
             let full = mermaid::encode(&mermaid::decode(&src).unwrap());
-            src = format!("{src}\n{}", full[full.find("%% linkcraft").unwrap()..]);
+            src = format!("{src}\n{}", &full[full.find("%% linkcraft").unwrap()..]);
         }
         let before = mermaid::decode(&src).unwrap();
         let source = Source::new(&src, &before);
