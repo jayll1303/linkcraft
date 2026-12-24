@@ -37,7 +37,15 @@ pub(super) fn minimal(base: &View, want: &Want) -> Option<String> {
 pub(super) fn finish(text: String, want: &Want) -> Option<String> {
     let text = add_containers(text, want)?;
     let text = move_containers(text, want)?;
-    let text = move_nodes(&View::of(&text), want);
+    let mut text = text;
+    // An edge that leaves takes its nodes' mentions along, so look again.
+    for _ in 0..4 {
+        let moved = move_nodes(&View::of(&text), want);
+        if moved == text {
+            break;
+        }
+        text = moved;
+    }
     let text = add_missing(&View::of(&text), want);
     Some(restyle(text, want))
 }
@@ -1290,9 +1298,21 @@ fn move_nodes(view: &View, want: &Want) -> String {
     let mut leftovers = Vec::new();
     let mut seen: HashMap<Id, Vec<Option<Id>>> = HashMap::new();
     let place = |to: Option<Id>| to.map_or(Place::Top, Place::In);
+    // First statement that names a node where it belongs; later ones elsewhere
+    // no longer matter.
+    let mut at_home: HashMap<Id, usize> = HashMap::new();
+    for (i, stmt) in view.stmts().iter().enumerate() {
+        for m in stmt.mentions().filter(|_| stmt.parent.is_some()) {
+            if moving.get(&m.node) == Some(&stmt.parent) {
+                at_home.entry(m.node).or_insert(i);
+            }
+        }
+    }
     for (i, stmt) in view.stmts().iter().enumerate() {
         let wrong = |m: &Mention| {
-            stmt.parent.is_some() && moving.get(&m.node).is_some_and(|to| *to != stmt.parent)
+            stmt.parent.is_some()
+                && moving.get(&m.node).is_some_and(|to| *to != stmt.parent)
+                && at_home.get(&m.node).is_none_or(|home| i < *home)
         };
         let StmtKind::Graph {
             groups,
