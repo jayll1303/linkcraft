@@ -468,7 +468,7 @@ impl Editor {
                 .sheet()
                 .links
                 .iter()
-                .filter(|v| ids.contains(&v.from) && ids.contains(&v.to))
+                .filter(|v| v.joins(&ids))
                 .cloned()
                 .collect(),
         };
@@ -509,8 +509,14 @@ impl Editor {
         for l in &mut data.links {
             l.id = next;
             next += 1;
-            l.from = new_ids[&l.from];
-            l.to = new_ids[&l.to];
+            // A free end is attached to nothing and moves with the copy.
+            l.from = new_ids.get(&l.from).copied().unwrap_or(0);
+            l.to = new_ids.get(&l.to).copied().unwrap_or(0);
+            for end in &mut l.ends {
+                if let End::Free(p) = end {
+                    *p += Vec2::splat(offset);
+                }
+            }
             for pt in &mut l.waypoints {
                 *pt += Vec2::splat(offset);
             }
@@ -641,7 +647,7 @@ impl Editor {
             .sheet()
             .links
             .iter()
-            .filter(|l| ids.contains(&l.from) && ids.contains(&l.to))
+            .filter(|l| l.joins(&ids))
             .cloned()
             .collect();
         Sheet {

@@ -40,18 +40,34 @@ pub fn lines(n: &Node) -> Vec<String> {
     if n.label_hidden() {
         return vec![];
     }
+    if n.look.nowrap {
+        return n.text.split('\n').map(str::to_string).collect();
+    }
     let ratio = match n.kind {
         Kind::Decision => 0.72,
         Kind::Triangle => 0.52,
         Kind::Data | Kind::Hexagon | Kind::Step => 0.78,
         _ => 0.92,
     };
-    let eff_w = if n.label_below {
-        n.rect.width().max(115.)
+    let ratio = if n.look.inset != [0.; 4] && ratio > 0.9 {
+        // draw.io lets text use all the room its spacing leaves.
+        1.
     } else {
-        n.rect.width() * ratio
+        ratio
     };
-    let cap = ((eff_w / (n.size * 0.51)) as usize).max(3);
+    let eff_w = if n.below() || n.look.side != LabelSide::Inside {
+        n.rect.width().max(115.)
+    } else if n.label_spot().turned {
+        n.rect.height() * ratio
+    } else {
+        (n.rect.width() - n.look.inset[0] - n.look.inset[2]) * ratio
+    };
+    let em = if n.look == Look::default() {
+        0.51
+    } else {
+        0.47
+    };
+    let cap = ((eff_w / (n.size * em)) as usize).max(3);
     let mut result = Vec::new();
     for para in n.text.split('\n') {
         let mut current = String::new();
@@ -79,6 +95,73 @@ fn text(s: &mut String, at: Pos2, lines: &[String], size: f32, bold: bool, color
         let y = at.y + (i as f32 - (lines.len() as f32 - 1.) * 0.5) * size * 1.22 + size * 0.34;
         writeln!(s,r##"<text x="{}" y="{}" font-size="{}" font-weight="{}" text-anchor="middle" fill="#{:06x}">{}</text>"##,at.x,y,size,if bold{700}else{400},color,escape(line)).unwrap();
     }
+}
+/// A shape's label where [`Node::label_spot`] puts it.
+fn node_label(s: &mut String, n: &Node, color: u32) {
+    let rows = lines(n);
+    let spot = n.label_spot();
+    let line_h = n.size * 1.22;
+    let first = match spot.valign {
+        Place::Middle => -(rows.len() as f32 - 1.) * 0.5 * line_h,
+        Place::Start => line_h * 0.5,
+        Place::End => -(rows.len() as f32 - 0.5) * line_h,
+    } + n.size * 0.34;
+    let anchor = match spot.align {
+        Place::Middle => "middle",
+        Place::Start => "start",
+        Place::End => "end",
+    };
+    let mut extra = String::new();
+    if n.look.italic {
+        extra.push_str(r#" font-style="italic""#);
+    }
+    if spot.turned {
+        write!(
+            extra,
+            r#" transform="rotate(-90 {} {})""#,
+            spot.at.x, spot.at.y
+        )
+        .unwrap();
+    }
+    for (i, line) in rows.iter().enumerate() {
+        writeln!(
+            s,
+            r##"<text x="{}" y="{}" font-size="{}" font-weight="{}" text-anchor="{anchor}" fill="#{color:06x}"{extra}>{}</text>"##,
+            spot.at.x,
+            spot.at.y + first + i as f32 * line_h,
+            n.size,
+            if n.bold { 700 } else { 400 },
+            escape(line)
+        )
+        .unwrap();
+    }
+}
+/// Rough area of a label outside its shape, or `None` when it is inside.
+fn outside_label(n: &Node) -> Option<Rect> {
+    let outside = n.below() || n.look.side != LabelSide::Inside || n.look.nowrap;
+    if n.text.is_empty() || !outside {
+        return None;
+    }
+    let rows = lines(n);
+    let h = rows.len() as f32 * n.size * 1.22 + 4.;
+    let longest = rows.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+    let mut w = longest * n.size * 0.6;
+    if n.below() {
+        w = w.max(n.rect.width().max(115.));
+    }
+    let spot = n.label_spot();
+    let start = |at: f32, len: f32, a: Place| match a {
+        Place::Middle => at - len / 2.,
+        Place::Start => at,
+        Place::End => at - len,
+    };
+    Some(Rect::from_min_size(
+        pos2(
+            start(spot.at.x, w, spot.align),
+            start(spot.at.y, h, spot.valign),
+        ),
+        eframe::egui::vec2(w, h),
+    ))
 }
 /// Extra marks drawn on top of a normal export, used by diagram diffs.
 #[derive(Clone, Debug, Default)]
@@ -133,7 +216,7 @@ pub fn svg(page: &Sheet) -> Result<String, String> {
 
 /// [`svg`] plus the highlights, ghosts and legend in `decor`.
 pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
-    if page.nodes.is_empty() && decor.ghost_nodes.is_empty() {
+    if page.nodes.is_empty() && page.links.is_empty() && decor.ghost_nodes.is_empty() {
         return Err("Add at least one shape before exporting.".into());
     }
     let mut bounds = page
@@ -145,15 +228,17 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
         bounds.extend_with(*p);
     }
     for n in &page.nodes {
-        if n.label_below && !n.text.is_empty() {
-            let ls = lines(n);
-            let h = ls.len() as f32 * n.size * 1.22 + 8.;
-            let w = n.rect.width().max(115.);
-            let lbl_rect = Rect::from_min_size(
-                eframe::egui::pos2(n.rect.center().x - w * 0.5, n.rect.max.y + 4.),
-                eframe::egui::vec2(w, h),
-            );
-            bounds = bounds.union(lbl_rect);
+        if let Some(r) = outside_label(n) {
+            bounds = bounds.union(r);
+        }
+    }
+    for l in page
+        .links
+        .iter()
+        .filter(|l| l.ends != [End::Auto; 2] || !l.waypoints.is_empty())
+    {
+        for p in l.path(page) {
+            bounds.extend_with(p);
         }
     }
     let mut labels = vec![];
@@ -165,15 +250,17 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
         if path.len() < 2 {
             continue;
         }
-        let middle = midpoint(&path);
+        let middle = e.label_point(&path);
         let lines: Vec<_> = e.text.lines().map(|s| s.to_string()).collect();
-        let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * 8. + 14.;
+        let width =
+            lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * e.font.size * 0.572
+                + 14.;
         let rect = Rect::from_center_size(
             middle,
-            eframe::egui::vec2(width, lines.len() as f32 * 17. + 4.),
+            eframe::egui::vec2(width, lines.len() as f32 * e.font.size * 1.22 + 4.),
         );
         bounds = bounds.union(rect);
-        labels.push((rect, lines));
+        labels.push((rect, lines, e.font));
     }
     let mut b = bounds.expand(34.);
     let legend_h = if decor.legend.is_empty() {
@@ -209,36 +296,83 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
                 c,
                 r#" stroke-dasharray="7 5" opacity="0.75" data-diff="removed""#,
             ),
-            None => (format!("#{:06x}", n.fill), n.stroke, n.ink, ""),
+            None => (
+                n.body_fill().map_or("none".into(), |c| format!("#{c:06x}")),
+                n.stroke,
+                n.ink,
+                if n.look.dashed {
+                    r#" stroke-dasharray="6 5""#
+                } else {
+                    ""
+                },
+            ),
+        };
+        let stroked = ghost.is_some() || !n.look.no_stroke;
+        let paint = |c: u32| {
+            if stroked {
+                format!("#{c:06x}")
+            } else {
+                "none".into()
+            }
         };
         if n.kind != Kind::Text || ghost.is_some() {
-            // A block section is only a divider line.
-            if n.kind != Kind::Section {
+            if n.outlined() || ghost.is_some() {
+                let sides = n.sides().filter(|_| ghost.is_none());
                 writeln!(
                     s,
-                    r##"<polygon points="{}" fill="{}" stroke="#{:06x}" stroke-width="{}"{}/>"##,
-                    points(&n.kind.outline(n.rect)),
+                    r##"<polygon points="{}" fill="{}" stroke="{}" stroke-width="{}"{}/>"##,
+                    points(&n.outline()),
                     fill,
-                    stroke,
+                    if sides.is_some() {
+                        "none".into()
+                    } else {
+                        paint(stroke)
+                    },
                     n.width.max(if ghost.is_some() { 2. } else { 0. }),
                     extra
                 )
                 .unwrap();
+                for side in sides.into_iter().flatten() {
+                    writeln!(
+                        s,
+                        r##"<polyline points="{}" fill="none" stroke="{}" stroke-width="{}"{}/>"##,
+                        points(&side),
+                        paint(stroke),
+                        n.width,
+                        extra
+                    )
+                    .unwrap();
+                }
+            }
+            if let Some(b) = n.band().filter(|_| ghost.is_none() && !n.look.no_fill) {
+                writeln!(
+                    s,
+                    r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#{:06x}" stroke="{}" stroke-width="{}"/>"##,
+                    b.min.x,
+                    b.min.y,
+                    b.width(),
+                    b.height(),
+                    n.fill,
+                    paint(stroke),
+                    n.width
+                )
+                .unwrap();
             }
             for pts in n
-                .kind
-                .details(n.rect)
+                .details()
                 .into_iter()
                 .filter(|_| class_layout(n).is_none())
             {
                 writeln!(
                     s,
-                    r##"<polyline points="{}" fill="none" stroke="#{:06x}" stroke-width="{}"{}/>"##,
+                    r##"<polyline points="{}" fill="none" stroke="{}" stroke-width="{}"{}/>"##,
                     points(&pts),
-                    stroke,
+                    paint(stroke),
                     n.width,
                     if ghost.is_some() {
                         r#" stroke-dasharray="7 5" opacity="0.75""#
+                    } else if n.look.dashed && n.kind == Kind::Line {
+                        r#" stroke-dasharray="6 5""#
                     } else {
                         ""
                     }
@@ -250,14 +384,7 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             draw_class(s, n, &cl);
             return;
         }
-        let ls = lines(n);
-        let at = if n.label_below {
-            let total_h = ls.len() as f32 * n.size * 1.22;
-            eframe::egui::pos2(n.rect.center().x, n.rect.max.y + 4. + total_h * 0.5)
-        } else {
-            n.kind.text_center(n.rect)
-        };
-        text(s, at, &ls, n.size, n.bold, ink);
+        node_label(s, n, ink);
         if let Some(&(tag, c)) = decor.node_marks.get(&n.id).filter(|_| ghost.is_none()) {
             let r = n.rect.expand(5.);
             writeln!(
@@ -349,7 +476,7 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             }
         }
     }
-    for (r, lines) in labels {
+    for (r, lines, font) in labels {
         writeln!(
             s,
             r##"<rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="#ffffff"/>"##,
@@ -359,7 +486,7 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             r.height()
         )
         .unwrap();
-        text(&mut s, r.center(), &lines, 14., true, INK);
+        text(&mut s, r.center(), &lines, font.size, font.bold, font.ink);
     }
     for n in page.nodes.iter().filter(|n| n.kind.layer() == 2) {
         draw_node(&mut s, n, None);

@@ -9,7 +9,7 @@ use linkcraft::{
     layout::{self, validate_sheet, Direction},
     mcp::{self, Json},
     mermaid::{self, Flavor},
-    model::{Head, Id, Kind, Sheet},
+    model::{End, Head, Id, Kind, LabelAt, Sheet},
 };
 use proptest::prelude::*;
 use std::collections::HashMap;
@@ -238,12 +238,14 @@ fn check_drawio_round_trip(pages: &[Sheet]) -> Result<(), TestCaseError> {
             prop_assert_eq!(&m.key, &n.key);
             prop_assert_eq!(m.kind, n.kind);
             prop_assert_eq!(m.parent, n.parent);
+            prop_assert_eq!(m.look, n.look);
             prop_assert!(rect_close(m.rect, n.rect), "{:?} vs {:?}", m.rect, n.rect);
         }
         prop_assert_eq!(b.links.len(), s.links.len());
         for (a, l) in s.links.iter().zip(&b.links) {
             prop_assert_eq!((l.id, l.from, l.to), (a.id, a.from, a.to));
             prop_assert_eq!(&l.text, &a.text);
+            prop_assert_eq!((l.ends, l.font, l.label_at), (a.ends, a.font, a.label_at));
             prop_assert_eq!(
                 (l.dashed, l.start_arrow, l.arrow),
                 (a.dashed, a.start_arrow, a.arrow)
@@ -503,6 +505,39 @@ proptest! {
         let mut b = b;
         b.name = "Trang 2 <&\"'>".into();
         check_drawio_round_trip(&[a, b])?;
+    }
+
+    #[test]
+    fn drawio_styling_round_trips(
+        s in sheet(),
+        looks in prop::collection::vec(look(), 1..12),
+        ends in prop::collection::vec([end(), end()], 1..12),
+        fonts in prop::collection::vec(link_font(), 1..6),
+    ) {
+        let mut s = s;
+        for (n, look) in s.nodes.iter_mut().zip(looks.iter().cycle()) {
+            n.look = *look;
+        }
+        for (i, l) in s.links.iter_mut().enumerate() {
+            l.ends = ends[i % ends.len()];
+            l.font = fonts[i % fonts.len()];
+            if let End::Port { at, offset, .. } = l.ends[0] {
+                l.label_at = LabelAt {
+                    along: at.x * 2. - 1.,
+                    across: offset.x,
+                    offset,
+                };
+            }
+            if matches!(l.ends[0], End::Free(_)) {
+                l.from = 0;
+            }
+            if matches!(l.ends[1], End::Free(_)) {
+                l.to = 0;
+            }
+        }
+        check_drawio_round_trip(std::slice::from_ref(&s))?;
+        let svg = export::svg(&s).map_err(TestCaseError::fail)?;
+        prop_assert!(roxmltree::Document::parse(&svg).is_ok());
     }
 
     #[test]

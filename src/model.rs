@@ -36,6 +36,8 @@ pub enum Kind {
     Cloud,
     Document,
     Actor,
+    /// A straight line through the middle of its box, along the longer side.
+    Line,
     /// Sequence participant: a head box with a vertical life line below it.
     Lifeline,
     /// Sequence participant drawn as a stick figure.
@@ -49,7 +51,7 @@ pub enum Kind {
 }
 /// Largest width or height a shape may have, in every format and editor path.
 pub const MAX_EXTENT: f32 = 100_000.;
-pub const KINDS: [Kind; 22] = [
+pub const KINDS: [Kind; 23] = [
     Kind::Process,
     Kind::Round,
     Kind::Decision,
@@ -67,6 +69,7 @@ pub const KINDS: [Kind; 22] = [
     Kind::Cloud,
     Kind::Document,
     Kind::Actor,
+    Kind::Line,
     Kind::Lifeline,
     Kind::ActorLifeline,
     Kind::Activation,
@@ -93,6 +96,7 @@ impl Kind {
             Self::Cloud => "Cloud",
             Self::Document => "Document",
             Self::Actor => "Actor",
+            Self::Line => "Line",
             Self::Lifeline => "Lifeline",
             Self::ActorLifeline => "Actor lifeline",
             Self::Activation => "Activation",
@@ -150,6 +154,7 @@ impl Kind {
             Self::Cloud => vec2(168., 96.),
             Self::Document => vec2(156., 84.),
             Self::Actor => vec2(96., 116.),
+            Self::Line => vec2(156., 28.),
             Self::Lifeline | Self::ActorLifeline => vec2(140., 320.),
             Self::Activation => vec2(12., 80.),
             Self::Frame => vec2(280., 160.),
@@ -259,6 +264,8 @@ impl Kind {
                 })
                 .collect()],
             Self::Note => vec![vec![q(0.83, 0.), q(0.83, 0.23), q(1., 0.23)]],
+            Self::Line if r.height() > r.width() => vec![vec![q(0.5, 0.), q(0.5, 1.)]],
+            Self::Line => vec![vec![q(0., 0.5), q(1., 0.5)]],
             Self::Step => vec![
                 vec![q(0.08, 0.), q(0.08, 1.)],
                 vec![q(0.92, 0.), q(0.92, 1.)],
@@ -328,6 +335,75 @@ impl Kind {
         }
     }
 }
+/// Placement along one axis. `Middle` is LinkCraft's own default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Middle,
+    /// Left or top.
+    Start,
+    /// Right or bottom.
+    End,
+}
+
+/// Which side of the shape its label is written on. Below is
+/// [`Node::label_below`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelSide {
+    #[default]
+    Inside,
+    Above,
+    Left,
+    Right,
+}
+
+/// Title band of a container as draw.io draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    /// Height of the band, or its width when `left`. Zero draws no band.
+    pub size: f32,
+    /// The band runs down the left side with its title turned.
+    pub left: bool,
+    /// Fill below the band; draw.io leaves it empty unless told otherwise.
+    pub body: Option<u32>,
+}
+
+/// Styling draw.io files use beyond LinkCraft's own look, which is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub no_fill: bool,
+    pub no_stroke: bool,
+    pub dashed: bool,
+    pub italic: bool,
+    pub nowrap: bool,
+    pub align: Place,
+    pub valign: Place,
+    pub side: LabelSide,
+    /// Space kept free around the label: left, top, right, bottom.
+    pub inset: [f32; 4],
+    pub lane: Option<Lane>,
+    /// Only the strokes inside the shape, such as a stick figure without a card.
+    pub bare: bool,
+    /// The label inside the shape is turned to read upwards.
+    pub sideways: bool,
+    /// Sides of a box left without a line: 1 top, 2 left, 4 bottom, 8 right.
+    pub open_sides: u8,
+    /// Quarter turns clockwise.
+    pub turn: u8,
+    /// Corner radius that replaces the shape's own.
+    pub radius: Option<f32>,
+}
+
+/// Where a label goes: an anchor point, how the text sits on it, and whether it
+/// is turned to read upwards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelSpot {
+    pub at: Pos2,
+    pub align: Place,
+    pub valign: Place,
+    pub turned: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub id: Id,
@@ -342,6 +418,7 @@ pub struct Node {
     pub bold: bool,
     pub width: f32,
     pub label_below: bool,
+    pub look: Look,
     /// Stable textual identifier (e.g. the Mermaid node key) used to match nodes
     /// across text round-trips. Empty when the node has no external name.
     pub key: String,
@@ -362,15 +439,189 @@ impl Node {
             bold: false,
             width: 1.6,
             label_below: false,
+            look: Look::default(),
             key: String::new(),
         }
+    }
+    /// Whether the label is written under the shape.
+    pub fn below(&self) -> bool {
+        self.label_below || (self.look.bare && self.kind == Kind::Actor)
+    }
+    /// Points of a shape drawn in the turned box, brought back into place.
+    fn turned(&self, points: impl Fn(Rect) -> Vec<Vec<Pos2>>) -> Vec<Vec<Pos2>> {
+        let (r, turn) = (self.rect, self.look.turn % 4);
+        if turn == 0 {
+            return points(r);
+        }
+        let c = r.center();
+        let size = if turn % 2 == 1 {
+            vec2(r.height(), r.width())
+        } else {
+            r.size()
+        };
+        let mut out = points(Rect::from_center_size(c, size));
+        for v in out.iter_mut().flatten() {
+            let d = *v - c;
+            *v = c + match turn {
+                1 => vec2(-d.y, d.x),
+                2 => -d,
+                _ => vec2(d.y, -d.x),
+            };
+        }
+        out
+    }
+    /// A plain box: no title band and no shape of its own.
+    pub fn boxy(&self) -> bool {
+        match self.kind {
+            Kind::Process | Kind::Round => true,
+            Kind::Container => self.look.lane.is_some() && self.band().is_none(),
+            _ => false,
+        }
+    }
+    /// The outline this node is drawn, hit and connected with.
+    pub fn outline(&self) -> Vec<Pos2> {
+        if let Some(a) = self
+            .look
+            .radius
+            .filter(|_| self.boxy() && self.kind != Kind::Process)
+        {
+            let half = self.rect.width().min(self.rect.height()) / 2.;
+            return round_rect(self.rect, a.clamp(0., half));
+        }
+        self.turned(|r| vec![self.kind.outline(r)]).remove(0)
+    }
+    /// Lines along the box when some of its sides are left open.
+    pub fn sides(&self) -> Option<Vec<Vec<Pos2>>> {
+        if self.look.open_sides & 15 == 0 || !self.boxy() || self.kind == Kind::Round {
+            return None;
+        }
+        let r = self.rect;
+        let all = [
+            (r.left_top(), r.right_top()),
+            (r.left_top(), r.left_bottom()),
+            (r.left_bottom(), r.right_bottom()),
+            (r.right_top(), r.right_bottom()),
+        ];
+        Some(
+            all.iter()
+                .enumerate()
+                .filter(|(i, _)| self.look.open_sides & (1 << i) == 0)
+                .map(|(_, (a, b))| vec![*a, *b])
+                .collect(),
+        )
+    }
+    /// Whether an outline is drawn at all; lines and dividers have none.
+    pub fn outlined(&self) -> bool {
+        !self.look.bare && !matches!(self.kind, Kind::Line | Kind::Section)
+    }
+    /// Strokes inside the outline. A draw.io container has its own title band.
+    pub fn details(&self) -> Vec<Vec<Pos2>> {
+        if self.look.bare && self.kind == Kind::Actor {
+            return stick_figure(self.rect);
+        }
+        let Some(lane) = self.look.lane.filter(|_| self.kind == Kind::Container) else {
+            return self.turned(|r| self.kind.details(r));
+        };
+        let r = self.rect;
+        match self.band() {
+            Some(b) if lane.left => vec![vec![b.right_top(), b.right_bottom()]],
+            Some(b) => vec![vec![p(r.min.x, b.max.y), p(r.max.x, b.max.y)]],
+            None => vec![],
+        }
+    }
+    /// The filled title band of a draw.io container, if it has one.
+    pub fn band(&self) -> Option<Rect> {
+        let lane = self
+            .look
+            .lane
+            .filter(|l| self.kind == Kind::Container && l.size > 0.)?;
+        let mut b = self.rect;
+        if lane.left {
+            b.max.x = b.max.x.min(b.min.x + lane.size);
+        } else {
+            b.max.y = b.max.y.min(b.min.y + lane.size);
+        }
+        Some(b)
+    }
+    /// Colour inside the outline, or `None` when nothing is painted there.
+    pub fn body_fill(&self) -> Option<u32> {
+        match self
+            .look
+            .lane
+            .filter(|l| l.size > 0. && self.kind == Kind::Container)
+        {
+            Some(lane) => lane.body,
+            None => (!self.look.no_fill).then_some(self.fill),
+        }
+    }
+    pub fn label_spot(&self) -> LabelSpot {
+        let r = self.rect;
+        let c = r.center();
+        let look = &self.look;
+        let spot = |at, align, valign| LabelSpot {
+            at,
+            align,
+            valign,
+            turned: false,
+        };
+        if self.below() {
+            return spot(p(c.x, r.max.y + 4.), Place::Middle, Place::Start);
+        }
+        match look.side {
+            LabelSide::Above => return spot(p(c.x, r.min.y - 4.), Place::Middle, Place::End),
+            LabelSide::Left => return spot(p(r.min.x - 4., c.y), Place::End, Place::Middle),
+            LabelSide::Right => return spot(p(r.max.x + 4., c.y), Place::Start, Place::Middle),
+            LabelSide::Inside => {}
+        }
+        let band = self.band();
+        if let (Some(b), Some(Lane { left: true, .. })) = (band, look.lane) {
+            return LabelSpot {
+                turned: true,
+                ..spot(b.center(), Place::Middle, Place::Middle)
+            };
+        }
+        if look.sideways && band.is_none() {
+            return LabelSpot {
+                turned: true,
+                ..spot(c, Place::Middle, Place::Middle)
+            };
+        }
+        let headless = self.kind == Kind::Container && look.lane.is_some();
+        let area = band.unwrap_or(r);
+        let middle = if headless || !look.turn.is_multiple_of(4) || look.radius.is_some() {
+            area.center()
+        } else {
+            self.kind.text_center(r)
+        };
+        let [left, top, right, bottom] = look.inset;
+        let valign = if band.is_some() {
+            Place::Middle
+        } else {
+            look.valign
+        };
+        spot(
+            p(
+                match look.align {
+                    Place::Middle => middle.x + (left - right) / 2.,
+                    Place::Start => area.min.x + left,
+                    Place::End => area.max.x - right,
+                },
+                match valign {
+                    Place::Middle => middle.y + (top - bottom) / 2.,
+                    Place::Start => area.min.y + top,
+                    Place::End => area.max.y - bottom,
+                },
+            ),
+            look.align,
+            valign,
+        )
     }
     /// A `rect` sequence block is only a coloured background; its label is the colour.
     pub fn label_hidden(&self) -> bool {
         self.kind == Kind::Frame && self.text.split_whitespace().next() == Some("rect")
     }
     pub fn text_anchor(&self) -> Pos2 {
-        if self.label_below {
+        if self.below() {
             p(self.rect.center().x, self.rect.max.y + 12.)
         } else {
             self.kind.text_center(self.rect)
@@ -392,7 +643,7 @@ impl Node {
             }
             _ => {}
         }
-        let points = self.kind.outline(self.rect);
+        let points = self.outline();
         let inside = segments(&points).all(|(a, b)| cross(b - a, pos - a) >= -0.001);
         inside
     }
@@ -410,7 +661,7 @@ impl Node {
             };
         }
         let d = (toward - c).normalized();
-        let points = self.kind.outline(self.rect);
+        let points = self.outline();
         let mut t = f32::INFINITY;
         for (a, b) in segments(&points) {
             let s = b - a;
@@ -669,6 +920,46 @@ pub fn class_size(text: &str, font: f32) -> Vec2 {
     vec2((longest * font * 0.6 + 28.).clamp(120., 600.), h)
 }
 
+/// How one end of a connector is attached.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum End {
+    /// Meets the outline of the shape wherever is shortest.
+    #[default]
+    Auto,
+    /// A fixed place on the shape, as a fraction of its size plus an offset.
+    /// `snap` moves it to the outline.
+    Port { at: Vec2, offset: Vec2, snap: bool },
+    /// Attached to nothing; `Link::from` / `Link::to` is then 0.
+    Free(Pos2),
+}
+
+/// Where a connector's label is, measured from the middle of its path.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LabelAt {
+    /// -1 at the start of the path, 1 at its end.
+    pub along: f32,
+    /// Distance beside the path.
+    pub across: f32,
+    pub offset: Vec2,
+}
+
+/// Text style of a connector label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinkFont {
+    pub size: f32,
+    pub bold: bool,
+    pub ink: u32,
+}
+impl Default for LinkFont {
+    fn default() -> Self {
+        Self {
+            size: 14.,
+            bold: true,
+            ink: INK,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub id: Id,
@@ -686,6 +977,9 @@ pub struct Link {
     pub heads: [Head; 2],
     /// Multiplicity text near the start and end (UML `"1" --> "*"`).
     pub end_labels: [String; 2],
+    pub ends: [End; 2],
+    pub font: LinkFont,
+    pub label_at: LabelAt,
 }
 impl Link {
     pub fn new(id: Id, from: Id, to: Id) -> Self {
@@ -703,9 +997,43 @@ impl Link {
             waypoints: vec![],
             heads: [Head::Auto; 2],
             end_labels: [String::new(), String::new()],
+            ends: [End::Auto; 2],
+            font: LinkFont::default(),
+            label_at: LabelAt::default(),
         }
     }
+    /// Centre of the label on this link's path.
+    pub fn label_point(&self, path: &[Pos2]) -> Pos2 {
+        let at = self.label_at;
+        if at == LabelAt::default() || path.len() < 2 {
+            return midpoint(path);
+        }
+        let total: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let mut rest = total * (at.along / 2. + 0.5);
+        let last = path.len() - 2;
+        for (i, w) in path.windows(2).enumerate() {
+            let d = w[0].distance(w[1]);
+            if rest <= d || i == last {
+                let dir = (w[1] - w[0]).normalized();
+                return w[0] + dir * rest + vec2(dir.y, -dir.x) * at.across + at.offset;
+            }
+            rest -= d;
+        }
+        midpoint(path)
+    }
+    /// Whether this link goes along when `ids` are copied: every attached end is
+    /// on one of them, and at least one end is attached or the link is among them.
+    pub fn joins(&self, ids: &[Id]) -> bool {
+        let held = |id: Id, end: End| matches!(end, End::Free(_)) || ids.contains(&id);
+        let loose = self.ends.iter().all(|e| matches!(e, End::Free(_)));
+        held(self.from, self.ends[0])
+            && held(self.to, self.ends[1])
+            && (!loose || ids.contains(&self.id))
+    }
     pub fn path(&self, sheet: &Sheet) -> Vec<Pos2> {
+        if self.ends != [End::Auto; 2] {
+            return crate::connector::pinned_path(self, sheet);
+        }
         let (Some(a), Some(b)) = (sheet.node(self.from), sheet.node(self.to)) else {
             return vec![];
         };
@@ -714,9 +1042,16 @@ impl Link {
         }
         if !self.waypoints.is_empty() {
             let mut v = Vec::with_capacity(self.waypoints.len() + 2);
-            v.push(a.anchor(self.waypoints[0]));
+            // A right-angled connector meets the shape squarely when it can.
+            let meet = |n: &Node, p: Pos2| {
+                self.elbow
+                    .then(|| crate::connector::square_anchor(n, p))
+                    .flatten()
+                    .unwrap_or_else(|| n.anchor(p))
+            };
+            v.push(meet(a, self.waypoints[0]));
             v.extend_from_slice(&self.waypoints);
-            v.push(b.anchor(*self.waypoints.last().unwrap()));
+            v.push(meet(b, self.waypoints[self.waypoints.len() - 1]));
             return v;
         }
         let default = default_elbow(a, b, self.elbow);
@@ -1016,6 +1351,40 @@ pub fn start_head(pts: &[Pos2]) -> Vec<Pos2> {
     let d = (tip - pts[1]).normalized();
     let normal = vec2(-d.y, d.x) * 4.6;
     vec![tip, tip - d * 10. + normal, tip - d * 10. - normal]
+}
+/// Clockwise box with round corners.
+fn round_rect(r: Rect, a: f32) -> Vec<Pos2> {
+    use std::f32::consts::FRAC_PI_2;
+    let corners = [
+        r.right_bottom() + vec2(-a, -a),
+        r.left_bottom() + vec2(a, -a),
+        r.left_top() + vec2(a, a),
+        r.right_top() + vec2(-a, a),
+    ];
+    let mut pts = vec![];
+    for (i, c) in corners.iter().enumerate() {
+        for k in 0..=6 {
+            let t = (i as f32 + k as f32 / 6.) * FRAC_PI_2;
+            pts.push(*c + vec2(t.cos(), t.sin()) * a);
+        }
+    }
+    pts
+}
+/// draw.io's UML actor: a figure that fills the whole box.
+fn stick_figure(r: Rect) -> Vec<Vec<Pos2>> {
+    let q = |u: f32, v: f32| p(r.min.x + u * r.width(), r.min.y + v * r.height());
+    let head = (0..=16)
+        .map(|k| {
+            let t = k as f32 / 16. * std::f32::consts::TAU;
+            q(0.5 + t.cos() * 0.25, 0.125 + t.sin() * 0.125)
+        })
+        .collect();
+    vec![
+        head,
+        vec![q(0.5, 0.25), q(0.5, 2. / 3.)],
+        vec![q(0., 1. / 3.), q(1., 1. / 3.)],
+        vec![q(0., 1.), q(0.5, 2. / 3.), q(1., 1.)],
+    ]
 }
 pub fn midpoint(pts: &[Pos2]) -> Pos2 {
     let mut rest = pts.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / 2.;
