@@ -123,7 +123,7 @@ fn flow_with_layout() -> String {
     let s = mermaid::decode(FLOW).unwrap();
     let full = mermaid::encode(&s);
     let at = full.find("%% linkcraft layout").unwrap();
-    format!("{FLOW}\n{}", &full[at..])
+    format!("{FLOW}\n{}", full[at..])
 }
 
 #[test]
@@ -1135,7 +1135,7 @@ proptest! {
         prop_assume!(mermaid::decode(&src).is_ok());
         if with_layout {
             let full = mermaid::encode(&mermaid::decode(&src).unwrap());
-            src = format!("{src}\n{}", &full[full.find("%% linkcraft").unwrap()..].trim_end());
+            src = format!("{src}\n{}", full[full.find("%% linkcraft").unwrap()..].trim_end());
         }
         if final_newline {
             src.push('\n');
@@ -1261,7 +1261,7 @@ proptest! {
         let mut src = if class { CLASS } else { ER }.to_string();
         if with_layout {
             let full = mermaid::encode(&mermaid::decode(&src).unwrap());
-            src = format!("{src}\n{}", &full[full.find("%% linkcraft").unwrap()..]);
+            src = format!("{src}\n{}", full[full.find("%% linkcraft").unwrap()..]);
         }
         let before = mermaid::decode(&src).unwrap();
         let source = Source::new(&src, &before);
