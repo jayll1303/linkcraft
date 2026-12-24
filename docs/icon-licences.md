@@ -27,6 +27,18 @@ names are trademarks of their owners and are used only to name the services.
 - Icons of these three sets in files made with draw.io are kept the same way,
   including ones that are not in the list.
 
+## Effect on download size
+
+The list is 58 KB of text, 15 KB compressed. Whole feature, code and list, measured
+as release builds with and without it:
+
+| Build | Before | After | Difference |
+|---|---:|---:|---:|
+| Web (`linkcraft.wasm`, before `wasm-bindgen`) | 5,998,623 | 6,088,731 | +90 KB (+1.5%) |
+| Web, gzip | 2,231,842 | 2,259,866 | +28 KB (+1.3%) |
+| Windows program | 13,121,536 | 13,224,448 | +103 KB (+0.8%) |
+| Windows program, gzip | 5,819,060 | 5,854,175 | +35 KB (+0.6%) |
+
 ## Adding to the list
 
 A row is `set`, `tile colour` (AWS only), `draw.io id` and `name`, separated by
