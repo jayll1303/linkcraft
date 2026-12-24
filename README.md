@@ -23,6 +23,7 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 
 - **2-Way Mermaid & Hierarchical Auto-Layout**: Paste or edit Mermaid `flowchart`/`graph` code (including `subgraph` containers) in the docked `Ctrl+M` panel (`Insert > Mermaid`), import with automatic cycle-safe hierarchical layout (`Top-Down` / `Left-Right` in `Design > Auto Layout`), or export any diagram back to Mermaid (`.mmd` / `Copy Mermaid`). Manual layout survives the round-trip: exported Mermaid keeps the original node keys plus `%% @pos` / `%% @route` comment lines, so you can drag nodes, let an AI edit the text, and re-import without losing positions (new nodes are placed beside their neighbours).
 - **Mermaid ER & Class Diagrams**: Paste an `erDiagram` (entities with `PK`/`FK`/`UK` attributes and comments, crow's-foot cardinalities, dashed non-identifying relationships) or a `classDiagram` (members, `<<interface>>` annotations, inheritance, composition, aggregation, `"1" --> "*"` multiplicities, namespaces) and get an editable, laid-out diagram; it exports back to the same diagram type with the layout kept. For example `CUSTOMER ||--o{ ORDER : places` becomes two entity boxes joined by a one-to-zero-or-many crow's foot.
+- **Minimal Mermaid Diffs**: Open a `.mmd` file (or import code in the `Ctrl+M` panel) and edit on the canvas; `Export > Mermaid`, `Copy Mermaid` and the MCP tools change only the lines that must change. Comments, blank lines, indentation, order, line endings and syntax LinkCraft does not draw stay byte for byte, and undo restores the original text. With **Live** on, canvas edits also appear in the code panel.
 - **Live Reload for AI & Code Workflows**: Open any `.drawio`, `.mmd`, `.vsdx`, or `.vdx` file and watch LinkCraft auto-reload on the fly (`● Live` in the status bar, toggleable in `View > Live Reload`) whenever an external tool (Claude Code, Cursor, Codex, or `linkcraft mcp`) edits the file on disk—while safely protecting unsaved local edits with a one-click `Disk changed · Reload` prompt.
 - **Fluent 365 Ribbon UI**: Clean `File`, `Home`, `Insert`, `Design`, and `View` tabs with collapsible ribbon, floating card chrome, live shape dimension readout, formatting pane, and built-in **Starter Templates** (`System Architecture`, `Approval Flowchart`, `Swimlane Process`).
 - **Smart Diagramming**: 17 built-in shapes (Flowchart, Container/Swimlane, UML Class/Entity, Cloud, Document, Actor) with stencil search aliases, AutoConnect blue arrows, obstacle-avoiding orthogonal routing, interactive waypoint dragging, bidirectional arrows, **first-class Groups & Containers** (`Ctrl+G` / `Ctrl+Shift+G` with relative child movement and drag-to-container auto-parenting), and **smart alignment & equal-spacing guides** while dragging.
@@ -169,6 +170,7 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/layout.rs` | Deterministic hierarchical Auto-Layout (`TopDown`/`LeftRight`) and diagram validator |
 | `src/mermaid.rs` | Two-way Mermaid `flowchart`/`graph` + `subgraph` parser and serializer; dispatches `erDiagram` to `src/mermaid/er.rs`, `classDiagram` to `src/mermaid/class.rs` and `sequenceDiagram` to `src/mermaid/sequence.rs` |
 | `src/sequence.rs` | Sequence diagram geometry: reading order, message paths, and auto-layout |
+| `src/mermaid/source_map.rs`, `src/mermaid/patch.rs` | Which bytes of a Mermaid text belong to which shape, and the writer that patches canvas edits into that text |
 | `src/templates.rs` | Built-in starter diagram templates (`System Architecture`, `Approval Flowchart`, `Swimlane Process`) |
 | `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
 | `src/diff.rs` | Diagram diff (`linkcraft diff`, `diff_diagrams`) and its SVG overlay |
@@ -179,6 +181,7 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/ui/platform.rs` | Desktop (`rfd`/OS) and WebAssembly (`web-sys`) platform bridge |
 | `src/ui/ribbon.rs` | Ribbon tabs and commands |
 | `src/ui/panels.rs` | Shape stencils, formatting pane, inline label editor, and Mermaid modal |
+| `src/ui/mermaid_sync.rs` | Keeps each page's Mermaid text in step with canvas edits and undo |
 | `src/ui/canvas.rs` | Canvas gestures, AutoConnect, smart guides, container drop, and rendering |
 | `src/ui/paper.rs` | Page sheet, rulers, and grid |
 | `src/ui/widgets.rs` | Embedded icon, fonts, custom icons, and shared UI controls |

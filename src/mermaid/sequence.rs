@@ -8,7 +8,11 @@
 //! are therefore only used when they still read in the same order as the text;
 //! after an edit the columns stay and the rows are laid out again.
 
-use super::{fmt_num, SavedLayout, LAYOUT_NOTE};
+use super::{
+    fmt_num,
+    source_map::{SourceMap, Step, StmtKind},
+    SavedLayout, LAYOUT_NOTE,
+};
 use crate::{
     model::{Head, Id, Kind, Link, Node, Sheet},
     sequence::{self, Event, Place},
@@ -204,7 +208,19 @@ fn find_arrow(s: &str) -> Option<(usize, Arrow)> {
 // Parsing
 // ---------------------------------------------------------------------------
 
-struct Parser {
+/// What happens in a text, for [`arrange`].
+#[derive(Default)]
+pub(super) struct Rows {
+    /// Participants in column order.
+    order: Vec<Id>,
+    steps: Vec<Event>,
+    places: HashMap<Id, Place>,
+    /// Why the text cannot be read.
+    pub error: Option<String>,
+}
+
+struct Parser<'a> {
+    map: &'a mut SourceMap,
     sheet: Sheet,
     next: Id,
     by_name: HashMap<String, Id>,
@@ -219,9 +235,10 @@ struct Parser {
     blocks: Vec<(Id, &'static str, usize)>,
 }
 
-impl Parser {
-    fn new() -> Self {
+impl<'a> Parser<'a> {
+    fn new(map: &'a mut SourceMap) -> Self {
         Self {
+            map,
             sheet: Sheet::blank("Mermaid Diagram"),
             next: 2,
             by_name: HashMap::new(),
@@ -285,18 +302,48 @@ impl Parser {
         Ok(id)
     }
 
-    fn declare(&mut self, rest: &str, kind: Kind) -> Result<(), String> {
+    /// Record a statement that names `who`.
+    fn record(
+        &mut self,
+        stmt: &str,
+        events: Vec<Event>,
+        who: &[(Id, &str)],
+        word: &str,
+        mark: Option<&str>,
+        label: Option<&str>,
+    ) {
+        let step = Step {
+            events,
+            who: (who.iter())
+                .map(|(id, name)| (*id, self.map.span(name.trim())))
+                .collect(),
+            word: self.map.span(word.trim()),
+            mark: mark.map(|m| self.map.span(m)),
+            label: label.map(|l| self.map.span(l.trim())),
+        };
+        let parent = self.blocks.last().map(|b| b.0);
+        self.map.push(stmt, parent, StmtKind::Step(step));
+    }
+
+    /// The event of the statement being read.
+    fn last_event(&self) -> Vec<Event> {
+        self.steps.last().copied().into_iter().collect()
+    }
+
+    fn declare(&mut self, stmt: &str, kind: Kind) -> Result<(), String> {
+        let (word, rest) = split_word(stmt);
         let lower = rest.to_ascii_lowercase();
-        let (name, label) = match lower.find(" as ") {
-            Some(i) => (&rest[..i], Some(unescape(&rest[i + 4..]))),
+        let (name, alias) = match lower.find(" as ") {
+            Some(i) => (&rest[..i], Some(&rest[i + 4..])),
             // `A as` without a name after it: the label is empty.
             None if lower.ends_with(" as") => (&rest[..rest.len() - 3], None),
             None => (rest, None),
         };
         let id = self.participant(name)?;
+        self.record(stmt, vec![], &[(id, name)], word, None, alias);
         let n = &mut self.sheet.nodes[self.slot[&id]];
         n.kind = kind;
-        if let Some(label) = label.filter(|l| !l.is_empty()) {
+        if let Some(label) = alias.map(unescape).filter(|l| !l.is_empty()) {
             n.text = label;
         }
         Ok(())
@@ -321,29 +368,38 @@ impl Parser {
         Ok(())
     }
 
-    fn note(&mut self, rest: &str) -> Result<(), String> {
+    fn note(&mut self, stmt: &str, rest: &str) -> Result<(), String> {
         const HELP: &str = "a note needs `right of A: text`, `left of A: text` or `over A,B: text`";
         let (head, text) = rest.split_once(':').ok_or(HELP)?;
         let of = |s| strip_word(s, "of");
+        let mut names = vec![];
         let place = if let Some(who) = strip_word(head, "right").and_then(of) {
-            Place::RightOf(self.participant(who)?)
+            names.push((self.participant(who)?, who));
+            Place::RightOf(names[0].0)
         } else if let Some(who) = strip_word(head, "left").and_then(of) {
-            Place::LeftOf(self.participant(who)?)
+            names.push((self.participant(who)?, who));
+            Place::LeftOf(names[0].0)
         } else if let Some(who) = strip_word(head, "over") {
-            let (a, b) = who.split_once(',').unwrap_or((who, who));
-            let (a, b) = (self.participant(a)?, self.participant(b)?);
-            Place::Over(a, b)
+            for name in who.splitn(2, ',') {
+                names.push((self.participant(name)?, name));
+            }
+            Place::Over(names[0].0, names[names.len() - 1].0)
         } else {
             return Err(HELP.into());
         };
         let id = self.node(Kind::Note, unescape(strip_wrap(text)), 5);
         self.places.insert(id, place);
         self.steps.push(Event::Note(id));
+        let text = Some(strip_wrap(text));
+        self.record(stmt, vec![Event::Note(id)], &names, head, None, text);
         Ok(())
     }
 
     fn message(&mut self, stmt: &str) -> Result<(), String> {
-        let (ends, text) = stmt.split_once(':').unwrap_or((stmt, ""));
+        let (ends, label) = match stmt.split_once(':') {
+            Some((ends, text)) => (ends, Some(strip_wrap(text))),
+            None => (stmt, None),
+        };
         let Some((at, arrow)) = find_arrow(ends) else {
             if ["|\\", "|/", "\\\\", "//"].iter().any(|h| ends.contains(h)) && ends.contains('-') {
                 return Err("half arrows are not supported; use `->>` or `-->>`".into());
@@ -351,10 +407,11 @@ impl Parser {
             return Err("this is not a sequence diagram statement LinkCraft knows".into());
         };
         let (op, dashed, both, head) = *arrow;
+        let arrow = &ends[at..at + op.len()];
         let target = ends[at + op.len()..].trim();
-        let (mark, target) = match target.chars().next() {
-            Some(c @ ('+' | '-')) => (Some(c), target[1..].trim()),
-            _ => (None, target),
+        let (mark, target) = match target.starts_with(['+', '-']) {
+            true => (Some(&target[..1]), target[1..].trim()),
+            false => (None, target),
         };
         if find_arrow(target).is_some() {
             return Err("a message joins two participants; write one message per line".into());
@@ -367,7 +424,7 @@ impl Parser {
         let id = self.next;
         self.next += 1;
         let mut l = Link::new(id, from, to);
-        l.text = unescape(strip_wrap(text));
+        l.text = label.map(unescape).unwrap_or_default();
         l.dashed = dashed;
         l.elbow = false;
         l.start_arrow = both;
@@ -375,15 +432,23 @@ impl Parser {
         l.heads[1] = head.unwrap_or_default();
         self.sheet.links.push(l);
         self.steps.push(Event::Message(id));
+        let mut events = self.last_event();
         match mark {
-            Some('+') => self.activate(to),
+            Some("+") => self.activate(to),
             Some(_) => self.deactivate(from)?,
             None => {}
         }
+        if mark.is_some() {
+            events.extend(self.last_event());
+        }
+        let who = [(from, &ends[..at]), (to, target)];
+        self.record(stmt, events, &who, arrow, mark, label);
         Ok(())
     }
 
-    fn block(&mut self, word: &'static str, rest: &str, line: usize) {
+    fn block(&mut self, stmt: &str, word: &'static str, line: usize) {
+        let (first, rest) = split_word(stmt);
+        let label = Some(rest).filter(|r| !r.is_empty());
         let rest = one_line(&unescape(rest));
         let text = format!("{word} {rest}").trim_end().to_string();
         let id = self.node(Kind::Frame, text, 0);
@@ -392,11 +457,14 @@ impl Parser {
                 n.fill = c;
             }
         }
-        self.blocks.push((id, word, line));
         self.steps.push(Event::Frame(id));
+        self.record(stmt, self.last_event(), &[], first, None, label);
+        self.blocks.push((id, word, line));
     }
 
-    fn section(&mut self, word: &str, rest: &str) -> Result<(), String> {
+    fn section(&mut self, stmt: &str, word: &str) -> Result<(), String> {
+        let (first, rest) = split_word(stmt);
+        let label = Some(rest).filter(|r| !r.is_empty());
         let open = self.blocks.last();
         let Some(&(frame, ..)) =
             open.filter(|(_, block, _)| sequence::section_word(block) == Some(word))
@@ -418,6 +486,7 @@ impl Parser {
             n.parent = Some(frame);
         }
         self.steps.push(Event::Section(id));
+        self.record(stmt, self.last_event(), &[], first, None, label);
         Ok(())
     }
 
@@ -425,26 +494,30 @@ impl Parser {
         let (first, rest) = split_word(stmt);
         let word = first.to_ascii_lowercase();
         if let Some(block) = sequence::BLOCKS.iter().find(|b| **b == word) {
-            self.block(block, rest, line);
+            self.block(stmt, block, line);
             return Ok(());
         }
         match word.as_str() {
-            "participant" => self.declare(rest, Kind::Lifeline),
-            "actor" => self.declare(rest, Kind::ActorLifeline),
-            "note" => self.note(rest),
+            "participant" => self.declare(stmt, Kind::Lifeline),
+            "actor" => self.declare(stmt, Kind::ActorLifeline),
+            "note" => self.note(stmt, rest),
             "activate" => {
                 let id = self.participant(rest)?;
                 self.activate(id);
+                self.record(stmt, self.last_event(), &[(id, rest)], first, None, None);
                 Ok(())
             }
             "deactivate" => {
                 let id = self.participant(rest)?;
-                self.deactivate(id)
+                self.deactivate(id)?;
+                self.record(stmt, self.last_event(), &[(id, rest)], first, None, None);
+                Ok(())
             }
-            "else" | "and" | "option" => self.section(&word, rest),
+            "else" | "and" | "option" => self.section(stmt, &word),
             "end" if rest.is_empty() => {
                 let (id, ..) = self.blocks.pop().ok_or("`end` without an open block")?;
                 self.steps.push(Event::End(id));
+                self.record(stmt, self.last_event(), &[], first, None, None);
                 Ok(())
             }
             w if UNSUPPORTED.contains(&w) => Err(format!(
@@ -483,45 +556,56 @@ fn parse_color(s: &str) -> Option<u32> {
     Some(r << 16 | g << 8 | b)
 }
 
-/// Parse the text and lay it out, keeping what `saved` and `prior` remember.
-pub(super) fn decode(
-    source: &str,
+/// Read a text, recording its statements in `map`. Nothing is laid out yet.
+pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Rows) {
+    let mut p = Parser::new(map);
+    let error = p.read(source).err();
+    let rows = Rows {
+        order: p.order,
+        steps: p.steps,
+        places: p.places,
+        error,
+    };
+    (p.sheet, rows)
+}
+
+impl Parser<'_> {
+    fn read(&mut self, source: &str) -> Result<(), String> {
+        for (line, stmt) in statements(source) {
+            if strip_word(stmt, "sequenceDiagram").is_some() {
+                self.map.push(stmt, None, StmtKind::Header);
+                continue;
+            }
+            self.statement(stmt, line).map_err(|e| {
+                let shown: String = stmt.chars().take(60).collect();
+                format!("Line {line}: {e}.\n    {shown}")
+            })?;
+        }
+        if let Some((_, word, line)) = self.blocks.last() {
+            return Err(format!("Line {line}: this `{word}` block has no `end`."));
+        }
+        for who in self.order.clone() {
+            while self.active.get(&who).is_some_and(|v| !v.is_empty()) {
+                self.deactivate(who)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Lay a sheet out in text order, keeping what `saved` and `prior` remember.
+pub(super) fn arrange(
+    mut sheet: Sheet,
+    rows: &Rows,
     saved: SavedLayout,
     prior: Option<&Sheet>,
-) -> Result<Sheet, String> {
-    let mut p = Parser::new();
-    for (line, stmt) in statements(source) {
-        if strip_word(stmt, "sequenceDiagram").is_some() {
-            continue;
-        }
-        p.statement(stmt, line).map_err(|e| {
-            let shown: String = stmt.chars().take(60).collect();
-            format!("Line {line}: {e}.\n    {shown}")
-        })?;
-    }
-    if let Some((_, word, line)) = p.blocks.last() {
-        return Err(format!("Line {line}: this `{word}` block has no `end`."));
-    }
-    if p.order.is_empty() {
-        return Err(
-            "No Mermaid sequenceDiagram participants found. Example:\nsequenceDiagram\n  Alice->>Bob: Hello"
-                .into(),
-        );
-    }
-    for who in p.order.clone() {
-        while p.active.get(&who).is_some_and(|v| !v.is_empty()) {
-            p.deactivate(who)?;
-        }
-    }
-
+) -> Sheet {
     let saved = with_prior(saved, prior);
-    let columns: HashMap<Id, Rect> = p
-        .order
-        .iter()
-        .filter_map(|id| Some((*id, *saved.pos.get(&p.sheet.nodes[p.slot[id]].key)?)))
+    let columns: HashMap<Id, Rect> = (sheet.nodes.iter())
+        .filter(|n| n.kind.is_lifeline())
+        .filter_map(|n| Some((n.id, *saved.pos.get(&n.key)?)))
         .collect();
-    let mut sheet = p.sheet;
-    sequence::layout(&mut sheet, &p.order, &p.steps, &p.places, &columns);
+    sequence::layout(&mut sheet, &rows.order, &rows.steps, &rows.places, &columns);
     if let Some(restored) = restore(&sheet, saved) {
         // Same text from the saved positions: nothing has moved out of order.
         if write_body(&restored).0 == write_body(&sheet).0 {
@@ -529,7 +613,7 @@ pub(super) fn decode(
         }
     }
     sheet.ensure_parent_order();
-    Ok(sheet)
+    sheet
 }
 
 /// Fill in what the text does not say from the diagram already on screen.
@@ -538,7 +622,7 @@ fn with_prior(mut saved: SavedLayout, prior: Option<&Sheet>) -> SavedLayout {
         return saved;
     };
     let mut old = SavedLayout::default();
-    for line in encode(prior).lines() {
+    for line in encode(prior).0.lines() {
         if let Some(d) = line.strip_prefix("%%") {
             old.parse_line(d.trim());
         }
@@ -690,11 +774,12 @@ fn arrow_for(dashed: bool, both: bool, head: Option<Head>) -> &'static str {
         .map_or("->>", |a| a.0)
 }
 
-/// Write a sheet as `sequenceDiagram` followed by its layout comments.
-pub(super) fn encode(sheet: &Sheet) -> String {
+/// Write a sheet as `sequenceDiagram` followed by its layout comments, and give
+/// the name each shape has in them.
+pub(super) fn encode(sheet: &Sheet) -> (String, HashMap<Id, String>) {
     let (mut out, names) = write_body(sheet);
     if names.is_empty() {
-        return out;
+        return (out, names);
     }
     out.push_str(&format!("\n{LAYOUT_NOTE}\n%% @type sequence\n"));
     let mut rows: Vec<(&String, Rect)> = sheet
@@ -739,7 +824,7 @@ pub(super) fn encode(sheet: &Sheet) -> String {
         }
         out.push('\n');
     }
-    out
+    (out, names)
 }
 
 #[cfg(test)]

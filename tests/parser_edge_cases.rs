@@ -131,3 +131,17 @@ fn json_parser_rejects_malformed_and_deep_input() {
     let deep = "[".repeat(100_000);
     assert!(mcp::parse_json(&deep).is_err());
 }
+
+#[test]
+fn mermaid_subgraphs_that_name_each_other_do_not_form_a_cycle() {
+    let src = "flowchart TD\nsubgraph a\nsubgraph b\nsubgraph a\nx\nb\nend\nend\nend\n";
+    let sheet = mermaid::decode(src).unwrap();
+    for n in &sheet.nodes {
+        let up = std::iter::successors(Some(n.id), |id| sheet.node(*id).unwrap().parent);
+        assert!(up.take(10).count() < 10, "cycle at {}", n.key);
+    }
+    let source = mermaid::Source::new(src, &sheet);
+    let mut edited = sheet.clone();
+    edited.remove(&[sheet.nodes[0].id]);
+    let _ = source.patch(&edited);
+}
