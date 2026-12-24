@@ -467,6 +467,7 @@ impl Editor {
         let bounds = Rect::from_min_max(self.screen(n.rect.min), self.screen(n.rect.max));
         [Vec2::RIGHT, Vec2::DOWN, Vec2::LEFT, Vec2::UP]
             .into_iter()
+            .filter(|d| d.y == 0. || !n.kind.is_lifeline())
             .filter_map(|d| {
                 let at = bounds.center() + d * (bounds.size() * 0.5 + Vec2::splat(20.));
                 (self.last_view.shrink(7.).contains(at) && self.node_at(self.world(at)).is_none())
@@ -482,7 +483,12 @@ impl Editor {
             return;
         }
         let from = src.id;
-        let size = Kind::Process.size();
+        // A life line continues with the next participant.
+        let (kind, size) = if src.kind.is_lifeline() {
+            (Kind::Lifeline, src.rect.size())
+        } else {
+            (Kind::Process, Kind::Process.size())
+        };
         let first = src.rect.center() + d * ((src.rect.size() + size) * 0.5 + Vec2::splat(50.));
         let mut center = first;
         // Move past occupied positions while preserving the original row or column.
@@ -496,9 +502,10 @@ impl Editor {
         }
         self.begin();
         let id = self.sheet().next();
-        let n = Node::new(id, Kind::Process, center, self.color);
+        let mut n = Node::new(id, kind, center, self.color);
+        n.rect = Rect::from_center_size(center, size);
         self.sheet_mut().nodes.push(n);
-        self.connect(from, id);
+        self.connect(from, id, None);
         self.selected = vec![id];
         let screen_bounds =
             Rect::from_center_size(self.screen(center), size * self.zoom).expand(34.);
@@ -521,7 +528,7 @@ impl Editor {
             if let Some(id) = hit.or_else(|| self.hot_port(mouse)) {
                 if let Some(from) = self.source.take() {
                     if from != id {
-                        self.connect(from, id);
+                        self.connect(from, id, Some(at.y));
                         self.tool = Tool::Select;
                         return;
                     }
@@ -680,7 +687,19 @@ impl Editor {
                             .is_some_and(|n| n.parent.is_none_or(|p| !moving_ids.contains(&p)))
                     })
                     .collect();
-                let find_container = |sheet: &Sheet, center: Pos2| -> Option<Item> {
+                let find_container = |sheet: &Sheet, id: Item, center: Pos2| -> Option<Item> {
+                    let bar = sheet.node(id).is_some_and(|n| n.kind == Kind::Activation);
+                    if bar {
+                        // An activation bar snaps to the life line it is dropped on.
+                        return sheet
+                            .nodes
+                            .iter()
+                            .filter(|n| n.kind.is_lifeline() && n.rect.contains(center))
+                            .map(|n| ((n.rect.center().x - center.x).abs(), n.id))
+                            .filter(|(d, _)| *d <= 24.)
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                            .map(|(_, id)| id);
+                    }
                     sheet
                         .nodes
                         .iter()
@@ -695,7 +714,8 @@ impl Editor {
                 if !release {
                     if let Some(&first_id) = top_selected.first() {
                         if let Some(n) = self.sheet().node(first_id) {
-                            self.drop_container = find_container(self.sheet(), n.rect.center());
+                            self.drop_container =
+                                find_container(self.sheet(), first_id, n.rect.center());
                         }
                     }
                 } else {
@@ -707,7 +727,7 @@ impl Editor {
                         let center = n.rect.center();
                         let n_rect = n.rect;
                         let cur_parent = n.parent;
-                        if let Some(cid) = find_container(self.sheet(), center) {
+                        if let Some(cid) = find_container(self.sheet(), id, center) {
                             if cur_parent != Some(cid) && self.sheet_mut().set_parent(id, Some(cid))
                             {
                                 reparented = true;
@@ -733,8 +753,12 @@ impl Editor {
                 let fixed = corners(*r)[(i + 2) % 4];
                 let mut dif = if snap { snap_pos(at) } else { at } - fixed;
                 let dir = CORNERS[*i];
-                dif.x = (dif.x * dir.x).clamp(40., 5000.) * dir.x;
-                dif.y = (dif.y * dir.y).clamp(28., 5000.) * dir.y;
+                let min = self
+                    .sheet()
+                    .node(*id)
+                    .map_or(vec2(40., 28.), |n| n.kind.min_size());
+                dif.x = (dif.x * dir.x).clamp(min.x, MAX_EXTENT) * dir.x;
+                dif.y = (dif.y * dir.y).clamp(min.y, MAX_EXTENT) * dir.y;
                 if let Some(n) = self.book.pages[self.book.active]
                     .nodes
                     .iter_mut()
@@ -763,7 +787,7 @@ impl Editor {
                         .or_else(|| self.hot_port(mouse))
                         .filter(|id| *id != from)
                     {
-                        self.connect(from, to);
+                        self.connect(from, to, Some(at.y));
                         self.tool = Tool::Select;
                     } else if self.tool == Tool::Select {
                         self.source = None
@@ -997,7 +1021,8 @@ impl Editor {
                     painter.line_segment([pos2(rect.min.x, y), pos2(rect.max.x, y)], node_stroke);
                 }
             } else if n.kind != Kind::Text {
-                draw_shape(&painter, n.kind, rect, rgb(n.fill), node_stroke);
+                draw_node_shape(&painter, n, to_screen, node_stroke);
+                draw_badge(&painter, n, rect.center(), z);
             }
             if let (Some(cl), true) = (&class, edit_id != Some(n.id)) {
                 painter.text(
@@ -1035,15 +1060,7 @@ impl Editor {
                 }
             } else if edit_id != Some(n.id) {
                 let text = text_cache.formatted_for(n);
-                let (at, align) = if n.label_below {
-                    (
-                        pos2(rect.center().x, rect.max.y + 4. * z),
-                        Align2::CENTER_TOP,
-                    )
-                } else {
-                    (n.kind.text_center(rect), Align2::CENTER_CENTER)
-                };
-                painter.text(at, align, text, font(n.size * z, n.bold), rgb(n.ink));
+                draw_label(&painter, n, text, to_screen(n.label_spot().at), z);
             }
             if sel && selected.len() == 1 {
                 // Signature MS Visio white square handles with green border
@@ -1080,8 +1097,10 @@ impl Editor {
                 }
             }
         };
-        for n in sh.nodes.iter().filter(|n| n.kind == Kind::Container) {
-            draw_canvas_node(n);
+        for layer in [0, 1] {
+            for n in sh.nodes.iter().filter(|n| n.kind.layer() == layer) {
+                draw_canvas_node(n);
+            }
         }
         for edge in &sh.links {
             let cached = self.route_cache.path_for(edge, sh);
@@ -1160,8 +1179,13 @@ impl Editor {
                 }
             }
             if !edge.text.is_empty() && edit_id != Some(edge.id) {
-                let at = to_screen(midpoint(path));
-                let galley = painter.layout_no_wrap(edge.text.clone(), font(14. * z, true), c);
+                let at = to_screen(edge.label_point(path));
+                let galley = painter.layout(
+                    edge.text.clone(),
+                    font(edge.font.size * z, edge.font.bold),
+                    if is_selected { c } else { rgb(edge.font.ink) },
+                    f32::INFINITY,
+                );
                 let bounds = Rect::from_center_size(at, galley.size());
                 painter.rect_filled(bounds.expand2(vec2(6., 2.)), 3., Color32::WHITE);
                 painter.galley(bounds.min, galley, c);
@@ -1190,7 +1214,7 @@ impl Editor {
                 }
             }
         }
-        for n in sh.nodes.iter().filter(|n| n.kind != Kind::Container) {
+        for n in sh.nodes.iter().filter(|n| n.kind.layer() == 2) {
             draw_canvas_node(n);
         }
         // Signature MS Visio Dynamic Grid alignment & equal-spacing guides (Visio Green)
@@ -1278,20 +1302,25 @@ impl Editor {
             }
             if let Gesture::Drop(k) = self.gesture {
                 let rect = Rect::from_center_size(m, k.size() * z);
-                draw_shape(
-                    &painter,
-                    k,
-                    rect,
-                    rgb(COLORS[self.color].0),
-                    Stroke::new(1.5_f32, rgb(ACC)),
-                );
-                painter.text(
-                    m,
-                    Align2::CENTER_CENTER,
-                    k.name(),
-                    font(15. * z, false),
-                    rgb(INK),
-                );
+                match k {
+                    Stencil::Shape(kind) => {
+                        draw_shape(
+                            &painter,
+                            kind,
+                            rect,
+                            rgb(COLORS[self.color].0),
+                            Stroke::new(1.5_f32, rgb(ACC)),
+                        );
+                        painter.text(
+                            m,
+                            Align2::CENTER_CENTER,
+                            k.name(),
+                            font(15. * z, false),
+                            rgb(INK),
+                        );
+                    }
+                    Stencil::Service(s) => draw_service(&painter, s, rect),
+                }
                 ctx.set_cursor_icon(CursorIcon::Grabbing);
             }
         }
@@ -1338,7 +1367,7 @@ impl Editor {
         for n in &sh.nodes {
             let nr = Rect::from_min_max(to_mm(n.rect.min), to_mm(n.rect.max));
             let nr = Rect::from_center_size(nr.center(), nr.size().max(vec2(2.5, 2.0)));
-            let fill = if n.kind == Kind::Container {
+            let fill = if n.kind.layer() == 0 {
                 Color32::from_rgba_unmultiplied(210, 224, 245, 90)
             } else {
                 rgb(n.fill)

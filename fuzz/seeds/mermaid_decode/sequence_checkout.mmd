@@ -1,0 +1,37 @@
+---
+title: Checkout
+---
+sequenceDiagram
+    %% customers buy things
+    actor U as Khách hàng
+    participant Shop
+    U->>+Shop: Place order
+    Shop->>Shop: Check stock
+    Note right of Shop: Stock is cached<br/>for a minute
+    loop Every item
+        Shop->>+Payment: Charge card
+        Payment-->>-Shop: Result
+    end
+    alt paid
+        Shop-->>U: Receipt#59; thanks #35;1
+    else declined
+        Shop--xU: Card declined
+    end
+    deactivate Shop
+    par
+        Shop-)Audit log: event
+    and
+        Shop-xPayment: lost
+    end
+    critical Save
+        Shop->Payment: sync
+    option Timeout
+        Shop-->Payment: retry
+    end
+    rect rgb(200, 220, 255)
+        Note over U,Payment: Shared view
+        U<<->>Shop: Keep alive
+    end
+    opt
+        Note left of U: Leaves
+    end

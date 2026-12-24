@@ -1,4 +1,7 @@
-use crate::{diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, vsdx};
+mod document;
+
+use crate::{cloud, diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, sequence};
+use document::{is_mermaid, Document, Saved};
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::{
     collections::BTreeMap,
@@ -362,6 +365,12 @@ fn kind_from_str(s: &str) -> Kind {
         "cloud" => Kind::Cloud,
         "document" | "doc" => Kind::Document,
         "actor" | "user" | "person" => Kind::Actor,
+        "line" => Kind::Line,
+        "lifeline" | "participant" => Kind::Lifeline,
+        "actor_lifeline" => Kind::ActorLifeline,
+        "activation" => Kind::Activation,
+        "frame" | "block" => Kind::Frame,
+        "section" => Kind::Section,
         _ => Kind::Process,
     }
 }
@@ -385,24 +394,17 @@ fn kind_to_key(k: Kind) -> &'static str {
         Kind::Cloud => "cloud",
         Kind::Document => "document",
         Kind::Actor => "actor",
+        Kind::Line => "line",
+        Kind::Lifeline => "lifeline",
+        Kind::ActorLifeline => "actor_lifeline",
+        Kind::Activation => "activation",
+        Kind::Frame => "frame",
+        Kind::Section => "section",
     }
 }
 
 fn load_any(path: &Path) -> Result<Vec<Sheet>, String> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    match ext.as_str() {
-        "vsdx" => Ok(vsdx::load(path)?.pages),
-        "vdx" => Ok(vsdx::load_vdx(path)?.pages),
-        "mmd" | "mermaid" => {
-            let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            Ok(vec![mermaid::decode(&src)?])
-        }
-        _ => Ok(drawio::load(path)?.pages),
-    }
+    Ok(Document::open(path)?.pages)
 }
 
 fn resolve_page_index(pages: &[Sheet], page_arg: Option<&Json>) -> Result<usize, String> {
@@ -475,6 +477,14 @@ fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
                 ("height", Json::Num(n.rect.height() as f64)),
                 ("fill", Json::Str(format!("#{:06x}", n.fill))),
                 ("stroke", Json::Str(format!("#{:06x}", n.stroke))),
+                (
+                    "icon",
+                    if n.is_icon() {
+                        Json::Str(n.icon.clone())
+                    } else {
+                        Json::Null
+                    },
+                ),
             ])
         })
         .collect();
@@ -523,15 +533,15 @@ pub fn inspect_file(path: &Path) -> Result<Json, String> {
 }
 
 pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<String, String> {
-    let pages = load_any(input)?;
+    let doc = Document::open(input)?;
+    let pages = &doc.pages;
     let ext = output
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_lowercase())
         .ok_or("Output file must have an extension (.svg, .png, or .drawio)")?;
     if ext == "drawio" || ext == "xml" {
-        let xml = drawio::encode(&pages);
-        drawio::write(output, xml.as_bytes())?;
+        doc.write_drawio(output)?;
         return Ok(format!(
             "Saved {} page(s) to {}",
             pages.len(),
@@ -557,8 +567,9 @@ pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<St
     };
     let sheet = &pages[page_idx];
     if ext == "mmd" || ext == "mermaid" {
-        let mmd = mermaid::encode(sheet);
-        drawio::write(output, mmd.as_bytes())?;
+        // A connector or group Mermaid has no form for is left out, as always.
+        let text = doc.mermaid_text(page_idx);
+        drawio::write(output, text.as_bytes())?;
         return Ok(format!("Exported Mermaid to {}", output.display()));
     }
     let svg = export::svg(sheet)?;
@@ -589,7 +600,8 @@ pub fn layout_file(
     direction: layout::Direction,
     page: Option<&str>,
 ) -> Result<String, String> {
-    let mut pages = load_any(input)?;
+    let mut doc = Document::open(input)?;
+    let pages = &mut doc.pages;
     let page_idx = match page {
         None => 0,
         Some(p) => {
@@ -608,12 +620,11 @@ pub fn layout_file(
         }
     };
     layout::apply(&mut pages[page_idx], direction);
-    let xml = drawio::encode(&pages);
-    drawio::write(output, xml.as_bytes())?;
+    doc.save(output, page_idx)?;
     Ok(format!(
         "Applied {} auto-layout to '{}' and saved to {}",
         direction.as_str(),
-        pages[page_idx].name,
+        doc.pages[page_idx].name,
         output.display()
     ))
 }
@@ -696,7 +707,11 @@ fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
             .and_then(Json::as_f64)
             .map(|v| v as f32)
             .unwrap_or(def_pos.y);
-        let mut node = Node::new(id, kind, pos2(cx, cy), color);
+        let mut node = match item.get("icon").and_then(Json::as_str) {
+            Some(icon) => cloud::resolve(icon)?.node(id, pos2(cx, cy)),
+            None => Node::new(id, kind, pos2(cx, cy), color),
+        };
+        let min = kind.min_size();
         if let Some(w) = item.get("width").and_then(Json::as_f64) {
             let h = item
                 .get("height")
@@ -705,12 +720,15 @@ fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
                 .unwrap_or(node.rect.height());
             node.rect = Rect::from_center_size(
                 pos2(cx, cy),
-                vec2((w as f32).clamp(40., 5000.), h.clamp(28., 5000.)),
+                vec2(
+                    (w as f32).clamp(min.x, MAX_EXTENT),
+                    h.clamp(min.y, MAX_EXTENT),
+                ),
             );
         } else if let Some(h) = item.get("height").and_then(Json::as_f64) {
             node.rect = Rect::from_center_size(
                 pos2(cx, cy),
-                vec2(node.rect.width(), (h as f32).clamp(28., 5000.)),
+                vec2(node.rect.width(), (h as f32).clamp(min.y, MAX_EXTENT)),
             );
         }
         if let Some(t) = item.get("text").and_then(Json::as_str) {
@@ -770,6 +788,12 @@ fn append_links_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
                 })
                 .collect();
         }
+        if link.waypoints.is_empty() {
+            // Messages without a height go below the previous one.
+            if let Some(route) = sequence::new_message_route(sheet, from, to, None) {
+                link.waypoints = route;
+            }
+        }
         sheet.links.push(link);
         created.push(id);
     }
@@ -822,9 +846,9 @@ fn tools_schema() -> Json {
             "create_diagram",
             "Create a .drawio file from explicit nodes and links with manual coordinates. To draw a new diagram, prefer from_mermaid, which lays shapes out for you; use this only when exact positions matter.",
             obj([
-                ("path", str_prop("Output .drawio file path")),
+                ("path", str_prop("Output .drawio or .mmd file path")),
                 ("page_name", str_prop("Optional page name (default: Page 1)")),
-                ("nodes", arr_prop("Array of node objects: {id?, kind, text, x?, y?, width?, height?, color?, parent?}")),
+                ("nodes", arr_prop("Array of node objects: {id?, kind, text, x?, y?, width?, height?, color?, parent?, icon?}. icon is an AWS, Azure or Google Cloud service such as 'AWS Lambda' and replaces kind and color; an unknown one is answered with the closest names.")),
                 ("links", arr_prop("Array of link objects: {from, to, text?, elbow?, start_arrow?, arrow?, dashed?, waypoints?}")),
             ]),
             &["path"],
@@ -833,9 +857,9 @@ fn tools_schema() -> Json {
             "add_nodes",
             "Add one or more shapes to a page of an existing .drawio diagram. Positions are optional; run auto_layout afterwards instead of guessing coordinates.",
             obj([
-                ("path", str_prop("Path to .drawio file")),
+                ("path", str_prop("Path to .drawio or .mmd file. A .mmd file keeps its text; only the lines the edit needs change, and ids can shift, so use the returned ones")),
                 ("page", str_prop("Optional page name or 0-based index")),
-                ("nodes", arr_prop("Array of node objects to add")),
+                ("nodes", arr_prop("Array of node objects to add, with the same fields as in create_diagram")),
             ]),
             &["path", "nodes"],
         ),
@@ -843,7 +867,7 @@ fn tools_schema() -> Json {
             "add_links",
             "Add one or more connectors between existing nodes in a .drawio diagram.",
             obj([
-                ("path", str_prop("Path to .drawio file")),
+                ("path", str_prop("Path to .drawio or .mmd file. A .mmd file keeps its text; only the lines the edit needs change, and ids can shift, so use the returned ones")),
                 ("page", str_prop("Optional page name or 0-based index")),
                 ("links", arr_prop("Array of link objects: {from, to, text?, elbow?, start_arrow?, arrow?, dashed?, waypoints?}")),
             ]),
@@ -853,11 +877,12 @@ fn tools_schema() -> Json {
             "update_node",
             "Update an existing node's text, position, size, kind, color, or parent container.",
             obj([
-                ("path", str_prop("Path to .drawio file")),
+                ("path", str_prop("Path to .drawio or .mmd file. A .mmd file keeps its text; only the lines the edit needs change, and ids can shift, so use the returned ones")),
                 ("page", str_prop("Optional page name or 0-based index")),
                 ("id", obj([("type", Json::Str("integer".into())), ("description", Json::Str("Node ID to update".into()))])),
                 ("text", str_prop("Optional new label")),
                 ("kind", str_prop("Optional new shape kind")),
+                ("icon", str_prop("Optional AWS, Azure or Google Cloud service to turn the node into, such as 'AWS Lambda'")),
                 ("x", obj([("type", Json::Str("number".into()))])),
                 ("y", obj([("type", Json::Str("number".into()))])),
                 ("width", obj([("type", Json::Str("number".into()))])),
@@ -871,7 +896,7 @@ fn tools_schema() -> Json {
             "group_nodes",
             "Group 2 or more nodes into a Container shape.",
             obj([
-                ("path", str_prop("Path to .drawio file")),
+                ("path", str_prop("Path to .drawio or .mmd file. A .mmd file keeps its text; only the lines the edit needs change, and ids can shift, so use the returned ones")),
                 ("page", str_prop("Optional page name or 0-based index")),
                 ("ids", arr_prop("Array of numeric node IDs to group")),
                 ("label", str_prop("Optional container label (default: Group)")),
@@ -883,7 +908,7 @@ fn tools_schema() -> Json {
             "delete_items",
             "Delete nodes (including descendants and attached links) or links by ID.",
             obj([
-                ("path", str_prop("Path to .drawio file")),
+                ("path", str_prop("Path to .drawio or .mmd file. A .mmd file keeps its text; only the lines the edit needs change, and ids can shift, so use the returned ones")),
                 ("page", str_prop("Optional page name or 0-based index")),
                 ("ids", arr_prop("Array of numeric node/link IDs to remove")),
             ]),
@@ -901,10 +926,10 @@ fn tools_schema() -> Json {
         ),
         tool(
             "from_mermaid",
-            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities) and classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
+            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities), classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces) and sequenceDiagram (participants, actors, messages, activations, notes, loop/alt/opt/par/critical/break/rect blocks). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
             obj([
-                ("path", str_prop("Output .drawio file path")),
-                ("mermaid", str_prop("Mermaid flowchart, graph, erDiagram or classDiagram source text")),
+                ("path", str_prop("Output .drawio or .mmd file path")),
+                ("mermaid", str_prop("Mermaid flowchart, graph, erDiagram, classDiagram or sequenceDiagram source text")),
                 ("page_name", str_prop("Optional page title")),
                 ("direction", str_prop("Optional layout direction override: top_down or left_right")),
             ]),
@@ -912,11 +937,11 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
+            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
-                ("flavor", str_prop("Optional diagram type: auto (default), flowchart, er or class")),
+                ("flavor", str_prop("Optional diagram type: auto (default), flowchart, er, class or sequence")),
             ]),
             &["path"],
         ),
@@ -952,6 +977,11 @@ fn tools_schema() -> Json {
     ])
 }
 
+fn ids_to_json(ids: &[Id], saved: &Saved) -> Json {
+    let new = ids.iter().map(|&i| Json::Num(saved.id(i) as f64));
+    Json::Arr(new.collect())
+}
+
 fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
     match name {
         "inspect_diagram" => {
@@ -981,18 +1011,11 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 Some(arr) => append_links_from_json(&mut sheet, arr)?,
                 None => vec![],
             };
-            let xml = drawio::encode(&[sheet]);
-            drawio::write(Path::new(path), xml.as_bytes())?;
+            let saved = Document::new(sheet).save(Path::new(path), 0)?;
             Ok(obj([
                 ("path", Json::Str(path.display().to_string())),
-                (
-                    "node_ids",
-                    Json::Arr(node_ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
-                ),
-                (
-                    "link_ids",
-                    Json::Arr(link_ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
-                ),
+                ("node_ids", ids_to_json(&node_ids, &saved)),
+                ("link_ids", ids_to_json(&link_ids, &saved)),
             ]))
         }
         "add_nodes" => {
@@ -1005,14 +1028,16 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .get("nodes")
                 .and_then(Json::as_arr)
                 .ok_or("Missing 'nodes' array")?;
-            let mut pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            let ids = append_nodes_from_json(&mut pages[pi], items)?;
-            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
-            Ok(obj([(
-                "node_ids",
-                Json::Arr(ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
-            )]))
+            let mut doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            let ids = append_nodes_from_json(&mut doc.pages[pi], items)?;
+            let placed = |i: &Json| i.get("x").is_some() || i.get("y").is_some();
+            doc.unplaced = (ids.iter().zip(items))
+                .filter(|(_, item)| !placed(item))
+                .map(|(id, _)| *id)
+                .collect();
+            let saved = doc.save(Path::new(path), pi)?;
+            Ok(obj([("node_ids", ids_to_json(&ids, &saved))]))
         }
         "add_links" => {
             let path = args
@@ -1024,14 +1049,11 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .get("links")
                 .and_then(Json::as_arr)
                 .ok_or("Missing 'links' array")?;
-            let mut pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            let ids = append_links_from_json(&mut pages[pi], items)?;
-            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
-            Ok(obj([(
-                "link_ids",
-                Json::Arr(ids.into_iter().map(|i| Json::Num(i as f64)).collect()),
-            )]))
+            let mut doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            let ids = append_links_from_json(&mut doc.pages[pi], items)?;
+            let saved = doc.save(Path::new(path), pi)?;
+            Ok(obj([("link_ids", ids_to_json(&ids, &saved))]))
         }
         "update_node" => {
             let path = args
@@ -1043,9 +1065,9 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .get("id")
                 .and_then(Json::as_u64)
                 .ok_or("Missing numeric 'id'")?;
-            let mut pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            let sheet = &mut pages[pi];
+            let mut doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            let sheet = &mut doc.pages[pi];
             let node = sheet
                 .nodes
                 .iter_mut()
@@ -1056,6 +1078,10 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             }
             if let Some(k) = args.get("kind").and_then(Json::as_str) {
                 node.kind = kind_from_str(k);
+                node.icon.clear();
+            }
+            if let Some(icon) = args.get("icon").and_then(Json::as_str) {
+                cloud::resolve(icon)?.apply(node);
             }
             if let Some(c) = args.get("color").and_then(Json::as_u64) {
                 let (fill, stroke) = COLORS[(c as usize) % COLORS.len()];
@@ -1072,23 +1098,24 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .and_then(Json::as_f64)
                 .map(|v| v as f32)
                 .unwrap_or(node.rect.center().y);
+            let min = node.kind.min_size();
             let w = args
                 .get("width")
                 .and_then(Json::as_f64)
-                .map(|v| (v as f32).clamp(40., 5000.))
+                .map(|v| (v as f32).clamp(min.x, MAX_EXTENT))
                 .unwrap_or(node.rect.width());
             let h = args
                 .get("height")
                 .and_then(Json::as_f64)
-                .map(|v| (v as f32).clamp(28., 5000.))
+                .map(|v| (v as f32).clamp(min.y, MAX_EXTENT))
                 .unwrap_or(node.rect.height());
             node.rect = Rect::from_center_size(pos2(cx, cy), vec2(w, h));
             if let Some(p) = args.get("parent") {
                 let pid = p.as_u64();
                 sheet.set_parent(id, pid);
             }
-            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
-            Ok(obj([("updated", Json::Num(id as f64))]))
+            let saved = doc.save(Path::new(path), pi)?;
+            Ok(obj([("updated", Json::Num(saved.id(id) as f64))]))
         }
         "group_nodes" => {
             let path = args
@@ -1108,18 +1135,18 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .and_then(Json::as_u64)
                 .map(|c| (c as usize) % COLORS.len())
                 .unwrap_or(0);
-            let mut pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            let gid = pages[pi]
+            let mut doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            let gid = doc.pages[pi]
                 .group_selection(&ids, color)
                 .ok_or("Need at least 2 valid nodes to group")?;
             if let Some(label) = args.get("label").and_then(Json::as_str) {
-                if let Some(g) = pages[pi].nodes.iter_mut().find(|n| n.id == gid) {
+                if let Some(g) = doc.pages[pi].nodes.iter_mut().find(|n| n.id == gid) {
                     g.text = label.to_owned();
                 }
             }
-            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
-            Ok(obj([("group_id", Json::Num(gid as f64))]))
+            let saved = doc.save(Path::new(path), pi)?;
+            Ok(obj([("group_id", Json::Num(saved.id(gid) as f64))]))
         }
         "delete_items" => {
             let path = args
@@ -1134,10 +1161,10 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .iter()
                 .filter_map(Json::as_u64)
                 .collect();
-            let mut pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            pages[pi].remove(&ids);
-            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            let mut doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            doc.pages[pi].remove(&ids);
+            doc.save(Path::new(path), pi)?;
             Ok(obj([("deleted", Json::Num(ids.len() as f64))]))
         }
         "export_diagram" => {
@@ -1172,9 +1199,10 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             // Re-importing onto an existing diagram keeps nodes the user already arranged,
             // unless the caller explicitly asks for a fresh layout via `direction`.
             let prior = if args.get("direction").is_none() {
-                load_any(Path::new(path))
+                Document::open(Path::new(path))
                     .ok()
-                    .and_then(|pages| pages.into_iter().next())
+                    .filter(Document::has_positions)
+                    .and_then(|doc| doc.pages.into_iter().next())
             } else {
                 None
             };
@@ -1190,7 +1218,12 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             let report = layout::validate_sheet(&sheet);
             let node_count = sheet.nodes.len();
             let link_count = sheet.links.len();
-            drawio::write(Path::new(path), drawio::encode(&[sheet]).as_bytes())?;
+            let doc = if is_mermaid(path) {
+                Document::from_mermaid(src, sheet)?
+            } else {
+                Document::new(sheet)
+            };
+            doc.save(Path::new(path), 0)?;
             Ok(obj([
                 ("path", Json::Str(path.display().to_string())),
                 ("nodes", Json::Num(node_count as f64)),
@@ -1204,17 +1237,31 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .and_then(Json::as_str)
                 .ok_or("Missing 'path'")?;
             let path = &sb.resolve(path)?;
-            let pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            let sheet = &pages[pi];
+            let doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            let sheet = &doc.pages[pi];
+            let auto = doc.flavor().unwrap_or_else(|| mermaid::flavor_of(sheet));
             let flavor = match args.get("flavor").and_then(Json::as_str).map(str::trim) {
-                None | Some("") | Some("auto") => mermaid::flavor_of(sheet),
+                None | Some("") | Some("auto") => auto,
                 Some(f) => mermaid::Flavor::parse(f).ok_or_else(|| {
-                    format!("Unknown flavor '{f}': use auto, flowchart, er or class")
+                    format!("Unknown flavor '{f}': use auto, flowchart, er, class or sequence")
                 })?,
             };
+            if flavor == mermaid::Flavor::Sequence
+                && !sheet.nodes.iter().any(|n| n.kind.is_lifeline())
+            {
+                return Err(
+                    "This page has no life lines, so it cannot be a sequenceDiagram".into(),
+                );
+            }
+            // A Mermaid file already has a text; hand it back as it is.
+            let text = if flavor == auto {
+                doc.mermaid_text(pi)
+            } else {
+                mermaid::encode_as(sheet, flavor)
+            };
             Ok(obj([
-                ("mermaid", Json::Str(mermaid::encode_as(sheet, flavor))),
+                ("mermaid", Json::Str(text)),
                 ("flavor", Json::Str(flavor.as_str().into())),
             ]))
         }
@@ -1229,12 +1276,12 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .and_then(Json::as_str)
                 .map(layout::Direction::parse)
                 .unwrap_or(layout::Direction::TopDown);
-            let mut pages = load_any(Path::new(path))?;
-            let pi = resolve_page_index(&pages, args.get("page"))?;
-            layout::apply(&mut pages[pi], dir);
-            let report = layout::validate_sheet(&pages[pi]);
-            let node_count = pages[pi].nodes.len();
-            drawio::write(Path::new(path), drawio::encode(&pages).as_bytes())?;
+            let mut doc = Document::open(Path::new(path))?;
+            let pi = resolve_page_index(&doc.pages, args.get("page"))?;
+            layout::apply(&mut doc.pages[pi], dir);
+            let report = layout::validate_sheet(&doc.pages[pi]);
+            let node_count = doc.pages[pi].nodes.len();
+            doc.save(Path::new(path), pi)?;
             Ok(obj([
                 ("direction", Json::Str(dir.as_str().into())),
                 ("nodes", Json::Num(node_count as f64)),
@@ -1798,7 +1845,7 @@ mod tests {
             "to_mermaid",
             &obj([
                 ("path", Json::Str(path)),
-                ("flavor", Json::Str("sequence".into())),
+                ("flavor", Json::Str("gantt".into())),
             ]),
             &sb,
         );

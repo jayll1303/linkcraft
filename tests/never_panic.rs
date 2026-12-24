@@ -1,18 +1,25 @@
 //! Parsers must return `Ok` or `Err`, never panic, for any input: random
 //! strings and "almost valid" documents spliced together from real seeds.
 
-use linkcraft::{drawio, mcp, mermaid, vsdx};
+use linkcraft::{
+    drawio, mcp, mermaid,
+    model::{Link, Sheet},
+    vsdx,
+};
 use proptest::prelude::*;
 
 const MERMAID_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/mermaid_decode/services.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/layout.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/template0.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/sequence_checkout.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/cloud_services.mmd"),
 ];
 const DRAWIO_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/drawio_decode/template0.drawio"),
     include_str!("../fuzz/seeds/drawio_decode/compressed.drawio"),
     include_str!("../fuzz/seeds/drawio_decode/bare_model.xml"),
+    include_str!("../fuzz/seeds/drawio_decode/hidden.drawio"),
 ];
 const VDX_SEEDS: &[&str] = &[include_str!("../fuzz/seeds/vdx_decode/legacy.vdx")];
 const VSDX_SEEDS: &[&[u8]] = &[
@@ -50,7 +57,11 @@ fn edit() -> impl Strategy<Value = Edit> {
         Just("-->".to_string()),
         Just("subgraph ".to_string()),
         Just("end\n".to_string()),
+        Just("\nactivate A\n".to_string()),
+        Just("->>+".to_string()),
+        Just("%% @pos bar.1 5 5 0.04 0.04\n".to_string()),
         Just("%% @pos A 1e39 -0 NaN 5\n".to_string()),
+        Just("%% @icon A aws/lambda\n".to_string()),
         Just("%% @route A A ,, 1,2,3\n".to_string()),
         Just("[\"".to_string()),
         Just("{{".to_string()),
@@ -115,6 +126,33 @@ fn near(seeds: &'static [&'static str]) -> impl Strategy<Value = String> {
         .prop_map(|(seed, edits)| mutate(seed, &edits))
 }
 
+/// Canvas edits on whatever was read must give a text that draws the same shapes.
+fn patch_mermaid(src: &str, mut sheet: Sheet) {
+    let source = mermaid::Source::new(src, &sheet);
+    assert_eq!(source.patch(&sheet).text, src);
+    let (first, last) = (sheet.nodes[0].id, sheet.nodes[sheet.nodes.len() - 1].id);
+    sheet.nodes[0].text = "Renamed \"é\"".into();
+    if first != last {
+        let link = Link::new(sheet.next(), last, first);
+        sheet.links.push(link);
+    }
+    let _ = source.patch(&sheet);
+    // Trading the paths of two connectors moves messages of a sequence.
+    if let [first, .., last] = &mut sheet.links[..] {
+        std::mem::swap(&mut first.waypoints, &mut last.waypoints);
+    }
+    let _ = source.patch(&sheet);
+    sheet.remove(&[first]);
+    let new = source.patch(&sheet);
+    if new.scope == mermaid::Scope::Kept {
+        assert!(new.text == src && !new.lost.is_empty());
+        return;
+    }
+    let text = new.text;
+    let left = mermaid::decode(&text).map_or(0, |s| s.nodes.len());
+    assert!(left <= sheet.nodes.len(), "{src:?} -> {text:?}");
+}
+
 fn exercise_mermaid(src: &str) {
     if let Ok(sheet) = mermaid::decode(src) {
         let text = mermaid::encode(&sheet);
@@ -123,6 +161,7 @@ fn exercise_mermaid(src: &str) {
             "encoded Mermaid does not decode:\n{text}"
         );
         let _ = mermaid::decode_with_prior(src, Some(&sheet));
+        patch_mermaid(src, sheet);
     }
 }
 
@@ -130,6 +169,12 @@ fn exercise_drawio(xml: &str) {
     if let Ok(doc) = drawio::decode(xml) {
         let again = drawio::encode(&doc.pages);
         assert!(drawio::decode(&again).is_ok(), "re-encoded .drawio fails");
+        // What is not shown stays the same, however often the file is written.
+        let full = drawio::encode_with(&doc.pages, &doc.unread);
+        let back = drawio::decode(&full).unwrap_or_else(|e| panic!("{e}\n{xml}\n{full}"));
+        let count = |d: &drawio::Loaded| d.unread.iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(count(&back), count(&doc), "{xml}\n{full}");
+        assert_eq!(drawio::encode_with(&back.pages, &back.unread), full);
     }
 }
 

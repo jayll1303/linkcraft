@@ -25,7 +25,7 @@ const FILE: &str = "checkout.drawio";
 
 /// CPU painter for egui output, blending in gamma space like the glow backend.
 #[derive(Default)]
-struct Raster {
+pub(super) struct Raster {
     textures: HashMap<TextureId, ([usize; 2], Vec<Color32>)>,
 }
 impl Raster {
@@ -46,7 +46,7 @@ impl Raster {
             }
         }
     }
-    fn paint(&mut self, ctx: &Context, out: FullOutput, size: Vec2) -> Vec<Color32> {
+    pub(super) fn paint(&mut self, ctx: &Context, out: FullOutput, size: Vec2) -> Vec<Color32> {
         self.load(out.textures_delta.set);
         let (w, h) = (size.x as usize, size.y as usize);
         let mut image = vec![Color32::BLACK; w * h];

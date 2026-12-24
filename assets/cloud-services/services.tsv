@@ -1,0 +1,1185 @@
+# set, tile colour, draw.io id, name. Names and ids only, no artwork: see docs/icon-licences.md
+aws	c925d1	activate	Activate
+aws	1e262e	all_products	All Products
+aws	dd344c	amplify	Amplify
+aws	8c4fff	analytics	Analytics
+aws	01a88d	apache_mxnet_on_aws	Apache MXNet on AWS
+aws	e7157b	api_gateway	API Gateway
+aws	e7157b	app_config	App Config
+aws	8c4fff	app_mesh	App Mesh
+aws	ed7100	app_runner	App Runner
+aws	01a88d	app_studio	App Studio
+aws	e7157b	app_wizard	Launch Wizard
+aws	dd344c	appfabric	AppFabric
+aws	e7157b	appflow	AppFlow
+aws	e7157b	application_auto_scaling	Application Auto Scaling
+aws	c925d1	application_composer	Infrastructure Composer
+aws	01a88d	application_discovery_service	Application Discovery Service
+aws	e7157b	application_integration	Application Integration
+aws	8c4fff	application_recovery_controller	Application Recovery Controller
+aws	e7157b	appsync	AppSync
+aws	bc1356	ar_vr	AR & VR (retired)
+aws	dd344c	artifact	Artifact
+aws	8c4fff	athena	Athena
+aws	dd344c	audit_manager	Audit Manager
+aws	01a88d	augmented_ai	Augmented AI (A2I)
+aws	c925d1	aurora	Aurora
+aws	ed7100	auto_scaling2	EC2 Auto Scaling
+aws	ed7100	auto_scaling3	Auto Scaling
+aws	e7157b	autoscaling	Auto Scaling
+aws	e7157b	b2b_data_interchange	B2B Data Interchange
+aws	e7157b	backint_agent	Backint Agent
+aws	7aa116	backup	Backup
+aws	ed7100	batch	Batch
+aws	01a88d	bedrock	Bedrock
+aws	01a88d	bedrock_agentcore	Bedrock AgentCore
+aws	ed7100	blockchain	Blockchain
+aws	ed7100	bottlerocket	Bottlerocket
+aws	ed7100	braket	Braket
+aws	7aa116	budgets_2	Budgets
+aws	dd344c	business_application	Business Applications
+aws	dd344c	certificate_manager_3	Certificate Manager
+aws	e7157b	chatbot	Chatbot
+aws	dd344c	chime	Chime
+aws	dd344c	chime_sdk	Chime SDK
+aws	8c4fff	clean_rooms	Clean Rooms
+aws	8c4fff	client_vpn	Client VPN
+aws	c925d1	cloud9	Cloud9
+aws	c925d1	cloud_control_api	Cloud Control API
+aws	c925d1	cloud_development_kit	Cloud Development Kit
+aws	8c4fff	cloud_directory	Cloud Directory
+aws	8c4fff	cloud_map	Cloud Map
+aws	8c4fff	cloud_wan	Cloud WAN
+aws	7aa116	cloudendure_disaster_recovery	Elastic Disaster Recovery
+aws	01a88d	cloudendure_migration	Application Migration Service
+aws	e7157b	cloudformation	CloudFormation
+aws	8c4fff	cloudfront	CloudFront
+aws	dd344c	cloudhsm	CloudHSM
+aws	8c4fff	cloudsearch2	CloudSearch
+aws	c925d1	cloudshell	CloudShell
+aws	e7157b	cloudtrail	CloudTrail
+aws	e7157b	cloudwatch_2	CloudWatch
+aws	c925d1	codeartifact	CodeArtifact
+aws	c925d1	codebuild	CodeBuild
+aws	c925d1	codecatalyst	CodeCatalyst
+aws	c925d1	codecommit	CodeCommit
+aws	c925d1	codedeploy	CodeDeploy
+aws	e7157b	codeguru	CodeGuru
+aws	01a88d	codeguru_2	CodeGuru
+aws	c925d1	codepipeline	CodePipeline
+aws	01a88d	codewhisperer	CodeWhisperer
+aws	dd344c	cognito	Cognito
+aws	c925d1	command_line_interface	Command Line Interface
+aws	01a88d	comprehend	Comprehend
+aws	01a88d	comprehend_medical	Comprehend Medical
+aws	ed7100	compute	Compute
+aws	ed7100	compute_optimizer	Compute Optimizer
+aws	e7157b	config	Config
+aws	dd344c	connect	Connect
+aws	e7157b	console_mobile_application	Console Mobile Application
+aws	dd344c	contact_center	Customer Experience
+aws	ed7100	containers	Containers
+aws	e7157b	control_tower	Control Tower
+aws	c925d1	corretto	Corretto
+aws	7aa116	cost_and_usage_report	Cost & Usage Report
+aws	7aa116	cost_explorer	Cost Explorer
+aws	7aa116	cost_management	Cloud Financial Management
+aws	7aa116	custom_billing_manager	Billing Conductor
+aws	c925d1	customer_enablement	Customer Enablement
+aws	3334b9	customer_engagement	Customer Engagement
+aws	8c4fff	data_exchange	Data Exchange
+aws	01a88d	data_transfer_terminal	Data Transfer Terminal
+aws	c925d1	database	Databases
+aws	c925d1	database_migration_service	Database Migration Service
+aws	01a88d	datasync	DataSync
+aws	8c4fff	datazone	DataZone
+aws	ed7100	deadline_cloud	Deadline Cloud
+aws	01a88d	deep_learning_amis	Deep Learning AMIs
+aws	01a88d	deep_learning_containers	Deep Learning Containers
+aws	01a88d	deepracer	DeepRacer
+aws	01a88d	desktop_and_app_streaming	End User Computing
+aws	dd344c	detective	Detective
+aws	c925d1	developer_tools	Developer Tools
+aws	dd344c	device_farm	Device Farm
+aws	e7157b	devops_agent	DevOps Agent
+aws	01a88d	devops_guru	DevOps Guru
+aws	8c4fff	direct_connect	Direct Connect
+aws	dd344c	directory_service	Directory Service
+aws	e7157b	distro_for_opentelemetry	Distro for OpenTelemetry
+aws	c925d1	documentdb_with_mongodb_compatibility	DocumentDB
+aws	c925d1	dynamodb	DynamoDB
+aws	ed7100	ec2	EC2
+aws	ed7100	ec2_image_builder	EC2 Image Builder
+aws	ed7100	ecr	Elastic Container Registry
+aws	ed7100	ecs	Elastic Container Service
+aws	ed7100	ecs_anywhere	ECS Anywhere
+aws	ed7100	eks	Elastic Kubernetes Service
+aws	ed7100	eks_anywhere	EKS Anywhere
+aws	ed7100	eks_distro	EKS Distro
+aws	ed7100	elastic_beanstalk	Elastic Beanstalk
+aws	7aa116	elastic_block_store	Elastic Block Store
+aws	ed7100	elastic_fabric_adapter	Elastic Fabric Adapter
+aws	7aa116	elastic_file_system	Elastic File System
+aws	01a88d	elastic_inference_2	Elastic Inference
+aws	ed7100	elastic_load_balancing	Elastic Load Balancing
+aws	ed7100	elastic_vmware_service	Elastic VMware Service
+aws	c925d1	elasticache	ElastiCache
+aws	8c4fff	elasticsearch_service	OpenSearch Service
+aws	ed7100	elemental	Elemental Appliances & Software
+aws	01a88d	elemental_inference	Elemental Inference
+aws	ed7100	elemental_link	Elemental Link
+aws	ed7100	elemental_mediaconnect	Elemental MediaConnect
+aws	ed7100	elemental_mediaconvert	Elemental MediaConvert
+aws	ed7100	elemental_medialive	Elemental MediaLive
+aws	ed7100	elemental_mediapackage	Elemental MediaPackage
+aws	ed7100	elemental_mediastore	Elemental MediaStore
+aws	ed7100	elemental_mediatailor	Elemental MediaTailor
+aws	8c4fff	emr	EMR
+aws	dd344c	end_user_messaging	End User Messaging
+aws	8c4fff	entity_resolution	Entity Resolution
+aws	e7157b	eventbridge	EventBridge
+aws	e7157b	express_workflow	Express Workflows
+aws	ed7100	fargate	Fargate
+aws	c925d1	fault_injection_simulator	Fault Injection Service
+aws	7aa116	file_cache	File Cache
+aws	7aa116	finops_agent	FinOps Agent
+aws	8c4fff	finspace	FinSpace
+aws	dd344c	firewall_manager	Firewall Manager
+aws	01a88d	forecast	Forecast
+aws	01a88d	fraud_detector	Fraud Detector
+aws	7aa116	freertos	FreeRTOS
+aws	7aa116	fsx	FSx
+aws	7aa116	fsx_for_lustre	FSx for Lustre
+aws	7aa116	fsx_for_netapp_ontap	FSx for NetApp ONTAP
+aws	7aa116	fsx_for_openzfs	FSx for OpenZFS
+aws	7aa116	fsx_for_windows_file_server	FSx for Windows File Server
+aws	8c4fff	gamelift_2	GameLift Servers
+aws	8c4fff	gamelift_streams	GameLift Streams
+aws	8c4fff	games	Game Tech
+aws	1e262e	general	General
+aws	7aa116	glacier	S3 Glacier
+aws	8c4fff	global_accelerator	Global Accelerator
+aws	8c4fff	glue	Glue
+aws	8c4fff	glue_databrew	Glue DataBrew
+aws	7aa116	greengrass	IoT Greengrass
+aws	c925d1	ground_station	Ground Station
+aws	dd344c	guardduty	GuardDuty
+aws	01a88d	healthimaging	HealthImaging
+aws	01a88d	healthlake	HealthLake
+aws	01a88d	healthscribe	HealthScribe
+aws	dd344c	identity_and_access_management	Identity & Access Management
+aws	dd344c	inspector	Inspector
+aws	ed7100	interactive_video	Interactive Video Service
+aws	8c4fff	interconnect	Interconnect
+aws	7aa116	internet_of_things	Internet of Things
+aws	7aa116	iot_core	Core
+aws	7aa116	iot_device_defender	Device Defender
+aws	7aa116	iot_device_management	Device Management
+aws	7aa116	iot_events	Events
+aws	7aa116	iot_expresslink	ExpressLink
+aws	7aa116	iot_fleetwise	FleetWise
+aws	7aa116	iot_sitewise	SiteWise
+aws	7aa116	iot_twinmaker	TwinMaker
+aws	c925d1	iq	IQ
+aws	01a88d	kendra	Kendra
+aws	dd344c	key_management_service	Key Management Service
+aws	c925d1	keyspaces	Keyspaces
+aws	8c4fff	kinesis	Kinesis
+aws	8c4fff	kinesis_data_firehose	Data Firehose
+aws	8c4fff	kinesis_data_streams	Kinesis Data Streams
+aws	8c4fff	kinesis_video_streams	Kinesis Video Streams
+aws	8c4fff	lake_formation	Lake Formation
+aws	ed7100	lambda	Lambda
+aws	01a88d	lex	Lex
+aws	e7157b	license_manager	License Manager
+aws	ed7100	lightsail	Lightsail
+aws	ed7100	lightsail_for_research	Lightsail for Research
+aws	ed7100	local_zones	Local Zones
+aws	dd344c	location_service	Location Service
+aws	01a88d	lookout_for_equipment	Lookout for Equipment
+aws	01a88d	lookout_for_vision	Lookout for Vision
+aws	01a88d	machine_learning	Artificial Intelligence
+aws	dd344c	macie	Macie
+aws	01a88d	mainframe_modernization	Mainframe Modernization
+aws	c925d1	managed_apache_cassandra_service	Managed Apache Cassandra Service
+aws	ed7100	managed_blockchain	Managed Blockchain
+aws	8c4fff	managed_service_for_apache_flink	Managed Service for Apache Flink
+aws	e7157b	managed_service_for_grafana	Managed Grafana
+aws	e7157b	managed_service_for_prometheus	Managed Service for Prometheus
+aws	c925d1	managed_services	Managed Services
+aws	8c4fff	managed_streaming_for_kafka	Managed Streaming for Apache Kafka
+aws	e7157b	managed_workflows_for_apache_airflow	Managed Workflows for Apache Airflow
+aws	e7157b	management_and_governance	Management Tools
+aws	e7157b	management_console	Management Console
+aws	1e262e	marketplace	Marketplace
+aws	ed7100	media_services	Media Services
+aws	c925d1	memorydb_for_redis	MemoryDB
+aws	01a88d	migration_and_transfer	Migration & Modernization
+aws	01a88d	migration_evaluator	Migration Evaluator
+aws	dd344c	mobile	Front-End Web & Mobile
+aws	01a88d	monitron	Monitron
+aws	e7157b	mq	MQ
+aws	e7157b	multicloud_and_hybrid	Multicloud and Hybrid
+aws	c925d1	neptune	Neptune
+aws	dd344c	network_firewall	Network Firewall
+aws	8c4fff	networking_and_content_delivery	Networking & Content Delivery
+aws	01a88d	neuron_ml_sdk	Neuron
+aws	ed7100	nice_dcv	DCV
+aws	ed7100	nitro_enclaves	Nitro Enclaves
+aws	01a88d	nova2	Nova
+aws	01a88d	omics	HealthOmics
+aws	8c4fff	open_3d_engine_2	Open 3D Engine
+aws	c925d1	oracle_database_at_aws	Oracle Database at AWS
+aws	e7157b	organizations	Organizations
+aws	ed7100	outposts	Outposts rack
+aws	ed7100	outposts_1u_and_2u_servers	Outposts servers
+aws	01a88d	panorama	Panorama
+aws	ed7100	parallel_cluster	Parallel Cluster
+aws	ed7100	parallel_computing_service	Parallel Computing Service
+aws	e7157b	partner_central	Partner Central
+aws	dd344c	payment_cryptography	Payment Cryptography
+aws	e7157b	personal_health_dashboard	Health Dashboard
+aws	01a88d	personalize	Personalize
+aws	dd344c	pinpoint	Pinpoint
+aws	01a88d	polly	Polly
+aws	dd344c	private_certificate_authority	Private Certificate Authority
+aws	c925d1	professional_services	Professional Services
+aws	e7157b	proton	Proton
+aws	01a88d	q	Q
+aws	ed7100	quantum_technologies	Quantum Technologies
+aws	dd344c	quick_suite	Quick
+aws	c925d1	rds	RDS
+aws	ed7100	red_hat_openshift	Red Hat OpenShift Service on AWS
+aws	8c4fff	redshift	Redshift
+aws	01a88d	rekognition_2	Rekognition
+aws	c925d1	repost	rePost
+aws	c925d1	repost_private	rePost Private
+aws	7aa116	reserved_instance_reporting	Reserved Instance Reporting
+aws	e7157b	resilience_hub	Resilience Hub
+aws	dd344c	resource_access_manager	Resource Access Manager
+aws	e7157b	resource_explorer	Resource Explorer
+aws	8c4fff	route_53	Route 53
+aws	8c4fff	rtb_fabric	RTB Fabric
+aws	7aa116	s3	Simple Storage Service (S3)
+aws	7aa116	s3_on_outposts_storage	S3 on Outposts
+aws	01a88d	sagemaker	SageMaker AI
+aws	8c4fff	sagemaker_2	SageMaker
+aws	01a88d	sagemaker_ground_truth	SageMaker Ground Truth
+aws	01a88d	sagemaker_studio_lab	SageMaker Studio Lab
+aws	c925d1	satellite	Satellite
+aws	7aa116	savings_plans	Savings Plans
+aws	dd344c	secrets_manager	Secrets Manager
+aws	dd344c	security_agent	Security Agent
+aws	dd344c	security_hub	Security Hub
+aws	dd344c	security_identity_and_compliance	Security & Identity
+aws	dd344c	security_incident_response	Security Incident Response
+aws	dd344c	security_lake	Security Lake
+aws	8c4fff	serverless	Serverless
+aws	ed7100	serverless_application_repository	Serverless Application Repository
+aws	e7157b	service_catalog	Service Catalog
+aws	e7157b	service_management_connector	Service Management Connector
+aws	dd344c	shield	Shield
+aws	dd344c	signer	Signer
+aws	dd344c	simple_email_service	Simple Email Service
+aws	ed7100	simspace_weaver	SimSpace Weaver
+aws	dd344c	single_sign_on	IAM Identity Center
+aws	8c4fff	site_to_site_vpn	Site-to-Site VPN
+aws	01a88d	snowball	Snowball
+aws	01a88d	snowball_edge	Snowball Edge
+aws	e7157b	sns	Simple Notification Service
+aws	e7157b	sqs	Simple Queue Service
+aws	e7157b	step_functions	Step Functions
+aws	7aa116	storage	Storage
+aws	7aa116	storage_gateway	Storage Gateway
+aws	bc1356	sumerian	Sumerian (retired)
+aws	dd344c	supply_chain	Supply Chain
+aws	c925d1	support	Support
+aws	e7157b	sustainability	Sustainability
+aws	e7157b	systems_manager	Systems Manager
+aws	e7157b	systems_manager_incident_manager	Systems Manager - Incident Manager
+aws	e7157b	telco_network_builder	Telco Network Builder
+aws	01a88d	tensorflow_on_aws	TensorFlow on AWS
+aws	01a88d	textract	Textract
+aws	ed7100	thinkbox_deadline	Thinkbox Deadline
+aws	ed7100	thinkbox_frost	Thinkbox Frost
+aws	ed7100	thinkbox_krakatoa	Thinkbox Krakatoa
+aws	ed7100	thinkbox_stoke	Thinkbox Stoke
+aws	ed7100	thinkbox_xmesh	Thinkbox XMesh
+aws	c925d1	timestream	Timestream
+aws	c925d1	tools_and_sdks	Tools and SDKs
+aws	01a88d	torchserve	PyTorch on AWS
+aws	c925d1	training_certification	Training Certification
+aws	01a88d	transcribe	Transcribe
+aws	01a88d	transfer_family	Transfer Family
+aws	01a88d	transform	Transform
+aws	8c4fff	transit_gateway	Transit Gateway
+aws	01a88d	translate	Translate
+aws	e7157b	trusted_advisor	Trusted Advisor
+aws	e7157b	user_notifications	User Notifications
+aws	8c4fff	verified_access	Verified Access
+aws	dd344c	verified_permissions	Verified Permissions
+aws	8c4fff	vpc	VPC
+aws	8c4fff	vpc_lattice	VPC Lattice
+aws	8c4fff	vpc_privatelink	PrivateLink
+aws	dd344c	waf	WAF
+aws	ed7100	wavelength	Wavelength
+aws	e7157b	well_architect_tool	Well-Architected Tool
+aws	dd344c	wickr	Wickr
+aws	dd344c	workdocs	WorkDocs SDK
+aws	dd344c	workmail	WorkMail
+aws	01a88d	workspaces	WorkSpaces
+aws	01a88d	workspaces_thin_client	WorkSpaces Thin Client
+aws	c925d1	xray	X-Ray
+azure		ai_machine_learning/AI_Foundry.svg	AI Foundry
+azure		ai_machine_learning/AI_Foundry_IQ.svg	AI Foundry IQ
+azure		ai_machine_learning/AI_Manager.svg	AI Manager
+azure		ai_machine_learning/AI_Studio.svg	AI Studio
+azure		ai_machine_learning/Anomaly_Detector.svg	Anomaly Detector
+azure		ai_machine_learning/Azure_Applied_AI.svg	Applied AI
+azure		ai_machine_learning/Azure_Experimentation_Studio.svg	Experimentation Studio
+azure		ai_machine_learning/Azure_Machine_Learning.svg	Azure Machine Learning
+azure		ai_machine_learning/Azure_Object_Understanding.svg	Object Understanding
+azure		ai_machine_learning/Azure_OpenAI.svg	OpenAI
+azure		ai_machine_learning/Batch_AI.svg	Batch AI
+azure		ai_machine_learning/Bonsai.svg	Bonsai
+azure		ai_machine_learning/Bot_Services.svg	Bot Services
+azure		ai_machine_learning/Cognitive_Services.svg	Cognitive Services
+azure		ai_machine_learning/Cognitive_Services_Decisions.svg	Cognitive Services Decisions
+azure		ai_machine_learning/Computer_Vision.svg	Computer Vision
+azure		ai_machine_learning/Content_Moderators.svg	Content Moderators
+azure		ai_machine_learning/Content_Safety.svg	Content Safety
+azure		ai_machine_learning/Custom_Vision.svg	Custom Vision
+azure		ai_machine_learning/FRD_QA.svg	FRD QA
+azure		ai_machine_learning/Face_APIs.svg	Face APIs
+azure		ai_machine_learning/Form_Recognizers.svg	Form Recognizers
+azure		ai_machine_learning/Foundry_Agent_Service.svg	Foundry Agent Service
+azure		ai_machine_learning/Foundry_Application.svg	Foundry Application
+azure		ai_machine_learning/Foundry_Control_Plane.svg	Foundry Control Plane
+azure		ai_machine_learning/Foundry_Labs.svg	Foundry Labs
+azure		ai_machine_learning/Foundry_Local.svg	Foundry Local
+azure		ai_machine_learning/Foundry_Models.svg	Foundry Models
+azure		ai_machine_learning/Foundry_Project.svg	Foundry Project
+azure		ai_machine_learning/Genomics.svg	Genomics
+azure		ai_machine_learning/Immersive_Readers.svg	Immersive Readers
+azure		ai_machine_learning/Language_Services.svg	Language
+azure		ai_machine_learning/Language_Understanding.svg	Language Understanding
+azure		ai_machine_learning/Machine_Learning.svg	Machine Learning
+azure		ai_machine_learning/Machine_Learning_Studio_Classic_Web_Services.svg	Machine Learning Studio - Classic Web Services
+azure		ai_machine_learning/Machine_Learning_Studio_Web_Service_Plans.svg	Machine Learning Studio - Web Service Plans
+azure		ai_machine_learning/Machine_Learning_Studio_Workspaces.svg	Machine Learning Studio - Workspaces
+azure		ai_machine_learning/Personalizers.svg	Personalizers
+azure		ai_machine_learning/Planetary_Computer_Pro.svg	Planetary Computer Pro
+azure		ai_machine_learning/QnA_Makers.svg	QnA Makers
+azure		ai_machine_learning/Serverless_Search.svg	Serverless Search
+azure		ai_machine_learning/Speech_Services.svg	Speech Services
+azure		ai_machine_learning/Translator_Text.svg	Translator Text
+azure		analytics/Analysis_Services.svg	Analysis Services
+azure		analytics/Azure_Databricks.svg	Databricks
+azure		analytics/Azure_Synapse_Analytics.svg	Synapse Analytics
+azure		analytics/Azure_Workbooks.svg	Workbooks
+azure		analytics/Data_Lake_Analytics.svg	Data Lake Analytics
+azure		analytics/Data_Lake_Store_Gen1.svg	Data Lake Store Gen1
+azure		analytics/Endpoint_Analytics.svg	Endpoint Analytics
+azure		analytics/Event_Hub_Clusters.svg	Event Hub Clusters
+azure		analytics/Event_Hubs.svg	Event Hubs
+azure		analytics/HD_Insight_Clusters.svg	HD Insight Clusters
+azure		analytics/Log_Analytics_Workspaces.svg	Log Analytics Workspaces
+azure		analytics/Power_BI_Embedded.svg	Power BI Embedded
+azure		analytics/Power_Platform.svg	Power Platform
+azure		analytics/Stream_Analytics_Jobs.svg	Stream Analytics Jobs
+azure		app_services/API_Management_Services.svg	API Management Services
+azure		app_services/App_Service_Builder.svg	App Service Builder
+azure		app_services/App_Service_Certificates.svg	App Service Certificates
+azure		app_services/App_Service_Domains.svg	App Service Domains
+azure		app_services/App_Service_Environments.svg	App Service Environments
+azure		app_services/App_Service_Plans.svg	App Service Plans
+azure		app_services/App_Services.svg	App Services
+azure		app_services/CDN_Profiles.svg	CDN Profiles
+azure		app_services/Notification_Hubs.svg	Notification Hubs
+azure		app_services/Search_Services.svg	Cognitive Search
+azure		azure_ecosystem/Applens.svg	Applens
+azure		azure_ecosystem/Azure_Hybrid_Center.svg	Hybrid Center
+azure		azure_ecosystem/Collaborative_Service.svg	Collaborative Service
+azure		azure_stack/Azure_Stack.svg	Stack
+azure		azure_stack/Capacity.svg	Capacity
+azure		azure_stack/Infrastructure_Backup.svg	Infrastructure Backup
+azure		azure_stack/Multi_Tenancy.svg	Multi Tenancy
+azure		azure_stack/Offers.svg	Offers
+azure		azure_stack/Plans.svg	Plans
+azure		azure_stack/Updates.svg	Updates
+azure		azure_stack/User_Subscriptions.svg	User Subscriptions
+azure		azure_vmware_solution/AVS.svg	AVS
+azure		blockchain/ABS_Member.svg	ABS Member
+azure		blockchain/Azure_Blockchain_Service.svg	Blockchain Service
+azure		blockchain/Azure_Token_Service.svg	Token Service
+azure		blockchain/Blockchain_Applications.svg	Blockchain Applications
+azure		blockchain/Consortium.svg	Consortium
+azure		blockchain/Outbound_Connection.svg	Outbound Connection
+azure		compute/App_Services.svg	App Services
+azure		compute/Application_Group.svg	Application Group
+azure		compute/Automanaged_VM.svg	Automanaged VM
+azure		compute/Availability_Sets.svg	Availability Sets
+azure		compute/Azure_Compute_Galleries.svg	Compute Galleries
+azure		compute/Azure_Linux.svg	Azure Linux
+azure		compute/Azure_Spring_Cloud.svg	Spring Cloud
+azure		compute/Batch_Accounts.svg	Batch Accounts
+azure		compute/Cloud_Services_Classic.svg	Cloud Services (Classic)
+azure		compute/Container_Instances.svg	Container Instances
+azure		compute/Container_Services_Deprecated.svg	Container Services (deprecated)
+azure		compute/Disk_Encryption_Sets.svg	Disk Encryption Sets
+azure		compute/Disks.svg	Disks
+azure		compute/Disks_Snapshots.svg	Disks Snapshots
+azure		compute/Function_Apps.svg	Function Apps
+azure		compute/Host_Groups.svg	Host Groups
+azure		compute/Host_Pools.svg	Host Pools
+azure		compute/Hosts.svg	Hosts
+azure		compute/Image_Definitions.svg	Image Definitions
+azure		compute/Image_Templates.svg	Image Templates
+azure		compute/Image_Versions.svg	Image Versions
+azure		compute/Images.svg	Images
+azure		compute/Kubernetes_Services.svg	Kubernetes Services
+azure		compute/Maintenance_Configuration.svg	Maintenance Configuration
+azure		compute/Managed_Service_Fabric.svg	Managed Service Fabric
+azure		compute/Mesh_Applications.svg	Mesh Applications
+azure		compute/Metrics_Advisor.svg	Metrics Advisor
+azure		compute/OS_Images_Classic.svg	OS Images (Classic)
+azure		compute/Restore_Points.svg	Restore Points
+azure		compute/Restore_Points_Collections.svg	Restore Points Collections
+azure		compute/Scheduled_Actions.svg	Scheduled Actions
+azure		compute/Service_Fabric_Clusters.svg	Service Fabric Clusters
+azure		compute/Shared_Image_Galleries.svg	Shared Image Galleries
+azure		compute/Stage_Maps.svg	Stage Maps
+azure		compute/VM_Images_Classic.svg	VM Images (Classic)
+azure		compute/VM_Scale_Sets.svg	VM Scale Sets
+azure		compute/Virtual_Machine.svg	Virtual Machine
+azure		compute/Virtual_Machines_Classic.svg	Virtual Machines (Classic)
+azure		compute/Workspaces.svg	Workspaces
+azure		compute/Workspaces2.svg	Workspaces
+azure		containers/ACA_Sandboxes.svg	ACA Sandboxes
+azure		containers/AKS_Network_Policy.svg	AKS Network Policy
+azure		containers/App_Services.svg	App Services
+azure		containers/Azure_Container_Storage.svg	Container Storage
+azure		containers/Azure_Red_Hat_OpenShift.svg	Red Hat OpenShift
+azure		containers/Batch_Accounts.svg	Batch Accounts
+azure		containers/Container_Instances.svg	Container Instances
+azure		containers/Container_Registries.svg	Container Registries
+azure		containers/Kubernetes_Hub.svg	Kubernetes Hub
+azure		containers/Kubernetes_Services.svg	Kubernetes Services
+azure		containers/Service_Fabric_Clusters.svg	Service Fabric Clusters
+azure		containers/Service_Groups.svg	Service Groups
+azure		cxp/Elixir.svg	Elixir
+azure		cxp/Elixir_Purple.svg	Elixir Purple
+azure		databases/Azure_Cosmos_DB.svg	Cosmos DB
+azure		databases/Azure_Data_Explorer_Clusters.svg	Data Explorer Clusters
+azure		databases/Azure_Database_MariaDB_Server.svg	Database MariaDB Server
+azure		databases/Azure_Database_Migration_Services.svg	Database Migration Services
+azure		databases/Azure_Database_MySQL_Server.svg	Database MySQL Server
+azure		databases/Azure_Database_PostgreSQL_Server.svg	Database PostgreSQL Server
+azure		databases/Azure_Database_PostgreSQL_Server_Group.svg	Database PostgreSQL Server Group
+azure		databases/Azure_DocumentDB.svg	Azure DocumentDB
+azure		databases/Azure_HorizonDB.svg	Azure HorizonDB
+azure		databases/Azure_Managed_Redis.svg	Azure Managed Redis
+azure		databases/Azure_Purview_Accounts.svg	Purview Accounts
+azure		databases/Azure_SQL.svg	SQL
+azure		databases/Azure_SQL_Edge.svg	SQL Edge
+azure		databases/Azure_SQL_Server_Stretch_Databases.svg	SQL Server Stretch Databases
+azure		databases/Azure_SQL_VM.svg	SQL VM
+azure		databases/Azure_Synapse_Analytics.svg	Synapse Analytics
+azure		databases/Cache_Redis.svg	Cache Redis
+azure		databases/Data_Factory.svg	Data Factories
+azure		databases/Elastic_Job_Agents.svg	Elastic Job Agents
+azure		databases/Instance_Pools.svg	Instance Pools
+azure		databases/Managed_Database.svg	Managed Database
+azure		databases/Oracle_Database.svg	Oracle Database
+azure		databases/SQL_Data_Warehouses.svg	SQL Data Warehouses
+azure		databases/SQL_Database.svg	SQL Database
+azure		databases/SQL_Database_Fleet_Manager.svg	SQL Database Fleet Manager
+azure		databases/SQL_Elastic_Pools.svg	SQL Elastic Pools
+azure		databases/SQL_Managed_Instance.svg	SQL Managed Instance
+azure		databases/SQL_Server.svg	SQL Server
+azure		databases/SQL_Server_Registries.svg	SQL Server Registries
+azure		databases/SSIS_Lift_And_Shift_IR.svg	SSIS Lift and Shift IR
+azure		databases/Virtual_Clusters.svg	Virtual Clusters
+azure		devops/API_Connections.svg	API Connections
+azure		devops/Application_Insights.svg	Application Insights
+azure		devops/Azure_App_Testing.svg	Azure App Testing
+azure		devops/Azure_DevOps.svg	DevOps
+azure		devops/Change_Analysis.svg	Change Analysis
+azure		devops/CloudTest.svg	CloudTest
+azure		devops/Code_Optimization.svg	Code Optimization
+azure		devops/DevOps_Starter.svg	DevOps Starter
+azure		devops/DevTest_Labs.svg	DevTest Labs
+azure		devops/Lab_Accounts.svg	Lab Accounts
+azure		devops/Lab_Services.svg	Lab Services
+azure		general/All_Resources.svg	All Resources
+azure		general/Backlog.svg	Backlog
+azure		general/Biz_Talk.svg	Biz Talk
+azure		general/Blob_Block.svg	Blob Block
+azure		general/Blob_Page.svg	Blob Page
+azure		general/Branch.svg	Branch
+azure		general/Browser.svg	Browser
+azure		general/Bug.svg	Bug
+azure		general/Builds.svg	Builds
+azure		general/Cache.svg	Cache
+azure		general/Code.svg	Code
+azure		general/Commit.svg	Commit
+azure		general/Controls.svg	Controls
+azure		general/Controls_Horizontal.svg	Controls Horizontal
+azure		general/Cost_Alerts.svg	Cost Alerts
+azure		general/Cost_Analysis.svg	Cost Analysis
+azure		general/Cost_Budgets.svg	Cost Budgets
+azure		general/Cost_Management.svg	Cost Management
+azure		general/Cost_Management_and_Billing.svg	Cost Management and Billing
+azure		general/Counter.svg	Counter
+azure		general/Cubes.svg	Cubes
+azure		general/Dashboard.svg	Dashboard
+azure		general/Dashboard2.svg	Dashboard
+azure		general/Dev_Console.svg	Dev Console
+azure		general/Download.svg	Download
+azure		general/Error.svg	Error
+azure		general/Extensions.svg	Extensions
+azure		general/FTP.svg	FTP
+azure		general/File.svg	File
+azure		general/Files.svg	Files
+azure		general/Folder_Blank.svg	Folder Blank
+azure		general/Folder_Website.svg	Folder Website
+azure		general/Free_Services.svg	Free Services
+azure		general/Gear.svg	Gear
+azure		general/Globe.svg	Globe
+azure		general/Globe_Error.svg	Globe Error
+azure		general/Globe_Success.svg	Globe Success
+azure		general/Globe_Warning.svg	Globe Warning
+azure		general/Guide.svg	Guide
+azure		general/Heart.svg	Heart
+azure		general/Help_and_Support.svg	Help and Support
+azure		general/Image.svg	Image
+azure		general/Information.svg	Information
+azure		general/Input_Output.svg	Input Output
+azure		general/Journey_Hub.svg	Journey Hub
+azure		general/Launch_Portal.svg	Launch Portal
+azure		general/Learn.svg	Learn
+azure		general/Load_Test.svg	Load Test
+azure		general/Location.svg	Location
+azure		general/Log_Streaming.svg	Log Streaming
+azure		general/Management_Groups.svg	Management Groups
+azure		general/Management_Portal.svg	Management Portal
+azure		general/Marketplace.svg	Marketplace
+azure		general/Media.svg	Media
+azure		general/Media_File.svg	Media File
+azure		general/Mobile.svg	Mobile
+azure		general/Mobile_Engagement.svg	Mobile Engagement
+azure		general/Module.svg	Module
+azure		general/Power.svg	Power
+azure		general/Power_Up.svg	Power Up
+azure		general/Powershell.svg	Powershell
+azure		general/Preview.svg	Preview
+azure		general/Preview_Features.svg	Preview Features
+azure		general/Process_Explorer.svg	Process Explorer
+azure		general/Production_Ready_Database.svg	Production Ready Database
+azure		general/Quickstart_Center.svg	Quickstart Center
+azure		general/Recent.svg	Recent
+azure		general/Region_Management.svg	Region Management
+azure		general/Reservations.svg	Reservations
+azure		general/Resource_Explorer.svg	Resource Explorer
+azure		general/Resource_Group_List.svg	Resource Group List
+azure		general/Resource_Groups.svg	Resource Groups
+azure		general/Resource_Linked.svg	Resource Linked
+azure		general/SSD.svg	SSD
+azure		general/Scale.svg	Scale
+azure		general/Scheduler.svg	Scheduler
+azure		general/Search.svg	Search
+azure		general/Search_Grid.svg	Search Grid
+azure		general/Server_Farm.svg	Server Farm
+azure		general/Service_Bus.svg	Service Bus
+azure		general/Service_Health.svg	Service Health
+azure		general/Storage_Azure_Files.svg	Storage Azure Files
+azure		general/Storage_Container.svg	Storage Container
+azure		general/Storage_Queue.svg	Storage Queue
+azure		general/Subscriptions.svg	Subscriptions
+azure		general/TFS_VC_Repository.svg	TFS VC Repository
+azure		general/Table.svg	Table
+azure		general/Tag.svg	Tag
+azure		general/Tags.svg	Tags
+azure		general/Templates.svg	Templates
+azure		general/Toolbox.svg	Toolbox
+azure		general/Troubleshoot.svg	Troubleshoot
+azure		general/Versions.svg	Versions
+azure		general/Web_Slots.svg	Web Slots
+azure		general/Web_Test.svg	Web Test
+azure		general/Website_Power.svg	Website Power
+azure		general/Website_Staging.svg	Website Staging
+azure		general/Workbooks.svg	Workbooks
+azure		general/Workflow.svg	Workflow
+azure		hybrid_multicloud/AI_at_Edge.svg	AI at Edge
+azure		hybrid_multicloud/Azure_Local.svg	Azure Local
+azure		hybrid_multicloud/Azure_Operator_5G_Core.svg	Azure Operator 5G Core
+azure		hybrid_multicloud/Azure_Operator_Insights.svg	Azure Operator Insights
+azure		hybrid_multicloud/Azure_Operator_Nexus.svg	Azure Operator Nexus
+azure		hybrid_multicloud/Azure_Operator_Service_Manager.svg	Azure Operator Service Manager
+azure		hybrid_multicloud/Azure_Programmable_Connectivity.svg	Azure Programmable Connectivity
+azure		hybrid_multicloud/Edge_Storage_Accelerator.svg	Edge Storage Accelerator
+azure		hybrid_multicloud/Workload_Orchestration.svg	Workload Orchestration
+azure		identity/AAD_Licenses.svg	AAD Licenses
+azure		identity/Active_Directory_Connect_Health.svg	Active Directory Connect Health
+azure		identity/Active_Directory_Connect_Health2.svg	Active Directory Connect Health
+azure		identity/Administrative_Units.svg	Administrative Units
+azure		identity/App_Registrations.svg	App Registrations
+azure		identity/Azure_AD_B2C.svg	AD B2C
+azure		identity/Azure_AD_B2C2.svg	Azure AD B2C
+azure		identity/Azure_AD_Domain_Services.svg	AD Domain Services
+azure		identity/Azure_AD_Identity_Protection.svg	AD Identity Protection
+azure		identity/Azure_AD_Privilege_Identity_Management.svg	AD Privilege Identity Management
+azure		identity/Azure_Active_Directory.svg	Active Directory
+azure		identity/Azure_Information_Protection.svg	Information Protection
+azure		identity/Custom_Azure_AD_Roles.svg	Custom Azure AD Roles
+azure		identity/Enterprise_Applications.svg	Enterprise Applications
+azure		identity/Entra_Connect.svg	Entra Connect
+azure		identity/Entra_Domain_Services.svg	Entra Domain Services
+azure		identity/Entra_Global_Secure_Access.svg	Entra Global Secure Access
+azure		identity/Entra_ID_Protection.svg	Entra ID Protection
+azure		identity/Entra_Internet_Access.svg	Entra Internet Access
+azure		identity/Entra_Managed_Identities.svg	Entra Managed Identities
+azure		identity/Entra_Private_Access.svg	Entra Private Access
+azure		identity/Entra_Privileged_Identity_Management.svg	Entra Privileged Identity Management
+azure		identity/Entra_Verified_ID.svg	Entra Verified ID
+azure		identity/External_ID.svg	External ID
+azure		identity/External_Identities.svg	External Identities
+azure		identity/Groups.svg	Groups
+azure		identity/Identity_Governance.svg	Identity Governance
+azure		identity/Managed_Identities.svg	Managed Identities
+azure		identity/Multi_Factor_Authentication.svg	Multi-Factor Authentication
+azure		identity/PIM.svg	PIM
+azure		identity/Security.svg	Security
+azure		identity/Tenant_Properties.svg	Tenant Properties
+azure		identity/User_Settings.svg	User Settings
+azure		identity/Users.svg	Users
+azure		identity/Verifiable_Credentials.svg	Verifiable Credentials
+azure		identity/Verification_As_A_Service.svg	Verification As A Service
+azure		integration/AI_Gateway.svg	AI Gateway
+azure		integration/API_Management_Services.svg	API Management Services
+azure		integration/App_Configuration.svg	App Configuration
+azure		integration/Azure_API_for_FHIR.svg	API for FHIR
+azure		integration/Azure_Data_Catalog.svg	Data Catalog
+azure		integration/Azure_PubSub.svg	PubSub
+azure		integration/Event_Grid_Domains.svg	Event Grid Domains
+azure		integration/Event_Grid_Subscriptions.svg	Event Grid Subscriptions
+azure		integration/Event_Grid_Topics.svg	Event Grid Topics
+azure		integration/Integration_Accounts.svg	Integration Accounts
+azure		integration/Integration_Environments.svg	Integration Environments
+azure		integration/Integration_Service_Environments.svg	Integration Service Environments
+azure		integration/Logic_Apps.svg	Logic Apps
+azure		integration/Logic_Apps_Custom_Connector.svg	Logic Apps Custom Connector
+azure		integration/Logic_Apps_Template.svg	Logic Apps Template
+azure		integration/Partner_Namespace.svg	Partner Namespace
+azure		integration/Partner_Registration.svg	Partner Registration
+azure		integration/Partner_Topic.svg	Partner Topic
+azure		integration/Relays.svg	Relays
+azure		integration/SQL_Data_Warehouses.svg	SQL Data Warehouses
+azure		integration/SendGrid_Accounts.svg	SendGrid Accounts
+azure		integration/Service_Bus.svg	Service Bus
+azure		integration/Software_as_a_Service.svg	Software as a Service
+azure		integration/System_Topic.svg	System Topic
+azure		internet_of_things/Logic_Apps.svg	Logic Apps
+azure		internet_of_things/Time_Series_Insights_Access_Policies.svg	Time Series Insights Access Policies
+azure		intune/Azure_AD_Roles_and_Administrators.svg	AD Roles and Administrators
+azure		intune/Client_Apps.svg	Client Apps
+azure		intune/Device_Compliance.svg	Device Compliance
+azure		intune/Device_Configuration.svg	Device Configuration
+azure		intune/Device_Enrollment.svg	Device Enrollment
+azure		intune/Device_Security_Apple.svg	Device Security Apple
+azure		intune/Device_Security_Google.svg	Device Security Google
+azure		intune/Device_Security_Windows.svg	Device Security Windows
+azure		intune/Devices.svg	Devices
+azure		intune/Engage_Center_Connect.svg	Engage Center Connect
+azure		intune/Exchange_Access.svg	Exchange Access
+azure		intune/Intune.svg	Intune
+azure		intune/Intune_For_Education.svg	Intune for Education
+azure		intune/Mindaro.svg	Mindaro
+azure		intune/Security_Baselines.svg	Security Baselines
+azure		intune/Software_Updates.svg	Software Updates
+azure		intune/Tenant_Status.svg	Tenant Status
+azure		intune/eBooks.svg	eBooks
+azure		iot/Azure_Device_Registry.svg	Azure Device Registry
+azure		iot/Azure_IoT_Operations.svg	IoT Operations
+azure		iot/Azure_Maps_Accounts.svg	Maps Accounts
+azure		iot/Azure_Stack_HCI_Sizer.svg	Stack HCI Sizer
+azure		iot/Device_Provisioning_Services.svg	Device Provisioning Services
+azure		iot/Digital_Twins.svg	Digital Twins
+azure		iot/Event_Hubs.svg	Event Hubs
+azure		iot/Function_Apps.svg	Function Apps
+azure		iot/Hybrid_Connectivity_Hub.svg	Hybrid Connectivity Hub
+azure		iot/Industrial_IoT.svg	Industrial IoT
+azure		iot/IoT_Central_Applications.svg	IoT Central Applications
+azure		iot/IoT_Edge.svg	IoT Edge
+azure		iot/IoT_Hub.svg	IoT Hub
+azure		iot/Logic_Apps.svg	Logic Apps
+azure		iot/Notification_Hubs.svg	Notification Hubs
+azure		iot/Stack_HCI_Premium.svg	Stack HCI Premium
+azure		iot/Stream_Analytics_Jobs.svg	Stream Analytics Jobs
+azure		iot/Time_Series_Data_Sets.svg	Time Series Data Sets
+azure		iot/Time_Series_Insights_Environments.svg	Time Series Insights Environments
+azure		iot/Time_Series_Insights_Event_Sources.svg	Time Series Insights Event Sources
+azure		iot/Windows10_Core_Services.svg	Windows10 Core Services
+azure		management_governance/Activity_Log.svg	Activity Log
+azure		management_governance/Advisor.svg	Advisor
+azure		management_governance/Alerts.svg	Alerts
+azure		management_governance/Application_Insights.svg	Application Insights
+azure		management_governance/Arc_Machines.svg	Arc Machines
+azure		management_governance/Automation_Accounts.svg	Automation Accounts
+azure		management_governance/Azure_Arc.svg	Arc
+azure		management_governance/Azure_Lighthouse.svg	Lighthouse
+azure		management_governance/Blueprints.svg	Blueprints
+azure		management_governance/Compliance.svg	Compliance
+azure		management_governance/Cost_Management_and_Billing.svg	Cost Management and Billing
+azure		management_governance/Customer_Lockbox_for_MS_Azure.svg	Customer Lockbox for MS Azure
+azure		management_governance/Diagnostics_Settings.svg	Diagnostics Settings
+azure		management_governance/Education.svg	Education
+azure		management_governance/Landing_Zone.svg	Landing Zone
+azure		management_governance/Log_Analytics_Workspaces.svg	Log Analytics Workspaces
+azure		management_governance/MachinesAzureArc.svg	MachinesAzureArc
+azure		management_governance/Managed_Applications_Center.svg	Managed Applications Center
+azure		management_governance/Managed_Desktop.svg	Managed Desktop
+azure		management_governance/Metrics.svg	Metrics
+azure		management_governance/Monitor.svg	Monitor
+azure		management_governance/My_Customers.svg	My Customers
+azure		management_governance/Operation_Log_Classic.svg	Operation Log (Classic)
+azure		management_governance/Policy.svg	Policy
+azure		management_governance/Recovery_Services_Vaults.svg	Recovery Services Vaults
+azure		management_governance/Resource_Graph_Explorer.svg	Resource Graph Explorer
+azure		management_governance/Resources_Provider.svg	Resources Provider
+azure		management_governance/Scheduler_Job_Collections.svg	Scheduler Job Collections
+azure		management_governance/Service_Catalog_MAD.svg	Service Catalog MAD
+azure		management_governance/Service_Group_Relationships.svg	Service Group Relationships
+azure		management_governance/Service_Providers.svg	Service Providers
+azure		management_governance/Universal_Print.svg	Universal Print
+azure		management_governance/User_Privacy.svg	User Privacy
+azure		menu/Keys.svg	Keys
+azure		migrate/Azure_Migrate.svg	Migrate
+azure		migrate/Cost_Management_and_Billing.svg	Cost Management and Billing
+azure		migrate/Data_Box.svg	Data Box
+azure		migrate/Data_Box_Edge.svg	Data Box Edge
+azure		migrate/Recovery_Services_Vaults.svg	Recovery Services Vaults
+azure		mixed_reality/Remote_Rendering.svg	Remote Rendering
+azure		mixed_reality/Spatial_Anchor_Accounts.svg	Spatial Anchor Accounts
+azure		monitor/SAP_Azure_Monitor.svg	SAP Azure Monitor
+azure		networking/ATM_Multistack.svg	ATM Multistack
+azure		networking/Application_Gateway_Containers.svg	Application Gateway Containers
+azure		networking/Application_Gateways.svg	Application Gateways
+azure		networking/Azure_Access_Point.svg	Access Point
+azure		networking/Azure_Communications_Gateway.svg	Communications Gateway
+azure		networking/Azure_Encrypted_Transport.svg	Azure Encrypted Transport
+azure		networking/Azure_Firewall_Manager.svg	Firewall Manager
+azure		networking/Azure_Firewall_Policy.svg	Firewall Policy
+azure		networking/Bastions.svg	Bastions
+azure		networking/CDN_Profiles.svg	CDN Profiles
+azure		networking/Connections.svg	Connections
+azure		networking/DDoS_Custom_Policy.svg	DDoS Custom Policy
+azure		networking/DDoS_Protection_Plans.svg	DDoS Protection Plans
+azure		networking/DNS_Multistack.svg	DNS Multistack
+azure		networking/DNS_Private_Resolver.svg	DNS Private Resolver
+azure		networking/DNS_Security_Policy.svg	DNS Security Policy
+azure		networking/DNS_Zones.svg	DNS Zones
+azure		networking/Edge_Actions.svg	Edge Actions
+azure		networking/ExpressRoute_Circuits.svg	ExpressRoute Circuits
+azure		networking/Firewalls.svg	Firewalls
+azure		networking/Front_Doors.svg	Front Doors
+azure		networking/IP_Groups.svg	IP Groups
+azure		networking/Load_Balancer_Hub.svg	Load Balancer Hub
+azure		networking/Load_Balancer_Hub2.svg	Load Balancer Hub
+azure		networking/Load_Balancers.svg	Load Balancers
+azure		networking/Local_Network_Gateways.svg	Local Network Gateways
+azure		networking/NAT.svg	NAT
+azure		networking/Network_Foundation_Hub.svg	Network Foundation Hub
+azure		networking/Network_Interfaces.svg	Network Interfaces
+azure		networking/Network_Security_Groups.svg	Network Security Groups
+azure		networking/Network_Security_Hub.svg	Network Security Hub
+azure		networking/Network_Watcher.svg	Network Watcher
+azure		networking/On_Premises_Data_Gateways.svg	On Premises Data Gateways
+azure		networking/Private_Endpoint.svg	Private Endpoint
+azure		networking/Private_Link.svg	Private Link
+azure		networking/Private_Link_Hub.svg	Private Link Services
+azure		networking/Private_Link_Service.svg	Private Link Service
+azure		networking/Proximity_Placement_Groups.svg	Proximity Placement Groups
+azure		networking/Public_IP_Addresses.svg	Public IP Addresses
+azure		networking/Public_IP_Addresses_Classic.svg	Public IP Addresses (Classic)
+azure		networking/Public_IP_Prefixes.svg	Public IP Prefixes
+azure		networking/Reserved_IP_Addresses_Classic.svg	Reserved IP Addresses (Classic)
+azure		networking/Resource_Management_Private_Link.svg	Resource Management Private Link
+azure		networking/Route_Filters.svg	Route Filters
+azure		networking/Route_Tables.svg	Route Tables
+azure		networking/Service_Endpoint_Policies.svg	Service Endpoint Policies
+azure		networking/Spot_VM.svg	Spot VM
+azure		networking/Spot_VMSS.svg	Spot VMSS
+azure		networking/Subnet.svg	Subnet
+azure		networking/Traffic_Manager_Profiles.svg	Traffic Manager Profiles
+azure		networking/VNet_Appliance.svg	VNet Appliance
+azure		networking/VPN_Client_Windows.svg	VPN Client Windows
+azure		networking/Virtual_Network_Gateways.svg	Virtual Network Gateways
+azure		networking/Virtual_Networks.svg	Virtual Networks
+azure		networking/Virtual_Networks_Classic.svg	Virtual Networks (Classic)
+azure		networking/Virtual_Router.svg	Virtual Router
+azure		networking/Virtual_WAN_Hub.svg	Virtual WAN Hub
+azure		networking/Virtual_WANs.svg	Virtual WANs
+azure		networking/Web_Application_Firewall_Policies_WAF.svg	Web Application Firewall Policies (WAF)
+azure		other/ACS_Solutions_Builder.svg	ACS Solutions Builder
+azure		other/AKS_Automatic.svg	AKS Automatic
+azure		other/AKS_Istio.svg	AKS Istio
+azure		other/API_Proxy.svg	API Proxy
+azure		other/AVS_VM.svg	AVS VM
+azure		other/App_Compliance_Automation.svg	App Compliance Automation
+azure		other/App_Space_Component.svg	App Space Compoment
+azure		other/Aquila.svg	Aquila
+azure		other/Arc_Kubernetes.svg	Arc Kubernetes
+azure		other/Arc_PostgreSQL.svg	Arc PostgreSQL
+azure		other/Arc_SQL_Managed_Instance.svg	Arc SQL Managed Instance
+azure		other/Arc_SQL_Server.svg	Arc SQL Server
+azure		other/AzureAttestation.svg	AzureAttestation
+azure		other/Azure_A.svg	A
+azure		other/Azure_Backup_Center.svg	Backup Center
+azure		other/Azure_Center_for_SAP.svg	Center for SAP
+azure		other/Azure_Chaos_Studio.svg	Chaos Studio
+azure		other/Azure_Cloud_Shell.svg	Cloud Shell
+azure		other/Azure_Communication_Services.svg	Communication Services
+azure		other/Azure_Consumption_Commitment.svg	Consumption Commitment
+azure		other/Azure_Data_Sharing.svg	Data Sharing
+azure		other/Azure_Data_Transfer.svg	Data Transfer
+azure		other/Azure_Deployment_Environments.svg	Deployment Environments
+azure		other/Azure_Dev_Tunnels.svg	Dev Tunnels
+azure		other/Azure_Edge_Hardware_Center.svg	Edge Hardware Center
+azure		other/Azure_Enclaves.svg	Azure Enclaves
+azure		other/Azure_HPC_Workbench.svg	HPC Workbench
+azure		other/Azure_Load_Testing.svg	Load Testing
+azure		other/Azure_Monitor_Dashboard.svg	Monitor Dashboard
+azure		other/Azure_Monitor_Pipeline.svg	Monitor Pipeline
+azure		other/Azure_Network_Function_Manager.svg	Network Function Manager
+azure		other/Azure_Network_Function_Manager_Functions.svg	Network Function Manager Functions
+azure		other/Azure_Network_Manager.svg	Network Manager
+azure		other/Azure_Orbital.svg	Orbital
+azure		other/Azure_Quotas.svg	Quotas
+azure		other/Azure_Sphere.svg	Sphere
+azure		other/Azure_Storage_Mover.svg	Storage Mover
+azure		other/Azure_Support_Center_Blue.svg	Support Center Blue
+azure		other/Azure_Sustainability.svg	Support Sustainability
+azure		other/Azure_Video_Indexer.svg	Video Indexer
+azure		other/Azurite.svg	Azurite
+azure		other/Backup_Vault.svg	Backup Vault
+azure		other/Bare_Metal_Infrastructure.svg	Bare Metal Infrastructure
+azure		other/Breeze.svg	Breeze
+azure		other/Business_Process_Tracking.svg	Business Process Tracking
+azure		other/Central_Service_Instance_for_SAP.svg	Central Service Instance for SAP
+azure		other/Ceres.svg	Ceres
+azure		other/Cloud_Services_(extended_support).svg	Cloud Services (extended support)
+azure		other/Compliance_Center.svg	Compliance Center
+azure		other/Compute_Fleet.svg	Compute Fleet
+azure		other/Confidential_Ledger.svg	Confidential_Ledger
+azure		other/Connected_Cache.svg	Connected Cache
+azure		other/Connected_Vehicle_Platform.svg	Connected Vehicle Platform
+azure		other/Container_App_Environments.svg	Container App Environments
+azure		other/Cost_Export.svg	Cost Export
+azure		other/Custom_IP_Prefix.svg	Custom IP Prefix
+azure		other/Dashboard_Hub.svg	Dashboard Hub
+azure		other/Data_Collection_Rules.svg	Data Collection Rules
+azure		other/Dedicated_HSM.svg	Dedicated HSM
+azure		other/Defender_CM_Local_Manager.svg	Defender CM Local Manager
+azure		other/Defender_DCS_Controller.svg	Defender DCS Controller
+azure		other/Defender_Distributer_Control_System.svg	Defender Distributer Control System
+azure		other/Defender_Engineering_Station.svg	Defender Engineering Station
+azure		other/Defender_External_Management.svg	Defender External Management
+azure		other/Defender_Freezer_Monitor.svg	Defender Freezer Monitor
+azure		other/Defender_HMI.svg	Defender HMI
+azure		other/Defender_Historian.svg	Defender Historian
+azure		other/Defender_Industrial_Packaging_System.svg	Defender Industrial Packaging System
+azure		other/Defender_Industrial_Printer.svg	Defender Industrial Printer
+azure		other/Defender_Industrial_Robot.svg	Defender Industrial Robot
+azure		other/Defender_Industrial_Scale_System.svg	Defender Industrial Scale System
+azure		other/Defender_Marquee.svg	Defender Marquee
+azure		other/Defender_Meter.svg	Defender Meter
+azure		other/Defender_PLC.svg	Defender PLC
+azure		other/Defender_Pneumatic_Device.svg	Defender Pneumatic Device
+azure		other/Defender_Programable_Board.svg	Defender Programable Board
+azure		other/Defender_RTU.svg	Defender RTU
+azure		other/Defender_Relay.svg	Defender Relay
+azure		other/Defender_Robot_Controller.svg	Defender Robot Controller
+azure		other/Defender_Sensor.svg	Defender Sensor
+azure		other/Defender_Slot.svg	Defender Slot
+azure		other/Defender_Web_Guiding_System.svg	Defender Web Guiding System
+azure		other/Detonation.svg	Detonation
+azure		other/Device_Update_IoT_Hub.svg	Device Update IoT Hub
+azure		other/Disconnected_Operations.svg	Disconnected Operations
+azure		other/Disk_Pool.svg	Disk Pool
+azure		other/Edge_Management.svg	Edge Management
+azure		other/Elastic_SAN.svg	Elastic SAN
+azure		other/Entra_Connect_Sync.svg	Entra Connect Sync
+azure		other/Entra_Identity.svg	Entra Identity
+azure		other/Exchange_On_Premises_Access.svg	Exchange On Premises Access
+azure		other/ExpressRoute_Direct.svg	ExpressRoute Direct
+azure		other/Express_Route_Traffic_Collector.svg	Express Route Traffic Collector
+azure		other/FHIR_Service.svg	FHIR Service
+azure		other/Fiji.svg	Fiji
+azure		other/Grafana.svg	Grafana
+azure		other/HDI_AKS_Cluster.svg	HDI AKS Cluster
+azure		other/IcM_Troubleshooting.svg	IcM Troubleshooting
+azure		other/Image_Definition.svg	Image Definition
+azure		other/Image_Version.svg	Image Version
+azure		other/Instance_Pools.svg	Instance Pools
+azure		other/Internet_Analyzer_Profiles.svg	Internet Analyzer Profiles
+azure		other/Intune_Trends.svg	Intune Trends
+azure		other/Kubernetes_Fleet_Manager.svg	Kubernetes Fleet Manager
+azure		other/Load_Testing.svg	Load Testing
+azure		other/Local_Network_Gateways.svg	Local Network Gateways
+azure		other/Log_Analytics_Query_Pack.svg	Log Analytics Query Pack
+azure		other/MS_Dev_Box.svg	MS Dev Box
+azure		other/MS_Discovery.svg	MS Discovery
+azure		other/Managed_DevOps_Pools.svg	Managed DevOps Pools
+azure		other/Managed_File_Shares.svg	Managed File Shares
+azure		other/Managed_Instance_Apache_Cassandra.svg	Managed Instance Apache Cassandra
+azure		other/Marketplace_Management.svg	Marketplace Management
+azure		other/MedTech_Service.svg	MedTech Service
+azure		other/Mission_Landing_Zone.svg	Mission Landing Zone
+azure		other/Modular_Data_Center.svg	Modular Data Center
+azure		other/Monitor_Health_Models.svg	Monitor Health Models
+azure		other/Network_Security_Perimeters.svg	Network Security Perimeters
+azure		other/OSConfig.svg	OSConfig
+azure		other/Open_Supply_Chain_Platform.svg	Open Supply Chain Platform
+azure		other/Peering_Service.svg	Peering Service
+azure		other/Peerings.svg	Peerings
+azure		other/Private_Endpoints.svg	Private Endpoints
+azure		other/Private_Mobile_Network.svg	Private Mobile Network
+azure		other/Prometheus.svg	Prometheus
+azure		other/RTOS.svg	RTOS
+azure		other/Reserved_Capacity.svg	Reserved Capacity
+azure		other/Reserved_Capacity_Groups.svg	Reserved Capacity Groups
+azure		other/Resiliency.svg	Resiliency
+azure		other/Resource_Guard.svg	Resource Guard
+azure		other/Resource_Mover.svg	Resource Mover
+azure		other/SCVMM_Management_Servers.svg	SCVMM Management Servers
+azure		other/SSH_Keys.svg	SSH Keys
+azure		other/Savings_Plan.svg	Savings Plan
+azure		other/Sonic_Dash.svg	Sonic Dash
+azure		other/Storage_Actions.svg	Storage Actions
+azure		other/Storage_Tasks.svg	Storage Tasks
+azure		other/Targets_Management.svg	Targets Management
+azure		other/Template_Specs.svg	Template Specs
+azure		other/Test_Base.svg	Test Base
+azure		other/Universal_Print.svg	Universal Print
+azure		other/Update_Center.svg	Update Center
+azure		other/VM_Application_Definition.svg	VM Application Definition
+azure		other/VM_Application_Version.svg	VM Application Version
+azure		other/Video_Analyzers.svg	Video Analyzers
+azure		other/Virtual_Enclaves.svg	Virtual Enclaves
+azure		other/Virtual_Instance_for_SAP.svg	Virtual Instance for SAP
+azure		other/WAC.svg	WAC
+azure		other/WAC_Installer.svg	WAC Installer
+azure		other/Web_App_Database.svg	Web App Database
+azure		other/Web_Jobs.svg	Web Jobs
+azure		other/Windows_Notification_Services.svg	Windows Notification Services
+azure		other/Windows_Virtual_Desktop.svg	Windows Virtual Desktop
+azure		other/Worker_Container_App.svg	Worker Container App
+azure		other/Workspace_Gateway.svg	Workspace Gateway
+azure		power_platform/AIBuilder.svg	AI Builder
+azure		power_platform/CopilotStudio.svg	Copilot Studio
+azure		power_platform/Dataverse.svg	Dataverse
+azure		power_platform/PowerApps.svg	PowerApps
+azure		power_platform/PowerAutomate.svg	PowerAutomate
+azure		power_platform/PowerBI.svg	PowerBI
+azure		power_platform/PowerFx.svg	PowerFx
+azure		power_platform/PowerPages.svg	PowerPages
+azure		power_platform/PowerPlatform.svg	PowerPlatform
+azure		preview/Azure_Cloud_Shell.svg	Cloud Shell
+azure		preview/Azure_Sphere.svg	Sphere
+azure		preview/Azure_Workbooks.svg	Workbooks
+azure		preview/IoT_Edge.svg	IoT Edge
+azure		preview/Private_Link_Hub.svg	Private Link Hub
+azure		preview/RTOS.svg	RTOS
+azure		preview/Static_Apps.svg	Static Apps
+azure		preview/Time_Series_Data_Sets.svg	Time Series Data Sets
+azure		preview/Web_Environment.svg	Web Environment
+azure		security/Application_Security_Groups.svg	Application Security Groups
+azure		security/Azure_AD_Risky_Signins.svg	AD Risky Signins
+azure		security/Azure_AD_Risky_Users.svg	AD Risky Users
+azure		security/Azure_Confidential_Clean_Rooms.svg	Azure Confidential Clean Rooms
+azure		security/Azure_Defender.svg	Defender
+azure		security/Azure_Sentinel.svg	Sentinel
+azure		security/Conditional_Access.svg	Conditional Access
+azure		security/Detonation.svg	Detonation
+azure		security/ExtendedSecurityUpdates.svg	Extended Security Updates
+azure		security/Identity_Secure_Score.svg	Identity Secure Score
+azure		security/Key_Vaults.svg	Key Vaults
+azure		security/Keys.svg	Keys
+azure		security/MS_Defender_EASM.svg	MS Defender EASM
+azure		security/Multifactor_Authentication.svg	Multifactor Authentication
+azure		security/Security_Center.svg	Security Center
+azure		storage/Azure_Fileshare.svg	Fileshare
+azure		storage/Azure_HCP_Cache.svg	HCP Cache
+azure		storage/Azure_NetApp_Files.svg	NetApp Files
+azure		storage/Azure_Stack_Edge.svg	Databox Gateway
+azure		storage/Data_Box.svg	Data Box
+azure		storage/Data_Box_Edge.svg	Stack Edge
+azure		storage/Data_Lake_Storage_Gen1.svg	Data Lake Storage Gen1
+azure		storage/Data_Share_Invitations.svg	Data Share Invitations
+azure		storage/Data_Shares.svg	Data Shares
+azure		storage/Data_Virtualization.svg	Data Virtualization
+azure		storage/Import_Export_Jobs.svg	Import Export Jobs
+azure		storage/Recovery_Services_Vaults.svg	Recovery Services Vaults
+azure		storage/StorSimple_Data_Managers.svg	StorSimple Data Managers
+azure		storage/StorSimple_Device_Managers.svg	StorSimple Device Managers
+azure		storage/Storage_Accounts.svg	Storage Accounts
+azure		storage/Storage_Accounts_Classic.svg	Storage Accounts (Classic)
+azure		storage/Storage_Explorer.svg	Storage Explorer
+azure		storage/Storage_Hubs.svg	Storage Hubs
+azure		storage/Storage_Sync_Services.svg	Storage Sync Services
+azure		web/API_Center.svg	API Center
+azure		web/Agentic_Web_Apps.svg	Agentic Web Apps
+azure		web/App_Space.svg	App Space
+azure		web/Azure_Media_Service.svg	Media Service
+azure		web/Notification_Hub_Namespaces.svg	Notification Hub Namespaces
+azure		web/SignalR.svg	SignalR
+gcp		admob	AdMob
+gcp		advanced_solutions_lab	Advanced Solutions Lab
+gcp		api_analytics	API Analytics
+gcp		api_monetization	API Monetization
+gcp		apigee_api_platform	Apigee API Platform
+gcp		apigee_sense	Apigee Sense
+gcp		app_engine	App Engine
+gcp		app_engine_icon	App Engine Icon
+gcp		automl_natural_language	AutoML Natural Language
+gcp		automl_tables	AutoML Tables
+gcp		automl_translation	AutoML Translation
+gcp		automl_video_intelligence	AutoML Video Intelligence
+gcp		automl_vision	AutoML Vision
+gcp		avere	Avere
+gcp		beacon	Beacon
+gcp		beyondcorp	BeyondCorp
+gcp		bigquery	BigQuery
+gcp		bucket	Bucket
+gcp		campaign_manager	Campaign Manager
+gcp		circuit_board	Circuit Board
+gcp		cloud_apis	Cloud APIs
+gcp		cloud_armor	Cloud Armor
+gcp		cloud_automl	Cloud AutoML
+gcp		cloud_bigtable	Cloud Bigtable
+gcp		cloud_cdn	Cloud CDN
+gcp		cloud_code	Cloud Code
+gcp		cloud_composer	Cloud Composer
+gcp		cloud_data_catalog	Cloud Data Catalog
+gcp		cloud_data_fusion	Cloud Data Fusion
+gcp		cloud_dataflow	Cloud Dataflow
+gcp		cloud_datalab	Cloud Datalab
+gcp		cloud_dataprep	Cloud Dataprep
+gcp		cloud_dataproc	Cloud Dataproc
+gcp		cloud_datastore	Cloud Datastore
+gcp		cloud_deployment_manager	Cloud Deployment Manager
+gcp		cloud_dns	Cloud DNS
+gcp		cloud_endpoints	Cloud Endpoints
+gcp		cloud_external_ip_addresses	Cloud External IP Addresses
+gcp		cloud_filestore	Cloud Filestore
+gcp		cloud_firestore	Cloud Firestore
+gcp		cloud_firewall_rules	Cloud Firewall Rules
+gcp		cloud_functions	Cloud Functions
+gcp		cloud_iam	Cloud IAM
+gcp		cloud_inference_api	Cloud Inference API
+gcp		cloud_iot_core	Cloud IoT Core
+gcp		cloud_iot_edge	Cloud IoT Edge
+gcp		cloud_jobs_api	Cloud Jobs API
+gcp		cloud_load_balancing	Cloud Load Balancing
+gcp		cloud_machine_learning	Cloud Machine Learning
+gcp		cloud_memorystore	Cloud Memorystore
+gcp		cloud_messaging	Cloud Messaging
+gcp		cloud_monitoring	Cloud Monitoring
+gcp		cloud_nat	Cloud NAT
+gcp		cloud_natural_language_api	Cloud Natural Language API
+gcp		cloud_network	Cloud Network
+gcp		cloud_pubsub	Cloud PubSub
+gcp		cloud_router	Cloud Router
+gcp		cloud_routes	Cloud Routes
+gcp		cloud_run	Cloud Run
+gcp		cloud_scheduler	Cloud Scheduler
+gcp		cloud_security	Cloud Security
+gcp		cloud_security_command_center	Cloud Security Command Center
+gcp		cloud_security_scanner	Cloud Security Scanner
+gcp		cloud_service_mesh	Cloud Service Mesh
+gcp		cloud_spanner	Cloud Spanner
+gcp		cloud_speech_api	Cloud Speech API
+gcp		cloud_sql	Cloud SQL
+gcp		cloud_storage	Cloud Storage
+gcp		cloud_sub_pub	Cloud Sub Pub
+gcp		cloud_tasks	Cloud Tasks
+gcp		cloud_test_lab	Cloud Test Lab
+gcp		cloud_text_to_speech	Cloud Text to Speech
+gcp		cloud_tools_for_powershell	Cloud Tools for PowerShell
+gcp		cloud_tpu	Cloud TPU
+gcp		cloud_translation_api	Cloud Translation API
+gcp		cloud_video_intelligence_api	Cloud Video Intelligence API
+gcp		cloud_vision_api	Cloud Vision API
+gcp		cloud_vpn	Cloud VPN
+gcp		cluster	Cluster
+gcp		compute_engine	Compute Engine
+gcp		container_builder	Container Builder
+gcp		container_engine	Container Engine
+gcp		container_optimized_os	Container Optimized OS
+gcp		container_registry	Container Registry
+gcp		data_loss_prevention_api	Data Loss Prevention API
+gcp		data_studio	Data Studio
+gcp		database	Database
+gcp		debugger	Debugger
+gcp		dedicated_game_server	Dedicated Game Server
+gcp		dedicated_interconnect	Dedicated Interconnect
+gcp		desktop	Desktop
+gcp		desktop_and_mobile	Desktop and Mobile
+gcp		developer_portal	Developer Portal
+gcp		dialogflow_enterprise_edition	Dialogflow Enterprise Edition
+gcp		error_reporting	Error Reporting
+gcp		fastly	Fastly
+gcp		firebase	Firebase
+gcp		frontend_platform_services	Frontend Platform Services
+gcp		game	Game
+gcp		gateway	Gateway
+gcp		genomics	Genomics
+gcp		gke_on_prem	GKE on Prem
+gcp		google_ad_manager	Google Ad Manager
+gcp		google_ads	Google Ads
+gcp		google_analytics	Google Analytics
+gcp		google_analytics_360	Google Analytics 360
+gcp		google_cloud_platform	Google Cloud Platform
+gcp		google_network_edge_cache	Google Network Edge Cache
+gcp		google_play_game_service	Google Play Game Service
+gcp		gpu	GPU
+gcp		https_load_balancer	HTTPS Load Balancer
+gcp		identity_aware_proxy	Identity Aware Proxy
+gcp		image_services	Image Services
+gcp		key_management_service	Key Management Service
+gcp		laptop	Laptop
+gcp		lightbulb	Lightbulb
+gcp		load_balancing	Load Balancing
+gcp		logging	Logging
+gcp		logs_api	Logs API
+gcp		maps_api	Maps API
+gcp		mobile_devices	Mobile Devices
+gcp		nat	NAT
+gcp		network_load_balancer	Network Load Balancer
+gcp		partner_interconnect	Partner Interconnect
+gcp		persistent_disk	Persistent Disk
+gcp		persistent_disk_snapshot	Persistent Disk Snapshot
+gcp		phone	Phone
+gcp		prediction_api	Prediction API
+gcp		premium_network_tier	Premium Network Tier
+gcp		profiler	Profiler
+gcp		push_notification_service	Push Notification Service
+gcp		recommendations_ai	Recommendations AI
+gcp		scheduled_tasks	Scheduled Tasks
+gcp		search_api	Search API
+gcp		security_key_enforcement	Security Key Enforcement
+gcp		service_discovery	Service Discovery
+gcp		squid_proxy	Squid Proxy
+gcp		stackdriver	Stackdriver
+gcp		standard_network_tier	Standard Network Tier
+gcp		storage	Storage
+gcp		task_queues	Task Queues
+gcp		trace	Trace
+gcp		traffic_director	Traffic Director
+gcp		transfer_appliance	Transfer Appliance
+gcp		users	Users
+gcp		virtual_file_system	Virtual File System
+gcp		virtual_private_cloud	Virtual Private Cloud
+gcp		vpn	VPN
+gcp		vpn_gateway	VPN Gateway

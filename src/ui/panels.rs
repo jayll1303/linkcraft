@@ -58,12 +58,20 @@ pub(super) fn matching_shapes(filter: &str) -> Vec<Kind> {
                 Kind::Cloud => "aws azure gcp network internet",
                 Kind::Document => "doc file report page",
                 Kind::Actor => "uml user person stick",
+                Kind::Line => "divider separator rule",
+                Kind::Lifeline => "sequence participant uml",
+                Kind::ActorLifeline => "sequence participant uml person",
+                Kind::Activation => "sequence bar uml",
+                Kind::Frame => "sequence frame loop alt opt par uml",
+                Kind::Section => "sequence else and option divider uml",
                 _ => "",
             };
             k.name().to_lowercase().contains(filter) || alias.contains(filter)
         })
         .collect()
 }
+/// Services shown for one search; more letters narrow the list down.
+const MOST_SERVICES: usize = 60;
 impl Editor {
     pub(super) fn panels(&mut self, ctx: &Context) {
         // Finish inline editing on pointer-down so the same click can select a different shape.
@@ -511,7 +519,8 @@ impl Editor {
                             if self.stencil || !filter.is_empty() {
                                 ui.add_space(3.);
                                 let kinds = matching_shapes(&filter);
-                                if kinds.is_empty() {
+                                let services = cloud::search(&filter);
+                                if kinds.is_empty() && services.is_empty() {
                                     ui.add_space(12.);
                                     ui.label(rich("No matching shapes", 13., false, MUTED));
                                 }
@@ -523,6 +532,27 @@ impl Editor {
                                             self.stencil_item(ui, k, vec2(w, h), false)
                                         }
                                     });
+                                }
+                                if !services.is_empty() {
+                                    ui.add_space(4.);
+                                    ui.label(rich(
+                                        format!("Cloud services ({})", services.len()),
+                                        12.,
+                                        true,
+                                        MUTED,
+                                    ));
+                                }
+                                for s in services.iter().take(MOST_SERVICES) {
+                                    self.service_item(ui, s);
+                                }
+                                if services.len() > MOST_SERVICES {
+                                    let more = services.len() - MOST_SERVICES;
+                                    ui.label(rich(
+                                        format!("{more} more. Type more letters."),
+                                        12.,
+                                        false,
+                                        MUTED,
+                                    ));
                                 }
                             }
                         });
@@ -623,6 +653,9 @@ impl Editor {
             Kind::Triangle => vec2(32., 25.),
             Kind::Actor => vec2(24., 30.),
             Kind::Cloud => vec2(38., 24.),
+            Kind::Lifeline => vec2(34., 30.),
+            Kind::ActorLifeline => vec2(26., 34.),
+            Kind::Activation => vec2(7., 28.),
             _ => vec2(38., 22.),
         } * if quick { 0.72 } else { 1. };
         if k == Kind::Text {
@@ -645,9 +678,49 @@ impl Editor {
                 rgb(INK),
             );
         }
+        self.pick_up(ui, &resp, k.into());
+        resp.on_hover_cursor(CursorIcon::Grab)
+            .on_hover_text(format!(
+                "{}   ·   Drag onto the page or click to add",
+                k.name()
+            ));
+    }
+    /// A row for a cloud service: its tile, name and vendor.
+    fn service_item(&mut self, ui: &mut Ui, s: &'static cloud::Service) {
+        let (r, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::click_and_drag());
+        let hot = resp.hovered() || resp.dragged() || resp.has_focus();
+        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, s.name));
+        if ui.is_rect_visible(r) {
+            let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+            p.rect(
+                r,
+                4.,
+                rgb(if hot { WASH } else { WHITE }),
+                Stroke::new(1_f32, rgb(if hot { ACC } else { BORDER_SUBTLE })),
+                StrokeKind::Inside,
+            );
+            let tile = Rect::from_center_size(r.left_center() + vec2(18., 0.), Vec2::splat(24.));
+            draw_service(&p, s, tile);
+            for (dy, text, size, ink) in [(-7., s.name, 12., INK), (8., s.vendor(), 10.5, MUTED)] {
+                let at = r.left_center() + vec2(37., dy);
+                p.text(at, Align2::LEFT_CENTER, text, font(size, false), rgb(ink));
+            }
+        }
+        self.pick_up(ui, &resp, Stencil::Service(s));
+        resp.on_hover_cursor(CursorIcon::Grab)
+            .on_hover_text(format!(
+                "{} {}   ·   Drag onto the page or click to add\ndraw.io shows the official icon",
+                s.vendor(),
+                s.name
+            ));
+    }
+    /// Add an item of the Shapes window by click, or start dragging it.
+    fn pick_up(&mut self, ui: &Ui, resp: &Response, item: Stencil) {
+        let r = resp.rect;
         let pressed=ui.input(|i|i.events.iter().any(|ev|matches!(ev,Event::PointerButton{pos,button:PointerButton::Primary,pressed:true,..} if r.contains(*pos)&&ui.clip_rect().contains(*pos))));
         if resp.clicked() {
-            self.insert_near_center(k)
+            self.insert_near_center(item)
         } else if resp.drag_started()
             || (pressed
                 && !self.help
@@ -655,13 +728,8 @@ impl Editor {
                 && ui.ctx().layer_id_at(r.center()) == Some(ui.layer_id()))
         {
             self.change_tool(Tool::Select);
-            self.gesture = Gesture::Drop(k)
+            self.gesture = Gesture::Drop(item)
         }
-        resp.on_hover_cursor(CursorIcon::Grab)
-            .on_hover_text(format!(
-                "{}   ·   Drag onto the page or click to add",
-                k.name()
-            ));
     }
     fn inspector(&mut self, ui: &mut Ui) {
         let id = self.selected.first().copied().unwrap_or(0);
@@ -694,7 +762,7 @@ impl Editor {
                 self.finish_edit();
                 self.commit();
                 self.begin_book();
-                self.book.pages.remove(self.book.active);
+                self.book.remove_page(self.book.active);
                 self.book.active = self.book.active.saturating_sub(1);
                 self.commit();
                 self.reset_view();
@@ -733,7 +801,11 @@ impl Editor {
         if self.selected.len() == 1 {
             if let Some(node) = self.sheet().node(id).cloned() {
                 let mut n = node.clone();
-                pair(ui, "Shape", n.kind.name());
+                if n.is_icon() {
+                    pair(ui, "Service", &cloud::name(&n.icon));
+                } else {
+                    pair(ui, "Shape", n.kind.name());
+                }
                 if action(ui, Icon::Edit, "Edit label", "Edit label   F2", false, true) {
                     self.edit_label(id)
                 }
@@ -786,13 +858,13 @@ impl Editor {
                 ui.horizontal(|ui| {
                     ui.add(
                         DragValue::new(&mut size.x)
-                            .range(40.0..=5000.)
+                            .range(n.kind.min_size().x..=MAX_EXTENT)
                             .prefix("W  ")
                             .speed(1.),
                     );
                     ui.add(
                         DragValue::new(&mut size.y)
-                            .range(28.0..=5000.)
+                            .range(n.kind.min_size().y..=MAX_EXTENT)
                             .prefix("H  ")
                             .speed(1.),
                     );
@@ -849,6 +921,7 @@ impl Editor {
                 ui.checkbox(&mut e.arrow, "End arrow");
                 if wide(ui, "Reverse direction") {
                     std::mem::swap(&mut e.from, &mut e.to);
+                    e.ends.reverse();
                     std::mem::swap(&mut e.start_arrow, &mut e.arrow);
                     e.waypoints.reverse();
                 }
@@ -979,7 +1052,7 @@ impl Editor {
             )
         } else if let Some(l) = self.sheet().link(id) {
             (
-                self.screen(midpoint(&l.path(self.sheet()))),
+                self.screen(l.label_point(&l.path(self.sheet()))),
                 155.,
                 14. * self.zoom,
                 true,
@@ -1090,6 +1163,7 @@ impl Editor {
             self.mermaid_open = false;
             return;
         }
+        self.sync_mermaid_panel();
         let ctrl_enter =
             ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(Key::Enter));
         if ctrl_enter {
@@ -1128,7 +1202,7 @@ impl Editor {
                 });
                 ui.add_space(4.);
                 ui.label(rich(
-                    "Paste Mermaid flowchart/graph code (supports subgraph containers) or load from canvas. Press Ctrl+Enter to import.",
+                    "Paste Mermaid flowchart, ER, class or sequence diagram code, or load from canvas. Press Ctrl+Enter to import.",
                     12.,
                     false,
                     MUTED,
@@ -1191,7 +1265,7 @@ impl Editor {
 
                     let prev_live = self.mermaid_live;
                     ui.checkbox(&mut self.mermaid_live, "Live")
-                        .on_hover_text("Auto-sync Mermaid code to canvas after 250 ms pause");
+                        .on_hover_text("Keep code and canvas in sync: typed code is imported after a 250 ms pause, canvas edits change only the lines they need");
                     if self.mermaid_live && !prev_live {
                         self.mermaid_dirty_at = Some(ctx.input(|i| i.time));
                         ctx.request_repaint_after(std::time::Duration::from_millis(260));
@@ -1205,13 +1279,7 @@ impl Editor {
                 ui.add_space(8.);
                 let mut edited = false;
                 ScrollArea::vertical().show(ui, |ui| {
-                    let resp = ui.add(
-                        TextEdit::multiline(&mut self.mermaid_text)
-                            .code_editor()
-                            .desired_rows(22)
-                            .desired_width(f32::INFINITY),
-                    );
-                    edited = resp.changed();
+                    edited = self.mermaid_editor(ui);
                 });
                 if edited && self.mermaid_live {
                     self.mermaid_dirty_at = Some(ctx.input(|i| i.time));
@@ -1222,9 +1290,7 @@ impl Editor {
         if do_import {
             self.import_mermaid(ctx);
         } else if do_load {
-            self.mermaid_text = mermaid::encode(self.sheet());
-            self.mermaid_error = None;
-            self.mermaid_dirty_at = None;
+            self.mermaid_from_canvas();
         } else if do_copy {
             ctx.copy_text(self.mermaid_text.clone());
             self.hint(ctx, "Mermaid copied");

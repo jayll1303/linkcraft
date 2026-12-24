@@ -105,27 +105,114 @@ pub fn app_icon() -> IconData {
     }
 }
 
-#[cfg(test)]
-mod icon_tests {
-    use super::app_icon;
-
-    #[test]
-    fn embedded_app_icon_decodes_512x512_rgba() {
-        let icon = app_icon();
-        assert_eq!(icon.width, 512);
-        assert_eq!(icon.height, 512);
-        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
-        // Rounded-square corners are transparent, center pixel is opaque.
-        assert_eq!(icon.rgba[3], 0);
-        let center = (256 * 512 + 256) * 4;
-        assert!(icon.rgba[center + 3] >= 250);
+pub fn draw_shape(p: &Painter, k: Kind, r: Rect, fill: Color32, stroke: Stroke) {
+    draw_shape_in(p, k, r, |at| at, fill, stroke);
+}
+/// Draw a shape from its size on the page, so parts with a fixed height (such as
+/// a life line's head) scale with the zoom like everything else.
+pub fn draw_shape_in(
+    p: &Painter,
+    k: Kind,
+    r: Rect,
+    to_screen: impl Fn(Pos2) -> Pos2,
+    fill: Color32,
+    stroke: Stroke,
+) {
+    let map = |pts: Vec<Pos2>| pts.into_iter().map(&to_screen).collect::<Vec<_>>();
+    // A block section is only a divider line.
+    if !matches!(k, Kind::Section | Kind::Line) {
+        p.add(Shape::convex_polygon(map(k.outline(r)), fill, stroke));
+    }
+    for row in k.details(r) {
+        p.add(Shape::line(map(row), stroke));
     }
 }
-pub fn draw_shape(p: &Painter, k: Kind, r: Rect, fill: Color32, stroke: Stroke) {
-    p.add(Shape::convex_polygon(k.outline(r), fill, stroke));
-    for row in k.details(r) {
-        p.add(Shape::line(row, stroke));
+/// Draw a shape on the page with its own styling. Parts are measured on the page
+/// and then mapped, so a fixed-size title band scales with the zoom.
+pub fn draw_node_shape(p: &Painter, n: &Node, to_screen: impl Fn(Pos2) -> Pos2, stroke: Stroke) {
+    let map = |pts: Vec<Pos2>| pts.into_iter().map(&to_screen).collect::<Vec<_>>();
+    let line = |mut pts: Vec<Pos2>, closed: bool| {
+        if n.look.no_stroke {
+            return;
+        }
+        if closed {
+            pts.extend(pts.first().copied());
+        }
+        if n.look.dashed {
+            p.extend(Shape::dashed_line(&pts, stroke, 6., 5.));
+        } else {
+            p.add(Shape::line(pts, stroke));
+        }
+    };
+    let outline = map(n.outline());
+    if n.outlined() {
+        if let Some(fill) = n.body_fill() {
+            p.add(Shape::convex_polygon(
+                outline.clone(),
+                rgb(fill),
+                Stroke::NONE,
+            ));
+        }
+        if let Some(b) = n.band().filter(|_| !n.look.no_fill) {
+            let band = Rect::from_min_max(to_screen(b.min), to_screen(b.max));
+            p.rect_filled(band, 0., rgb(n.fill));
+        }
+        match n.sides() {
+            Some(sides) => sides.into_iter().for_each(|side| line(map(side), false)),
+            None => line(outline, true),
+        }
     }
+    for row in n.details() {
+        line(map(row), false);
+    }
+}
+/// The letters on the tile of a cloud service.
+pub fn draw_badge(p: &Painter, n: &Node, center: Pos2, zoom: f32) {
+    if let Some((letters, color, size)) = cloud::badge(n) {
+        let size = font(size * zoom, true);
+        p.text(center, Align2::CENTER_CENTER, letters, size, rgb(color));
+    }
+}
+/// The tile of a cloud service filling `r`.
+pub fn draw_service(p: &Painter, s: &cloud::Service, r: Rect) {
+    let mut n = s.node(1, r.center());
+    n.rect = r;
+    draw_node_shape(p, &n, |at| at, Stroke::NONE);
+    draw_badge(p, &n, r.center(), 1.);
+}
+/// Draw a label at `at`, the screen position of its anchor.
+pub fn draw_label(p: &Painter, n: &Node, text: &str, at: Pos2, zoom: f32) {
+    let spot = n.label_spot();
+    let along = |a: Place| match a {
+        Place::Middle => 0.5,
+        Place::Start => 0.,
+        Place::End => 1.,
+    };
+    let mut job = text::LayoutJob::simple(
+        text.to_owned(),
+        font(n.size * zoom, n.bold),
+        rgb(n.ink),
+        f32::INFINITY,
+    );
+    job.halign = match spot.align {
+        Place::Middle => eframe::egui::Align::Center,
+        Place::Start => eframe::egui::Align::Min,
+        Place::End => eframe::egui::Align::Max,
+    };
+    for s in &mut job.sections {
+        s.format.italics = n.look.italic;
+    }
+    let galley = p.layout_job(job);
+    let h = galley.size().y;
+    if spot.turned {
+        // Turned a quarter left: the text's own "down" points right on screen.
+        let shape = epaint::TextShape::new(at - vec2(h / 2., 0.), galley, rgb(n.ink))
+            .with_angle(-std::f32::consts::FRAC_PI_2);
+        p.add(shape);
+        return;
+    }
+    // `halign` already places the lines around x; only the height is left.
+    p.galley(at - vec2(0., h * along(spot.valign)), galley, rgb(n.ink));
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
@@ -542,4 +629,21 @@ pub fn palette(ui: &mut Ui, current: u32, outline: bool) -> Option<usize> {
         }
     });
     answer
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::app_icon;
+
+    #[test]
+    fn embedded_app_icon_decodes_512x512_rgba() {
+        let icon = app_icon();
+        assert_eq!(icon.width, 512);
+        assert_eq!(icon.height, 512);
+        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+        // Rounded-square corners are transparent, center pixel is opaque.
+        assert_eq!(icon.rgba[3], 0);
+        let center = (256 * 512 + 256) * 4;
+        assert!(icon.rgba[center + 3] >= 250);
+    }
 }

@@ -518,6 +518,7 @@ impl Editor {
                                         self.sheet_mut().links.iter_mut().find(|e| e.id == link_id)
                                     {
                                         std::mem::swap(&mut e.from, &mut e.to);
+                                        e.ends.reverse();
                                         e.waypoints.reverse();
                                     }
                                     self.commit();

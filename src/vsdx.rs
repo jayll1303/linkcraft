@@ -288,6 +288,8 @@ fn parse_page_element(root: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result
                 bold: false,
                 width: (cell_f32(s, "LineWeight").unwrap_or(0.02) * PT_PER_INCH).clamp(0.8, 8.),
                 label_below: false,
+                look: Look::default(),
+                icon: String::new(),
                 key: String::new(),
             });
         }
@@ -400,6 +402,7 @@ pub fn decode(bytes: &[u8]) -> Result<Loaded, String> {
         pages: vec![],
         imported: true,
         skipped: 0,
+        unread: vec![],
     };
     for (name, path) in page_list.into_iter().take(64) {
         if let Some(raw) = entries.get(&path) {
@@ -445,6 +448,7 @@ pub fn decode_vdx(xml: &str) -> Result<Loaded, String> {
         pages: Vec::new(),
         imported: true,
         skipped: 0,
+        unread: vec![],
     };
 
     if let Some(pages_el) = root.children().find(|c| c.has_tag_name("Pages")) {

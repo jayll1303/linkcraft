@@ -253,6 +253,8 @@ fn node_fields(a: &Node, b: &Node, old_to_new: &HashMap<Id, Id>) -> Vec<&'static
         || a.bold != b.bold
         || a.width != b.width
         || a.label_below != b.label_below
+        || a.look != b.look
+        || a.icon != b.icon
     {
         f.push("restyled");
     }

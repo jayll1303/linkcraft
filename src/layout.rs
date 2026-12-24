@@ -1,7 +1,7 @@
 //! Deterministic, pure-Rust hierarchical Auto-Layout (`TopDown` / `LeftRight`)
 //! and diagram validation for AI agents and interactive cleanup.
 
-use crate::model::{Id, Kind, Sheet};
+use crate::model::{End, Id, Kind, Sheet};
 use eframe::egui::{pos2, vec2, Rect};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -43,10 +43,18 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
     if sheet.nodes.is_empty() {
         return;
     }
+    if crate::sequence::is_sequence(sheet) {
+        return crate::sequence::arrange(sheet);
+    }
 
     // Clear stale manual waypoints so connectors route cleanly around new positions.
     for link in &mut sheet.links {
         link.waypoints.clear();
+        for end in &mut link.ends {
+            if matches!(end, End::Port { .. }) {
+                *end = End::Auto;
+            }
+        }
     }
 
     let existing_ids: HashSet<Id> = sheet.nodes.iter().map(|n| n.id).collect();
@@ -409,6 +417,10 @@ impl ValidationReport {
     }
 }
 
+fn is_overlay(k: Kind) -> bool {
+    matches!(k, Kind::Activation | Kind::Frame | Kind::Section)
+}
+
 /// Inspect a diagram sheet for common visual/structural issues so AI agents
 /// can self-check and run `auto_layout` or fix labels automatically.
 pub fn validate_sheet(sheet: &Sheet) -> ValidationReport {
@@ -437,7 +449,7 @@ pub fn validate_sheet(sheet: &Sheet) -> ValidationReport {
     };
 
     for (i, a) in sheet.nodes.iter().enumerate() {
-        if a.text.trim().is_empty() {
+        if a.text.trim().is_empty() && a.kind != Kind::Activation {
             report.empty_labels.push(a.id);
         }
         if a.rect.left() < 0.0 || a.rect.top() < 0.0 {
@@ -446,6 +458,8 @@ pub fn validate_sheet(sheet: &Sheet) -> ValidationReport {
         if sheet.nodes.len() > 1
             && a.kind != Kind::Container
             && a.kind != Kind::Note
+            && !a.kind.is_lifeline()
+            && !is_overlay(a.kind)
             && !connected.contains(&a.id)
             && !has_children.contains(&a.id)
         {
@@ -454,6 +468,14 @@ pub fn validate_sheet(sheet: &Sheet) -> ValidationReport {
         for b in sheet.nodes.iter().skip(i + 1) {
             // Skip ancestor-descendant overlap (containers intentionally enclose descendants).
             if is_ancestor(a.id, b.id) || is_ancestor(b.id, a.id) {
+                continue;
+            }
+            // Sequence blocks, bars and notes are meant to sit on the life lines.
+            if is_overlay(a.kind)
+                || is_overlay(b.kind)
+                || (a.kind.is_lifeline() && b.kind == Kind::Note)
+                || (b.kind.is_lifeline() && a.kind == Kind::Note)
+            {
                 continue;
             }
             if a.rect.intersects(b.rect) {

@@ -1,6 +1,8 @@
 use super::*;
 
 mod agent_demo;
+mod mermaid_selection;
+mod mermaid_text;
 
 #[test]
 fn search_includes_flowchart_aliases() {
@@ -474,8 +476,8 @@ fn route_cache_reuses_paths_and_only_reroutes_affected_edges() {
     let c = w.e.sheet().nodes.last().unwrap().id;
     w.e.insert(Kind::Process, pos2(1420., 900.));
     let d = w.e.sheet().nodes.last().unwrap().id;
-    w.e.connect(a, b);
-    w.e.connect(c, d);
+    w.e.connect(a, b, None);
+    w.e.connect(c, d, None);
 
     // First frame populates cache for the 2 new edges (2 new misses).
     let (_, base_misses) = w.e.route_cache.stats();
@@ -741,4 +743,130 @@ fn mermaid_reload_from_disk_keeps_arranged_nodes() {
     assert!(linkcraft::layout::validate_sheet(sheet)
         .overlapping_pairs
         .is_empty());
+}
+
+#[test]
+fn sequence_diagram_is_edited_on_the_canvas_and_exported_again() {
+    let mut w = Window::new(1600., 1000.);
+    w.e.open_mermaid_modal();
+    w.e.mermaid_text =
+        "sequenceDiagram\n  Ann->>Bob: first\n  Bob-->>Ann: second\n  Note over Bob: done\n".into();
+    let ctx = w.ctx.clone();
+    w.e.import_mermaid(&ctx);
+    assert!(w.e.mermaid_error.is_none());
+    w.e.mermaid_open = false;
+    for _ in 0..4 {
+        w.frame(vec![]);
+    }
+
+    // Draw a message from Ann's life line to Bob's, between the two others.
+    let sheet = w.e.sheet();
+    let y = (sheet.links[0].waypoints[0].y + sheet.links[1].waypoints[0].y) / 2.;
+    let x = |key: &str| {
+        let n = sheet.nodes.iter().find(|n| n.key == key).unwrap();
+        n.rect.center().x
+    };
+    let (from, to) = (w.e.screen(pos2(x("Ann"), y)), w.e.screen(pos2(x("Bob"), y)));
+    w.key(Key::Num3, true);
+    w.frame(vec![Event::PointerMoved(from), button(from, true)]);
+    w.frame(vec![Event::PointerMoved(to), button(to, false)]);
+    assert_eq!(w.e.sheet().links.len(), 3);
+    let id = w.e.sheet().links[2].id;
+    w.e.sheet_mut().links[2].text = "drawn".into();
+    let body = |w: &Window| -> Vec<String> {
+        mermaid::encode(w.e.sheet())
+            .lines()
+            .take_while(|l| !l.is_empty())
+            .skip(3)
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    let (first, second, note) = (
+        "Ann->>Bob: first",
+        "Bob-->>Ann: second",
+        "Note over Bob: done",
+    );
+    assert_eq!(body(&w), [first, "Ann->>Bob: drawn", second, note]);
+
+    // Drag its handle below the second message: the text order follows.
+    w.key(Key::Num1, true);
+    w.e.selected = vec![id];
+    w.frame(vec![]);
+    let handle = w.e.sheet().link(id).unwrap().waypoints[0];
+    let below = w.e.sheet().links[1].waypoints[0].y + 14.;
+    let (p, q) = (w.e.screen(handle), w.e.screen(pos2(handle.x, below)));
+    w.frame(vec![Event::PointerMoved(p), button(p, true)]);
+    w.frame(vec![Event::PointerMoved(q), button(q, false)]);
+    assert_eq!(body(&w), [first, second, "Ann->>Bob: drawn", note]);
+}
+
+#[test]
+fn real_drawio_files_can_be_edited_on_the_canvas() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/drawio-files");
+    for name in ["fishbone", "bpmn", "cloud-azure", "uml-use-case"] {
+        let loaded = drawio::load(&dir.join(format!("{name}.drawio"))).unwrap();
+        let mut w = Window::new(1310., 752.);
+        w.e.book.pages = loaded.pages;
+        w.e.book.active = 0;
+        w.e.selected.clear();
+        w.frame(vec![]);
+        let (nodes, links) = (w.e.sheet().nodes.len(), w.e.sheet().links.len());
+        // Connectors with a loose end can be selected, copied and deleted too.
+        w.e.selected = w.e.sheet().nodes.iter().map(|n| n.id).collect();
+        let ids: Vec<Item> = w.e.sheet().links.iter().map(|l| l.id).collect();
+        w.e.selected.extend(ids);
+        w.frame(vec![]);
+        w.e.copy();
+        w.e.paste();
+        w.frame(vec![]);
+        assert_eq!(w.e.sheet().nodes.len(), nodes * 2, "{name}");
+        assert_eq!(w.e.sheet().links.len(), links * 2, "{name}");
+        let id = w.e.sheet().links[0].id;
+        w.e.selected = vec![id];
+        w.frame(vec![]);
+        w.key(Key::Delete, false);
+        assert!(w.e.sheet().link(id).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_cloud_service_is_found_placed_and_survives_saving() {
+    let mut w = Window::new(1310., 752.);
+    w.click(pos2(100., 215.));
+    w.frame(vec![Event::Text("aws lambda".into())]);
+    w.frame(vec![]);
+    // Only services match, so the first row sits under the "Cloud services" line.
+    let row = pos2(60., 320.);
+    w.click(row);
+    let placed = w.e.sheet().nodes.last().unwrap().clone();
+    assert_eq!(
+        (&placed.icon[..], &placed.text[..]),
+        ("aws/lambda", "Lambda")
+    );
+    assert_eq!(w.e.selected, [placed.id]);
+
+    // The same row can be dragged to a place of its own.
+    let target = w.e.last_view.center() + vec2(90., 120.);
+    w.frame(vec![Event::PointerMoved(row), button(row, true)]);
+    w.frame(vec![Event::PointerMoved(target)]);
+    w.frame(vec![button(target, false)]);
+    let dragged = w.e.sheet().nodes.last().unwrap().clone();
+    assert_ne!(dragged.id, placed.id);
+    assert_eq!(dragged.icon, "aws/lambda");
+    assert!(w.e.screen(dragged.rect.center()).distance(target) < 20.);
+
+    let back = drawio::decode(&drawio::encode(&w.e.book.pages)).unwrap();
+    assert_eq!(back.pages, w.e.book.pages);
+    w.key(Key::Z, true);
+    assert!(w.e.sheet().node(dragged.id).is_none(), "undo removes it");
+}
+
+#[test]
+fn a_broad_service_search_stays_drawable() {
+    let mut w = Window::new(1310., 752.);
+    w.click(pos2(100., 215.));
+    w.frame(vec![Event::Text("azure".into())]);
+    w.frame(vec![]);
+    assert!(cloud::search("azure").len() > 600);
+    w.frame(vec![]);
 }

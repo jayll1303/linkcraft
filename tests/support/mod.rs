@@ -2,7 +2,9 @@
 #![allow(dead_code)]
 
 use eframe::egui::{pos2, vec2, Pos2, Rect};
-use linkcraft::model::{Head, Id, Kind, Link, Node, Sheet, HEADS, KINDS};
+use linkcraft::model::{
+    End, Head, Id, Kind, LabelSide, Lane, Link, LinkFont, Look, Node, Place, Sheet, HEADS, KINDS,
+};
 use proptest::prelude::*;
 
 /// Container margins `mermaid::decode` keeps around children (left/top, right/bottom).
@@ -59,9 +61,19 @@ pub struct NodeSpec {
     pub parent: Option<usize>,
 }
 
+/// Shapes for flowchart-like sheets; sequence shapes have their own generator.
+fn flow_kinds() -> Vec<Kind> {
+    KINDS
+        .into_iter()
+        .filter(|k| {
+            !k.is_lifeline() && !matches!(k, Kind::Activation | Kind::Frame | Kind::Section)
+        })
+        .collect()
+}
+
 pub fn node_spec() -> impl Strategy<Value = NodeSpec> {
     (
-        prop::sample::select(KINDS.to_vec()),
+        prop::sample::select(flow_kinds()),
         label(),
         key(),
         tenth(-1500, 1500),
@@ -235,6 +247,78 @@ pub fn link_end() -> impl Strategy<Value = (Head, String)> {
             1 => "[a-z0-9*.]{1,4}",
         ],
     )
+}
+
+fn align() -> impl Strategy<Value = Place> {
+    prop::sample::select(vec![Place::Middle, Place::Start, Place::End])
+}
+
+/// Any styling a draw.io file can bring in; often LinkCraft's own default.
+pub fn look() -> impl Strategy<Value = Look> {
+    let lane = (
+        tenth(0, 60),
+        any::<bool>(),
+        prop::option::of(0u32..0x1000000),
+    )
+        .prop_map(|(size, left, body)| Lane { size, left, body });
+    prop_oneof![
+        1 => Just(Look::default()),
+        3 => (
+            any::<[bool; 7]>(),
+            (align(), align()),
+            prop::sample::select(vec![
+                LabelSide::Inside,
+                LabelSide::Above,
+                LabelSide::Left,
+                LabelSide::Right,
+            ]),
+            [tenth(-20, 60), tenth(-20, 60), tenth(-20, 60), tenth(-20, 60)],
+            prop::option::of(lane),
+            (0u8..16, 0u8..4, prop::option::of(tenth(0, 40))),
+        )
+            .prop_map(|(f, (align, valign), side, inset, lane, (open_sides, turn, radius))| Look {
+                no_fill: f[0],
+                no_stroke: f[1],
+                dashed: f[2],
+                italic: f[3],
+                nowrap: f[4],
+                align,
+                valign,
+                side,
+                inset,
+                lane,
+                bare: f[5],
+                sideways: f[6],
+                open_sides,
+                turn,
+                radius,
+            }),
+    ]
+}
+
+/// One end of a connector: floating, on a port, or on nothing.
+pub fn end() -> impl Strategy<Value = End> {
+    let at = |lo, hi| (tenth(lo, hi), tenth(lo, hi));
+    prop_oneof![
+        2 => Just(End::Auto),
+        2 => (0..=20, 0..=20, at(-30, 30), any::<bool>()).prop_map(|(x, y, d, snap)| End::Port {
+            at: vec2(x as f32 / 20., y as f32 / 20.),
+            offset: d.into(),
+            snap,
+        }),
+        1 => at(-1500, 1500).prop_map(|p| End::Free(p.into())),
+    ]
+}
+
+pub fn link_font() -> impl Strategy<Value = LinkFont> {
+    prop_oneof![
+        1 => Just(LinkFont::default()),
+        1 => (6u8..=60, any::<bool>(), 0u32..0x1000000).prop_map(|(size, bold, ink)| LinkFont {
+            size: size as f32,
+            bold,
+            ink,
+        }),
+    ]
 }
 
 /// One-line titles for class / entity boxes (no line breaks, no `<<`).
@@ -447,5 +531,106 @@ pub fn class_sheet() -> impl Strategy<Value = Sheet> {
                 s.links.push(l);
             }
             s
+        })
+}
+
+/// One random step of a sequence diagram; indices wrap around the participants.
+#[derive(Clone, Debug)]
+pub enum Step {
+    Message(usize, usize, &'static str, String),
+    Activate(usize),
+    Deactivate(usize),
+    Note(u8, usize, usize, String),
+    Open(&'static str, String),
+    Section(String),
+    Close,
+}
+
+fn sequence_text() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => "[A-Za-z0-9 ,.()?]{0,14}",
+        1 => Just("Đặt hàng #35;12".to_string()),
+        1 => Just("a#59; b".to_string()),
+        1 => Just("two<br>lines".to_string()),
+        1 => Just("x ->> y: z".to_string()),
+        1 => Just("50#37;#37; \"off\" 🚀".to_string()),
+    ]
+}
+
+fn sequence_step() -> impl Strategy<Value = Step> {
+    let i = || any::<usize>();
+    prop_oneof![
+        6 => (i(), i(), prop::sample::select(vec![
+            "->", "-->", "->>", "-->>", "<<->>", "<<-->>", "-x", "--x", "-)", "--)",
+        ]), sequence_text()).prop_map(|(a, b, op, t)| Step::Message(a, b, op, t)),
+        2 => i().prop_map(Step::Activate),
+        2 => i().prop_map(Step::Deactivate),
+        2 => (0u8..3, i(), i(), sequence_text()).prop_map(|(k, a, b, t)| Step::Note(k, a, b, t)),
+        2 => (prop::sample::select(vec![
+            "loop", "alt", "opt", "par", "critical", "break", "rect",
+        ]), "[a-z0-9 ]{0,10}").prop_map(|(w, t)| Step::Open(w, t)),
+        2 => "[a-z0-9 ]{0,10}".prop_map(Step::Section),
+        2 => Just(Step::Close),
+    ]
+}
+
+/// Valid `sequenceDiagram` text: activations balance and blocks nest.
+pub fn sequence_source() -> impl Strategy<Value = String> {
+    (
+        1..6usize,
+        prop::collection::vec(sequence_step(), 0..30),
+        prop::collection::vec((any::<bool>(), sequence_text()), 6),
+    )
+        .prop_map(|(count, steps, people)| {
+            let mut out = String::from("sequenceDiagram\n");
+            for (i, (actor, label)) in people.iter().take(count).enumerate() {
+                let word = if *actor { "actor" } else { "participant" };
+                out.push_str(&format!("  {word} P{i} as {label}\n"));
+            }
+            let mut active = vec![0; count];
+            let mut blocks: Vec<&str> = vec![];
+            for s in steps {
+                match s {
+                    Step::Message(a, b, op, t) => {
+                        out.push_str(&format!("  P{}{op}P{}: {t}\n", a % count, b % count))
+                    }
+                    Step::Activate(a) => {
+                        active[a % count] += 1;
+                        out.push_str(&format!("  activate P{}\n", a % count));
+                    }
+                    Step::Deactivate(a) if active[a % count] > 0 => {
+                        active[a % count] -= 1;
+                        out.push_str(&format!("  deactivate P{}\n", a % count));
+                    }
+                    Step::Note(k, a, b, t) => {
+                        let (a, b) = (a % count, b % count);
+                        let place = match k {
+                            0 => format!("left of P{a}"),
+                            1 => format!("right of P{a}"),
+                            _ => format!("over P{a},P{b}"),
+                        };
+                        out.push_str(&format!("  Note {place}: {t}\n"));
+                    }
+                    Step::Open(w, t) => {
+                        blocks.push(w);
+                        out.push_str(&format!("  {w} {t}\n"));
+                    }
+                    Step::Section(t) => {
+                        let word = match blocks.last() {
+                            Some(&"alt") => "else",
+                            Some(&"par") => "and",
+                            Some(&"critical") => "option",
+                            _ => continue,
+                        };
+                        out.push_str(&format!("  {word} {t}\n"));
+                    }
+                    Step::Close if blocks.pop().is_some() => out.push_str("  end\n"),
+                    _ => {}
+                }
+            }
+            for _ in blocks {
+                out.push_str("  end\n");
+            }
+            out
         })
 }

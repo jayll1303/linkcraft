@@ -5,11 +5,11 @@ mod support;
 
 use eframe::egui::Rect;
 use linkcraft::{
-    drawio, export,
+    cloud, drawio, export,
     layout::{self, validate_sheet, Direction},
     mcp::{self, Json},
     mermaid::{self, Flavor},
-    model::{Head, Id, Kind, Sheet},
+    model::{End, Head, Id, Kind, LabelAt, Sheet},
 };
 use proptest::prelude::*;
 use std::collections::HashMap;
@@ -238,12 +238,15 @@ fn check_drawio_round_trip(pages: &[Sheet]) -> Result<(), TestCaseError> {
             prop_assert_eq!(&m.key, &n.key);
             prop_assert_eq!(m.kind, n.kind);
             prop_assert_eq!(m.parent, n.parent);
+            prop_assert_eq!(m.look, n.look);
+            prop_assert_eq!(&m.icon, &n.icon);
             prop_assert!(rect_close(m.rect, n.rect), "{:?} vs {:?}", m.rect, n.rect);
         }
         prop_assert_eq!(b.links.len(), s.links.len());
         for (a, l) in s.links.iter().zip(&b.links) {
             prop_assert_eq!((l.id, l.from, l.to), (a.id, a.from, a.to));
             prop_assert_eq!(&l.text, &a.text);
+            prop_assert_eq!((l.ends, l.font, l.label_at), (a.ends, a.font, a.label_at));
             prop_assert_eq!(
                 (l.dashed, l.start_arrow, l.arrow),
                 (a.dashed, a.start_arrow, a.arrow)
@@ -288,8 +291,171 @@ fn strip_layout(text: &str) -> String {
         .collect()
 }
 
+/// The statements of a sequence diagram, without its layout comments.
+fn sequence_statements(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("%%"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Statement order with the ones Mermaid treats as simultaneous sorted:
+/// activation changes right after each other may come in any order.
+fn sequence_shape(source: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut run: Vec<String> = vec![];
+    for l in sequence_statements(source) {
+        if l.starts_with("activate") || l.starts_with("deactivate") {
+            run.push(l);
+            continue;
+        }
+        run.sort();
+        out.append(&mut run);
+        // Labels are compared separately; keep the kind of statement and its ends.
+        let head = match l.split_once(':') {
+            Some((a, _)) if !l.starts_with("participant") && !l.starts_with("actor") => {
+                a.to_string()
+            }
+            _ => l.split_whitespace().take(2).collect::<Vec<_>>().join(" "),
+        };
+        out.push(head);
+    }
+    run.sort();
+    out.append(&mut run);
+    out
+}
+
+fn check_sequence_round_trip(source: &str) -> Result<(), TestCaseError> {
+    let fail = |e: String| TestCaseError::fail(format!("{e}\n{source}"));
+    let first = mermaid::decode(source).map_err(fail)?;
+    prop_assert_eq!(mermaid::flavor_of(&first), Flavor::Sequence);
+    let text = mermaid::encode(&first);
+    prop_assert!(text.starts_with("sequenceDiagram\n"));
+    // Move the drawing by hand without changing its reading order.
+    let mut moved = first.clone();
+    let columns: Vec<f32> = linkcraft::sequence::participants(&moved)
+        .iter()
+        .map(|n| n.rect.center().x)
+        .collect();
+    let shift = |x: f32, y: f32| eframe::egui::pos2(x + 33.3, y * 1.5 + 7.7);
+    prop_assert!(columns.windows(2).all(|w| w[0] < w[1]));
+    for n in &mut moved.nodes {
+        n.rect = Rect::from_min_max(
+            shift(n.rect.min.x, n.rect.min.y),
+            shift(n.rect.max.x, n.rect.max.y),
+        );
+    }
+    for l in &mut moved.links {
+        for p in &mut l.waypoints {
+            *p = shift(p.x, p.y);
+        }
+    }
+    let moved_text = mermaid::encode(&moved);
+    prop_assert_eq!(sequence_statements(&moved_text), sequence_statements(&text));
+    let back = mermaid::decode(&moved_text).map_err(fail)?;
+    prop_assert_eq!(
+        &mermaid::encode(&back),
+        &moved_text,
+        "encoding must be stable"
+    );
+    prop_assert_eq!(back.nodes.len(), moved.nodes.len());
+    prop_assert_eq!(back.links.len(), moved.links.len());
+    for (a, b) in moved.links.iter().zip(&back.links) {
+        prop_assert_eq!(&a.text, &b.text);
+        prop_assert_eq!(
+            (a.dashed, a.heads, a.start_arrow, a.arrow),
+            (b.dashed, b.heads, b.start_arrow, b.arrow)
+        );
+        prop_assert!(
+            pts_close(&a.waypoints, &b.waypoints),
+            "{:?} {:?}",
+            a.waypoints,
+            b.waypoints
+        );
+    }
+    // The text says the same as the source did.
+    prop_assert_eq!(sequence_shape(&text), sequence_shape(&canonical(source)));
+    // The .drawio form keeps all of it too.
+    let xml = drawio::encode(std::slice::from_ref(&moved));
+    let loaded = drawio::decode(&xml).map_err(TestCaseError::fail)?;
+    prop_assert!(!loaded.imported);
+    prop_assert_eq!(&mermaid::encode(&loaded.pages[0]), &moved_text);
+    Ok(())
+}
+
+/// Source text in the spelling `encode` uses: `over A,A` is `over A`, reversed
+/// `over` pairs are ordered, and open activations end at the end.
+fn canonical(source: &str) -> String {
+    let mut open: Vec<String> = vec![];
+    let mut out = String::new();
+    for l in sequence_statements(source) {
+        let l = if let Some(rest) = l.strip_prefix("Note over ") {
+            let (who, text) = rest.split_once(':').unwrap();
+            let (a, b) = who.split_once(',').unwrap();
+            let (a, b) = if a <= b { (a, b) } else { (b, a) };
+            if a == b {
+                format!("Note over {a}:{text}")
+            } else {
+                format!("Note over {a},{b}:{text}")
+            }
+        } else {
+            l
+        };
+        if let Some(p) = l.strip_prefix("activate ") {
+            open.push(p.to_string());
+        } else if let Some(p) = l.strip_prefix("deactivate ") {
+            let i = open.iter().rposition(|o| o == p).unwrap();
+            open.remove(i);
+        }
+        out.push_str(&l);
+        out.push('\n');
+    }
+    for p in open {
+        out.push_str(&format!("deactivate {p}\n"));
+    }
+    out
+}
+
 proptest! {
     #![proptest_config(config())]
+
+    #[test]
+    fn sequence_diagrams_round_trip(source in sequence_source()) {
+        check_sequence_round_trip(&source)?;
+    }
+
+    #[test]
+    fn sequence_edits_keep_columns_and_text_order(
+        source in sequence_source(),
+        extra in any::<usize>(),
+    ) {
+        let mut prior = mermaid::decode(&source).unwrap();
+        for n in &mut prior.nodes {
+            n.rect = n.rect.translate(eframe::egui::vec2(250., 90.));
+        }
+        for l in &mut prior.links {
+            for p in &mut l.waypoints {
+                *p += eframe::egui::vec2(250., 90.);
+            }
+        }
+        // Unchanged text keeps every position; an added message keeps the columns.
+        let text = strip_layout(&mermaid::encode(&prior));
+        let same = mermaid::decode_with_prior(&text, Some(&prior)).unwrap();
+        prop_assert_eq!(mermaid::encode(&same), mermaid::encode(&prior));
+        let mut lines: Vec<&str> = text.lines().collect();
+        let at = lines.iter().rposition(|l| l.trim().starts_with("participant") || l.trim().starts_with("actor")).unwrap() + 1;
+        let at = at + extra % (lines.len() - at + 1);
+        lines.insert(at, "P0->>NEW: added");
+        let edited = lines.join("\n");
+        let next = mermaid::decode_with_prior(&edited, Some(&prior)).unwrap();
+        prop_assert_eq!(next.links.len(), prior.links.len() + 1);
+        for n in prior.nodes.iter().filter(|n| n.kind.is_lifeline()) {
+            let m = next.nodes.iter().find(|m| m.key == n.key).unwrap();
+            prop_assert!(close(m.rect.center().x, n.rect.center().x), "{} moved", n.key);
+        }
+        prop_assert!(validate_sheet(&next).overlapping_pairs.is_empty());
+    }
 
     #[test]
     fn mermaid_encode_decode_round_trips(s in sheet()) {
@@ -340,6 +506,44 @@ proptest! {
         let mut b = b;
         b.name = "Trang 2 <&\"'>".into();
         check_drawio_round_trip(&[a, b])?;
+    }
+
+    #[test]
+    fn drawio_styling_round_trips(
+        s in sheet(),
+        looks in prop::collection::vec(look(), 1..12),
+        ends in prop::collection::vec([end(), end()], 1..12),
+        fonts in prop::collection::vec(link_font(), 1..6),
+        icons in prop::collection::vec(prop::option::of(any::<prop::sample::Index>()), 1..6),
+    ) {
+        let mut s = s;
+        let parents: Vec<_> = s.nodes.iter().filter_map(|n| n.parent).collect();
+        for ((n, look), icon) in s.nodes.iter_mut().zip(looks.iter().cycle()).zip(icons.iter().cycle()) {
+            n.look = *look;
+            if let Some(i) = icon.filter(|_| !parents.contains(&n.id)) {
+                i.get(cloud::services()).apply(n);
+            }
+        }
+        for (i, l) in s.links.iter_mut().enumerate() {
+            l.ends = ends[i % ends.len()];
+            l.font = fonts[i % fonts.len()];
+            if let End::Port { at, offset, .. } = l.ends[0] {
+                l.label_at = LabelAt {
+                    along: at.x * 2. - 1.,
+                    across: offset.x,
+                    offset,
+                };
+            }
+            if matches!(l.ends[0], End::Free(_)) {
+                l.from = 0;
+            }
+            if matches!(l.ends[1], End::Free(_)) {
+                l.to = 0;
+            }
+        }
+        check_drawio_round_trip(std::slice::from_ref(&s))?;
+        let svg = export::svg(&s).map_err(TestCaseError::fail)?;
+        prop_assert!(roxmltree::Document::parse(&svg).is_ok());
     }
 
     #[test]

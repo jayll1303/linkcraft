@@ -1,3 +1,5 @@
+pub mod cloud;
+pub mod connector;
 pub mod diff;
 pub mod drawio;
 pub mod export;
@@ -6,5 +8,6 @@ pub mod mcp;
 pub mod mermaid;
 pub mod model;
 pub mod sandbox;
+pub mod sequence;
 pub mod templates;
 pub mod vsdx;
