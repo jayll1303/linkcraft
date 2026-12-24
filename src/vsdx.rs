@@ -289,6 +289,7 @@ fn parse_page_element(root: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result
                 width: (cell_f32(s, "LineWeight").unwrap_or(0.02) * PT_PER_INCH).clamp(0.8, 8.),
                 label_below: false,
                 look: Look::default(),
+                icon: String::new(),
                 key: String::new(),
             });
         }

@@ -5,7 +5,7 @@ mod support;
 
 use eframe::egui::Rect;
 use linkcraft::{
-    drawio, export,
+    cloud, drawio, export,
     layout::{self, validate_sheet, Direction},
     mcp::{self, Json},
     mermaid::{self, Flavor},
@@ -239,6 +239,7 @@ fn check_drawio_round_trip(pages: &[Sheet]) -> Result<(), TestCaseError> {
             prop_assert_eq!(m.kind, n.kind);
             prop_assert_eq!(m.parent, n.parent);
             prop_assert_eq!(m.look, n.look);
+            prop_assert_eq!(&m.icon, &n.icon);
             prop_assert!(rect_close(m.rect, n.rect), "{:?} vs {:?}", m.rect, n.rect);
         }
         prop_assert_eq!(b.links.len(), s.links.len());
@@ -513,10 +514,15 @@ proptest! {
         looks in prop::collection::vec(look(), 1..12),
         ends in prop::collection::vec([end(), end()], 1..12),
         fonts in prop::collection::vec(link_font(), 1..6),
+        icons in prop::collection::vec(prop::option::of(any::<prop::sample::Index>()), 1..6),
     ) {
         let mut s = s;
-        for (n, look) in s.nodes.iter_mut().zip(looks.iter().cycle()) {
+        let parents: Vec<_> = s.nodes.iter().filter_map(|n| n.parent).collect();
+        for ((n, look), icon) in s.nodes.iter_mut().zip(looks.iter().cycle()).zip(icons.iter().cycle()) {
             n.look = *look;
+            if let Some(i) = icon.filter(|_| !parents.contains(&n.id)) {
+                i.get(cloud::services()).apply(n);
+            }
         }
         for (i, l) in s.links.iter_mut().enumerate() {
             l.ends = ends[i % ends.len()];

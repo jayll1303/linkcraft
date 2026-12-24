@@ -1,4 +1,4 @@
-use crate::{drawio::escape, model::*};
+use crate::{cloud, drawio::escape, model::*};
 use eframe::egui::{pos2, Pos2, Rect};
 use resvg::{tiny_skia, usvg};
 use std::{collections::HashMap, fmt::Write, path::PathBuf};
@@ -383,6 +383,9 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
         if let Some(cl) = class_layout(n) {
             draw_class(s, n, &cl);
             return;
+        }
+        if let Some((letters, c, size)) = cloud::badge(n).filter(|_| ghost.is_none()) {
+            text(s, n.rect.center(), &[letters], size, true, c);
         }
         node_label(s, n, ink);
         if let Some(&(tag, c)) = decor.node_marks.get(&n.id).filter(|_| ghost.is_none()) {

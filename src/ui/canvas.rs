@@ -1022,6 +1022,7 @@ impl Editor {
                 }
             } else if n.kind != Kind::Text {
                 draw_node_shape(&painter, n, to_screen, node_stroke);
+                draw_badge(&painter, n, rect.center(), z);
             }
             if let (Some(cl), true) = (&class, edit_id != Some(n.id)) {
                 painter.text(
@@ -1301,20 +1302,25 @@ impl Editor {
             }
             if let Gesture::Drop(k) = self.gesture {
                 let rect = Rect::from_center_size(m, k.size() * z);
-                draw_shape(
-                    &painter,
-                    k,
-                    rect,
-                    rgb(COLORS[self.color].0),
-                    Stroke::new(1.5_f32, rgb(ACC)),
-                );
-                painter.text(
-                    m,
-                    Align2::CENTER_CENTER,
-                    k.name(),
-                    font(15. * z, false),
-                    rgb(INK),
-                );
+                match k {
+                    Stencil::Shape(kind) => {
+                        draw_shape(
+                            &painter,
+                            kind,
+                            rect,
+                            rgb(COLORS[self.color].0),
+                            Stroke::new(1.5_f32, rgb(ACC)),
+                        );
+                        painter.text(
+                            m,
+                            Align2::CENTER_CENTER,
+                            k.name(),
+                            font(15. * z, false),
+                            rgb(INK),
+                        );
+                    }
+                    Stencil::Service(s) => draw_service(&painter, s, rect),
+                }
                 ctx.set_cursor_icon(CursorIcon::Grabbing);
             }
         }

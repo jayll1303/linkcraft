@@ -30,6 +30,7 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 - **Native Desktop + Browser (WebAssembly)**: Compiles to `wasm32-unknown-unknown` via Trunk (~4.8 MB) with full client-side `.drawio`/`.vsdx`/`.vdx`/`.mmd` file opening and `.drawio`/Mermaid/SVG/PNG/PDF downloads—no backend server required.
 - **Multi-Page & Clipboard Interop**: Multi-page `.drawio` documents, cross-page copy/paste preserving container hierarchy, `.drawio` XML system clipboard interop, plus `Copy SVG`, `Copy PNG`, and `Copy Mermaid`.
 - **Native `.drawio` + Visio `.vsdx` & Legacy `.vdx` Import**: Opens plain and compressed `.drawio` files (including nested groups, relative container children, and waypoints) as well as Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) drawings; saves clean `.drawio` XML.
+- **Cloud Services**: Search 1,184 AWS, Azure and Google Cloud services in the Shapes pane, or name one in the MCP `icon` field. LinkCraft draws a tile with the service's initials; draw.io shows the official icon for the same file. The vendors' icons are not bundled because their terms do not allow it ([details](docs/icon-licences.md)).
 - **Real-World draw.io Files**: Files made in draw.io keep their look: text alignment, spacing and label position, swim lanes, fixed connector ends and connectors attached to nothing, elbow and right-angled routes, hidden fills and borders, opacity, corner radius, turned shapes, tables and labels filled from shape data. Checked against draw.io's own pictures of the files in `tests/drawio-files/`.
 - **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, PDF 1.4, or Mermaid (`.mmd`) with automatic embedded font fallback for headless environments.
 - **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 13 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`, `diff_diagrams`) plus `linkcraft inspect`, `linkcraft export`, `linkcraft layout`, and `linkcraft diff`.
@@ -162,6 +163,7 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/model.rs` | Shapes, connectors, containers/groups, geometry, obstacle-aware routing |
 | `src/drawio.rs` | `.drawio` XML encoding and decoding (plain, compressed, containers, waypoints) |
 | `src/drawio/html.rs` | Text, size and colour of draw.io's rich labels |
+| `src/cloud.rs` | AWS, Azure and Google Cloud services: search, draw.io ids and tiles |
 | `src/connector.rs` | Paths of connectors with fixed or free ends, and draw.io's connector corners |
 | `src/vsdx.rs` | Zero-dependency Microsoft Visio `.vsdx` (2013+) and legacy `.vdx` (2003–2010 XML) importer |
 | `src/layout.rs` | Deterministic hierarchical Auto-Layout (`TopDown`/`LeftRight`) and diagram validator |

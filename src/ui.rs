@@ -1,6 +1,6 @@
 use eframe::egui::{self as eg, *};
 use linkcraft::{
-    drawio, export, layout, mermaid,
+    cloud, drawio, export, layout, mermaid,
     model::{Id as Item, Link, *},
     sequence,
     templates::TemplateKind,
@@ -33,6 +33,37 @@ enum ExportFormat {
     Pdf,
     Mermaid,
 }
+/// Something the Shapes window can put on the page.
+#[derive(Clone, Copy)]
+enum Stencil {
+    Shape(Kind),
+    Service(&'static cloud::Service),
+}
+impl From<Kind> for Stencil {
+    fn from(k: Kind) -> Self {
+        Self::Shape(k)
+    }
+}
+impl Stencil {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Shape(k) => k.name(),
+            Self::Service(s) => s.name,
+        }
+    }
+    fn size(self) -> Vec2 {
+        match self {
+            Self::Shape(k) => k.size(),
+            Self::Service(_) => cloud::SIZE,
+        }
+    }
+    fn node(self, id: Item, center: Pos2, color: usize) -> Node {
+        match self {
+            Self::Shape(k) => Node::new(id, k, center, color),
+            Self::Service(s) => s.node(id, center),
+        }
+    }
+}
 #[derive(Clone)]
 enum Gesture {
     Idle,
@@ -41,7 +72,7 @@ enum Gesture {
     Size(Item, Rect, usize),
     Wire(Item),
     Box(Pos2, Vec<Item>),
-    Drop(Kind),
+    Drop(Stencil),
     Waypoint(Item, usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -347,7 +378,8 @@ impl Editor {
             self.commit();
         }
     }
-    fn insert_near_center(&mut self, k: Kind) {
+    fn insert_near_center(&mut self, item: impl Into<Stencil>) {
+        let k = item.into();
         let center = if self.last_view.is_finite() {
             self.world(self.last_view.center())
         } else {
@@ -381,7 +413,8 @@ impl Editor {
         }
         self.insert(k, chosen);
     }
-    fn insert(&mut self, k: Kind, mut center: Pos2) {
+    fn insert(&mut self, item: impl Into<Stencil>, mut center: Pos2) {
+        let item = item.into();
         if self.sheet().nodes.len() + self.sheet().links.len() >= 3000 {
             return;
         }
@@ -391,12 +424,12 @@ impl Editor {
             center = snap_pos(center)
         }
         let id = self.sheet().next();
-        let n = Node::new(id, k, center, self.color);
+        let n = item.node(id, center, self.color);
         self.sheet_mut().nodes.push(n);
         self.selected = vec![id];
         self.commit();
         self.change_tool(Tool::Select);
-        if k == Kind::Text {
+        if matches!(item, Stencil::Shape(Kind::Text)) {
             self.edit_label(id)
         }
     }

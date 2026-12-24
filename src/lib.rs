@@ -1,3 +1,4 @@
+pub mod cloud;
 pub mod connector;
 pub mod diff;
 pub mod drawio;
