@@ -105,22 +105,6 @@ pub fn app_icon() -> IconData {
     }
 }
 
-#[cfg(test)]
-mod icon_tests {
-    use super::app_icon;
-
-    #[test]
-    fn embedded_app_icon_decodes_512x512_rgba() {
-        let icon = app_icon();
-        assert_eq!(icon.width, 512);
-        assert_eq!(icon.height, 512);
-        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
-        // Rounded-square corners are transparent, center pixel is opaque.
-        assert_eq!(icon.rgba[3], 0);
-        let center = (256 * 512 + 256) * 4;
-        assert!(icon.rgba[center + 3] >= 250);
-    }
-}
 pub fn draw_shape(p: &Painter, k: Kind, r: Rect, fill: Color32, stroke: Stroke) {
     draw_shape_in(p, k, r, |at| at, fill, stroke);
 }
@@ -645,4 +629,21 @@ pub fn palette(ui: &mut Ui, current: u32, outline: bool) -> Option<usize> {
         }
     });
     answer
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::app_icon;
+
+    #[test]
+    fn embedded_app_icon_decodes_512x512_rgba() {
+        let icon = app_icon();
+        assert_eq!(icon.width, 512);
+        assert_eq!(icon.height, 512);
+        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+        // Rounded-square corners are transparent, center pixel is opaque.
+        assert_eq!(icon.rgba[3], 0);
+        let center = (256 * 512 + 256) * 4;
+        assert!(icon.rgba[center + 3] >= 250);
+    }
 }
