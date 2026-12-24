@@ -31,6 +31,8 @@ pub(super) struct View {
     pub ids: HashMap<String, Id>,
     /// Nodes and links as an encode/decode trip would give them back.
     pub canon: Option<Sheet>,
+    /// Entity names that need quotes, by label.
+    pub quoted: HashMap<String, String>,
 }
 
 impl View {
@@ -50,7 +52,18 @@ impl View {
         }
         let ids = labels.iter().map(|(id, l)| (l.clone(), *id)).collect();
         let canon = canonical(&parsed.sheet, parsed.flavor);
+        let mut quoted = HashMap::new();
+        if parsed.flavor == Flavor::Er {
+            for m in parsed.map.stmts.iter().flat_map(Stmt::mentions) {
+                let name = &text[m.key.clone()];
+                let label = labels.get(&m.node).filter(|_| name.starts_with('"'));
+                if let Some(label) = label.filter(|l| *l != name) {
+                    quoted.entry(label.clone()).or_insert(name.to_string());
+                }
+            }
+        }
         Self {
+            quoted,
             text: text.to_string(),
             labels,
             ids,
@@ -138,6 +151,10 @@ pub(super) struct Want {
     /// Nodes still on the canvas that the diagram type cannot write (a namespace
     /// inside another); their text is left as it is.
     pub kept: HashSet<String>,
+    /// Entity names as the text writes them, where that is not the key.
+    pub quoted: HashMap<String, String>,
+    /// Entities whose new colours Mermaid has no line for.
+    pub unstyled: Vec<String>,
     /// Namespaces to rename, old key to new.
     pub renamed: HashMap<String, String>,
     /// The last reading: most stages leave the text as it is.
@@ -223,6 +240,7 @@ impl Want {
             }
         }
 
+        let mut unstyled = Vec::new();
         let has_kids: HashSet<Id> = canon.nodes.iter().filter_map(|n| n.parent).collect();
         let mut nodes = Vec::new();
         for n in &canon.nodes {
@@ -244,7 +262,7 @@ impl Want {
                 String::new()
             };
             let props = style::node_props(real);
-            let style = match was {
+            let mut style: Props = match was {
                 Some(o) if o.icon == real.icon => style::changed(style::node_props(o), props),
                 // The editor's default look needs no style line, nor that of a service.
                 _ => {
@@ -266,6 +284,12 @@ impl Want {
                         .collect()
                 }
             };
+            // `style` takes no quotes.
+            let name = base.quoted.get(&node.key).map(|q| er::unquoted(q));
+            if let Some(name) = name.filter(|name| *name != node.key && !style.is_empty()) {
+                unstyled.push(name.to_string());
+                style.clear();
+            }
             nodes.push(WantNode {
                 key: node.key.clone(),
                 parent: n.parent.map(|p| key_of[&p].clone()),
@@ -346,6 +370,8 @@ impl Want {
             pairs,
             links,
             kept,
+            quoted: base.quoted.clone(),
+            unstyled,
             renamed,
             last: RefCell::new(base.clone()),
         })
@@ -364,12 +390,14 @@ impl Want {
     }
 
     /// The wanted link behind each link of `view`, by link id: links of one pair
-    /// of nodes are told apart by their order.
-    pub fn assign(&self, view: &View) -> HashMap<Id, usize> {
+    /// of nodes are told apart by their order. Links in `cut` were taken out of the
+    /// text.
+    pub fn assign(&self, view: &View, cut: &HashSet<Id>) -> HashMap<Id, usize> {
         let mut out = HashMap::new();
         for (pair, texts) in links_by_pair(view) {
             if let Some(wanted) = self.pairs.get(&pair) {
-                out.extend(texts.iter().copied().zip(wanted.iter().copied()));
+                let there = |i: &usize| !self.links[*i].base.is_some_and(|b| cut.contains(&b));
+                out.extend(texts.into_iter().zip(wanted.iter().copied().filter(there)));
             }
         }
         out
@@ -403,11 +431,16 @@ impl Want {
         out
     }
 
+    /// A name as it stands in statements.
+    pub fn written<'a>(&'a self, key: &'a str) -> &'a str {
+        self.quoted.get(key).map_or(key, String::as_str)
+    }
+
     /// Declaration of a node, one string per line.
     pub fn declare(&self, n: &WantNode) -> Vec<String> {
         match self.flavor {
             Flavor::Flowchart => vec![format_node(&n.key, &n.node)],
-            Flavor::Er => er::entity_lines(&n.node, &n.key),
+            Flavor::Er => er::entity_lines(&n.node, self.written(&n.key)),
             Flavor::Class => class::class_lines(&n.node, &n.key),
             Flavor::Sequence => vec![],
         }
@@ -435,7 +468,7 @@ impl Want {
     pub fn link_text(&self, l: &WantLink) -> String {
         match self.flavor {
             Flavor::Flowchart => format_link(&l.link, &l.from, &l.to),
-            Flavor::Er => er::format_link(&l.link, &l.from, &l.to),
+            Flavor::Er => er::format_link(&l.link, self.written(&l.from), self.written(&l.to)),
             Flavor::Class => class::format_link(&l.link, &l.from, &l.to),
             Flavor::Sequence => String::new(),
         }

@@ -33,11 +33,13 @@ const RESERVED: &[&str] = &[
 ];
 
 pub(super) fn is_valid_key(k: &str) -> bool {
-    let mut chars = k.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let edge = |c: char| c == '-' || c == '.';
+    valid_name(k)
+        && !k.starts_with(|c: char| c.is_ascii_digit() || edge(c))
+        && !k.ends_with(edge)
+        // Either would read as a relation line.
+        && !k.contains("--")
+        && !k.contains("..")
         && !RESERVED.contains(&k.to_ascii_lowercase().as_str())
 }
 

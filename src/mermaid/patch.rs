@@ -14,6 +14,7 @@
 mod edit;
 mod layout_lines;
 mod lines;
+mod loss;
 mod sequence;
 mod want;
 
@@ -51,6 +52,9 @@ pub enum Scope {
     /// The diagram body was written anew. Comments and statements LinkCraft does
     /// not draw are kept, but may have moved.
     Rewritten,
+    /// Writing the change would lose something the canvas does not show, so the
+    /// text is still the old one; see [`Patched::lost`].
+    Kept,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +64,54 @@ pub struct Patched {
     /// Canvas id of every written shape and connector, with the id it gets when
     /// the text is read again. What the diagram type cannot write is missing.
     pub ids: HashMap<Id, Id>,
+    /// What the text would have lost; only for [`Scope::Kept`].
+    pub lost: Vec<String>,
+    /// Entities with new colours the text cannot take: Mermaid has no `style` line
+    /// for a name that needs quotes.
+    pub unstyled: Vec<String>,
 }
+
+impl Patched {
+    fn new(text: String, scope: Scope, ids: HashMap<Id, Id>) -> Self {
+        Self {
+            text,
+            scope,
+            ids,
+            lost: vec![],
+            unstyled: vec![],
+        }
+    }
+
+    /// Why the text does not say what the canvas shows, for the user.
+    pub fn problem(&self) -> Option<String> {
+        let list = |items: &[String]| {
+            let more = items.len().saturating_sub(4);
+            let shown = items[..items.len() - more].join(", ");
+            match more {
+                0 => shown,
+                n => format!("{shown} and {n} more"),
+            }
+        };
+        let mut out = Vec::new();
+        if self.scope == Scope::Kept {
+            out.push(format!(
+                "This change does not fit into the Mermaid text without losing {}. \
+                 The text was left as it was",
+                list(&self.lost)
+            ));
+        }
+        if !self.unstyled.is_empty() {
+            out.push(format!(
+                "Mermaid cannot set the colours or font of {}, because the name needs quotes",
+                list(&self.unstyled)
+            ));
+        }
+        (!out.is_empty()).then(|| out.join(". "))
+    }
+}
+
+/// Written first by some editors, and kept.
+const BOM: char = '\u{feff}';
 
 impl Source {
     /// `sheet` must come from decoding `text`; its positions may differ.
@@ -120,26 +171,28 @@ impl Source {
     /// Like [`Source::patch`], but nobody chose a place for the new shapes in
     /// `unplaced`, so none is written.
     pub fn patch_unplaced(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
-        if sheet.nodes == self.sheet.nodes && sheet.links == self.sheet.links {
-            let view = View::of(&self.text);
-            let ids = match view.parsed.flavor {
-                Flavor::Sequence => self.steps.as_ref().clone(),
-                _ => view.ids_of(sheet, &self.keys),
+        if let Some(text) = self.text.strip_prefix(BOM) {
+            let bare = Self {
+                text: text.into(),
+                ..self.clone()
             };
-            return Patched {
-                text: self.text.to_string(),
-                scope: Scope::Unchanged,
-                ids,
-            };
+            let mut out = bare.patch_unplaced(sheet, unplaced);
+            out.text.insert(0, BOM);
+            return out;
         }
         let base = Rc::new(View::of(&self.text));
+        if sheet.nodes == self.sheet.nodes && sheet.links == self.sheet.links {
+            let ids = self.old_ids(&base, sheet);
+            return Patched::new(self.text.to_string(), Scope::Unchanged, ids);
+        }
         if base.parsed.flavor == Flavor::Sequence {
             return sequence::patch(&base, &self.sheet, &self.steps, sheet, unplaced)
-                .unwrap_or_else(|| self.fresh(&base, sheet));
+                .unwrap_or_else(|| self.guard(&base, sheet, self.fresh(&base, sheet)));
         }
         let Some(want) = Want::new(&base, &self.sheet, &self.keys, sheet, unplaced) else {
-            return self.fresh(&base, sheet);
+            return self.guard(&base, sheet, self.fresh(&base, sheet));
         };
+        let unstyled = want.unstyled.clone();
         if let Some(text) = edit::minimal(&base, &want) {
             let text = layout_lines::update(text, &base, &want);
             if let Some(ids) = want.matches(&text) {
@@ -148,11 +201,51 @@ impl Source {
                 } else {
                     Scope::Minimal
                 };
-                return Patched { text, scope, ids };
+                return Patched {
+                    unstyled,
+                    ..Patched::new(text, scope, ids)
+                };
             }
         }
-        self.rewrite(&base, &want)
-            .unwrap_or_else(|| self.fresh(&base, sheet))
+        let wide = self.rewrite(&base, &want);
+        Patched {
+            unstyled,
+            ..self.guard(
+                &base,
+                sheet,
+                wide.unwrap_or_else(|| self.fresh(&base, sheet)),
+            )
+        }
+    }
+
+    /// The id in the remembered text of every part of `sheet` that is in it.
+    fn old_ids(&self, base: &View, sheet: &Sheet) -> HashMap<Id, Id> {
+        match base.parsed.flavor {
+            Flavor::Sequence => {
+                let nodes = sheet.nodes.iter().map(|n| n.id);
+                (nodes.chain(sheet.links.iter().map(|l| l.id)))
+                    .filter_map(|id| Some((id, *self.steps.get(&id)?)))
+                    .collect()
+            }
+            _ => base.ids_of(sheet, &self.keys),
+        }
+    }
+
+    /// Take the wider rewrite `new` only if nothing disappears with it.
+    fn guard(&self, base: &View, sheet: &Sheet, new: Patched) -> Patched {
+        // Without any life line there is no sequence left to lose something from.
+        if base.parsed.flavor == Flavor::Sequence && sequence::is_other(sheet) {
+            return new;
+        }
+        let ids = self.old_ids(base, sheet);
+        let lost = loss::between(base, &ids, &self.sheet, &new, sheet);
+        if lost.is_empty() {
+            return new;
+        }
+        Patched {
+            lost,
+            ..Patched::new(self.text.to_string(), Scope::Kept, ids)
+        }
     }
 
     /// Write the body again, keeping everything that is not a node or a link.
@@ -196,14 +289,10 @@ impl Source {
             }
         }
         text.insert(at, body);
-        let text = edit::finish(text.join(), want)?;
+        let text = edit::finish(text.join(), base, want)?;
         let text = layout_lines::update(text, base, want);
         let ids = want.matches(&text)?;
-        Some(Patched {
-            text,
-            scope: Scope::Rewritten,
-            ids,
-        })
+        Some(Patched::new(text, Scope::Rewritten, ids))
     }
 
     /// Last resort: a new text between the front matter and comments of the old
@@ -263,11 +352,7 @@ fn write(mut text: String, sheet: &Sheet, flavor: Flavor) -> Patched {
         Flavor::Sequence => sequence::ids_in(&text, sheet).unwrap_or_default(),
         _ => View::of(&text).ids_of(sheet, &keys),
     };
-    Patched {
-        text,
-        scope: Scope::Rewritten,
-        ids,
-    }
+    Patched::new(text, Scope::Rewritten, ids)
 }
 
 #[cfg(test)]
@@ -336,5 +421,100 @@ flowchart LR
                 assert_eq!(new.ids.len(), sheet.nodes.len() + sheet.links.len());
             }
         }
+    }
+    /// What `rewrite` and `fresh` would lose, whatever edit leads to them.
+    fn lost(text: &str, edit: impl FnOnce(&mut Sheet)) -> Vec<String> {
+        let mut sheet = decode(text).unwrap();
+        let source = Source::new(text, &sheet);
+        edit(&mut sheet);
+        let base = Rc::new(View::of(text));
+        let want = Want::new(&base, &source.sheet, &source.keys, &sheet, &HashSet::new()).unwrap();
+        let new = source.rewrite(&base, &want).unwrap();
+        let out = source.guard(&base, &sheet, new);
+        if out.lost.is_empty() {
+            assert_eq!(out.scope, Scope::Rewritten);
+        } else {
+            assert_eq!((out.scope, out.text.as_str()), (Scope::Kept, text));
+        }
+        let fresh = source.guard(&base, &sheet, source.fresh(&base, &sheet));
+        assert!(out.lost.is_empty() || fresh.scope == Scope::Kept);
+        out.lost
+    }
+
+    #[test]
+    fn what_a_wider_rewrite_would_lose_is_listed() {
+        let text = "flowchart LR
+    A:::hot ==> B>flag]
+    A --> A
+    A ~~~ B
+    A e1@--> C
+    B x--x C
+    C -- text --> A
+    classDef hot fill:#f00
+    subgraph S
+        direction TB
+        style C rx:5,fill:#fff
+        D
+    end
+    click A \"https://x.vn\"
+    linkStyle 0 stroke:#f00
+";
+        let all = lost(text, |s| s.nodes[2].text = "New".into());
+        assert_eq!(
+            all,
+            [
+                ":::hot on A",
+                "the shape B>]",
+                "e1@ on A",
+                "the link A ==> B",
+                "the link A --> A",
+                "the link A ~~~ B",
+                "the link B x--x C",
+                "the line \"style C rx:5,fill:#fff\"",
+                "the line \"linkStyle 0 stroke:#f00\"",
+                "the line \"direction TB\"",
+            ]
+        );
+        // Whatever hangs on a deleted shape goes with it.
+        let without_a = lost(text, |s| s.remove(&[s.nodes[0].id]));
+        assert_eq!(
+            without_a,
+            [
+                "the shape B>]",
+                "the link B x--x C",
+                "the line \"style C rx:5,fill:#fff\"",
+                "the line \"direction TB\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wider_rewrite_that_loses_nothing_is_taken() {
+        let text = "%% why
+flowchart LR
+    Đơn[Đặt hàng] -->|ok| api-gw{Kho?}
+    api-gw -. no .-> Đơn
+    accTitle: words
+    classDef hot fill:#f00
+    class Đơn hot
+    click api-gw \"https://x.vn\"
+";
+        assert!(lost(text, |s| s.nodes[0].text = "New".into()).is_empty());
+        let text = "erDiagram
+    CUSTOMER 1 to 1+ \"LINE ITEM\" : places
+    \"LINE ITEM\" {
+        int id
+    }
+    style CUSTOMER rx:5
+";
+        assert!(lost(text, |s| s.links[0].text = "New".into()).is_empty());
+        let text = "classDiagram
+    Animal \"1\" <|-- \"*\" Duck : is
+    class Duck {
+        +swim()
+    }
+    note for Duck \"can fly\"
+";
+        assert!(lost(text, |s| s.links[0].text = "New".into()).is_empty());
     }
 }

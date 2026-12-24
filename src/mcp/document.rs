@@ -18,6 +18,8 @@ pub(super) struct Document {
     /// Shapes added without a position. A Mermaid file leaves them to the layout.
     pub unplaced: HashSet<Id>,
     source: Option<Source>,
+    /// What a draw.io file has that is not on its pages.
+    unread: Vec<Vec<drawio::Unread>>,
 }
 
 /// What a save did to shape and connector ids.
@@ -49,6 +51,7 @@ impl Document {
             pages: vec![sheet],
             unplaced: HashSet::new(),
             source: None,
+            unread: vec![],
         }
     }
 
@@ -62,20 +65,21 @@ impl Document {
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
-        let pages = match extension(path).as_str() {
-            "vsdx" => vsdx::load(path)?.pages,
-            "vdx" => vsdx::load_vdx(path)?.pages,
+        let doc = match extension(path).as_str() {
+            "vsdx" => vsdx::load(path)?,
+            "vdx" => vsdx::load_vdx(path)?,
             "mmd" | "mermaid" => {
                 let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let sheet = mermaid::decode(&text)?;
                 return Self::from_mermaid(&text, sheet);
             }
-            _ => drawio::load(path)?.pages,
+            _ => drawio::load(path)?,
         };
         Ok(Self {
-            pages,
+            pages: doc.pages,
             unplaced: HashSet::new(),
             source: None,
+            unread: doc.unread,
         })
     }
 
@@ -101,14 +105,29 @@ impl Document {
         }
     }
 
+    /// Write every page, with what the file it came from hides.
+    pub fn write_drawio(&self, path: &Path) -> Result<(), String> {
+        let xml = drawio::encode_with(&self.pages, &self.unread);
+        // A page with nothing but hidden shapes could not be opened any more.
+        drawio::decode(&xml).map_err(|e| {
+            format!("{e} The change was not saved, because the file could not be opened again")
+        })?;
+        drawio::write(path, xml.as_bytes())
+    }
+
     /// Write the diagram. A Mermaid file holds one page, `page`.
     pub fn save(&self, path: &Path, page: usize) -> Result<Saved, String> {
         if !is_mermaid(path) {
-            drawio::write(path, drawio::encode(&self.pages).as_bytes())?;
+            self.write_drawio(path)?;
             return Ok(Saved(None));
         }
         let sheet = &self.pages[page];
         let new = self.to_mermaid(sheet);
+        if let Some(problem) = new.problem() {
+            return Err(format!(
+                "{problem}. The file was not changed; edit its text, or export it to .drawio first"
+            ));
+        }
         let read = mermaid::decode(&new.text).unwrap_or_else(|_| Sheet::blank(&sheet.name));
         let id = |id: Id| new.ids.get(&id).copied();
         // Position decides what belongs together in a sequence diagram.

@@ -8,7 +8,7 @@ use eframe::egui::{pos2, vec2};
 use line_diff::line_diff;
 use linkcraft::{
     cloud,
-    mermaid::{self, Scope, Source},
+    mermaid::{self, source_map::StmtKind, Scope, Source},
     model::{Head, Id, Kind, Link, Node, Sheet},
 };
 use proptest::prelude::*;
@@ -643,6 +643,23 @@ fn er_edits() {
     );
 }
 
+/// Names that need quotes, and names that only look like others.
+const QUOTED: &str = r#"erDiagram
+    %% people
+    CUSTOMER ||--o{ "LINE ITEM" : places
+    "LINE ITEM" {
+        int id PK
+    }
+    "Khách hàng" }|..|{ CUSTOMER : "là"
+    "Khích hàng" ||--|| "Khách hàng" : has
+    "Đơn" ||--o| "a--b [c]" : x
+    "Khách hàng" {
+        string tên
+    }
+    CUSTOMER ||--|| CUSTOMER : self
+    style CUSTOMER rx:5
+"#;
+
 const CLASS: &str = r#"classDiagram
     direction LR
     Animal <|-- Duck : is a
@@ -755,6 +772,10 @@ fn a_fresh_text_can_be_patched_too() {
 
 const COUNT: usize = 9;
 
+const NAMES: [&str; COUNT] = [
+    "n0", "api-gw", "n2", "Đơn", "n4", "客户", "v1.2", "n7", "Kho-1.b",
+];
+
 #[derive(Clone, Debug)]
 enum Line {
     Decl(usize, usize),
@@ -763,6 +784,8 @@ enum Line {
     Fan(usize, usize, usize),
     Group(Vec<Line>),
     Fixed(usize),
+    /// A line about one or two nodes that the canvas does not show.
+    About(usize, usize, usize),
 }
 
 const FIXED: [&str; 8] = [
@@ -776,15 +799,25 @@ const FIXED: [&str; 8] = [
     "???",
 ];
 
+const ABOUT: [&str; 5] = [
+    "class A hot",
+    "class A,B cold",
+    "click A href \"https://x.vn\"",
+    "style A rx:5,stroke-dasharray:3",
+    "class A hot;",
+];
+
 fn line(depth: u32) -> BoxedStrategy<Line> {
     let n = 0..COUNT;
     let flat = prop_oneof![
         3 => (n.clone(), 0..8usize).prop_map(|(a, s)| Line::Decl(a, s)),
-        4 => (prop::collection::vec(n.clone(), 2..5), 0..9usize, 0..8usize)
+        4 => (prop::collection::vec(n.clone(), 2..5), 0..OPS.len(), 0..8usize)
             .prop_map(|(v, op, s)| Line::Edge(v, op, s)),
         1 => (n.clone(), n.clone(), n.clone()).prop_map(|(a, b, c)| Line::Multi(a, b, c)),
-        1 => (n.clone(), n.clone(), n).prop_map(|(a, b, c)| Line::Fan(a, b, c)),
+        1 => (n.clone(), n.clone(), n.clone()).prop_map(|(a, b, c)| Line::Fan(a, b, c)),
+        1 => (n, 0..OPS.len()).prop_map(|(a, op)| Line::Edge(vec![a, a], op, 6)),
         3 => (0..FIXED.len()).prop_map(Line::Fixed),
+        2 => (0..ABOUT.len(), 0..COUNT, 0..COUNT).prop_map(|(k, a, b)| Line::About(k, a, b)),
     ];
     if depth == 0 {
         return flat.boxed();
@@ -795,6 +828,20 @@ fn line(depth: u32) -> BoxedStrategy<Line> {
     ]
     .boxed()
 }
+
+const OPS: [&str; 11] = [
+    "-->",
+    "---",
+    "-.->",
+    "==>",
+    "-->|yes|",
+    "-->|\"no; way\"|",
+    "-- text -->",
+    "----->",
+    "<-->",
+    "~~~",
+    "== thick ==>",
+];
 
 fn write(lines: &[Line], indent: &str, groups: &mut usize, out: &mut Vec<String>) {
     const SHAPES: [(&str, &str); 8] = [
@@ -807,20 +854,9 @@ fn write(lines: &[Line], indent: &str, groups: &mut usize, out: &mut Vec<String>
         ("", ""),
         ("", ":::cold"),
     ];
-    const OPS: [&str; 9] = [
-        "-->",
-        "---",
-        "-.->",
-        "==>",
-        "-->|yes|",
-        "-->|\"no; way\"|",
-        "-- text -->",
-        "----->",
-        "<-->",
-    ];
     let shaped = |n: usize, s: usize| match SHAPES[s] {
-        ("", tail) => format!("n{n}{tail}"),
-        (open, close) => format!("n{n}{open}{n}{close}"),
+        ("", tail) => format!("{}{tail}", NAMES[n]),
+        (open, close) => format!("{}{open}{n}{close}", NAMES[n]),
     };
     for l in lines {
         let text = match l {
@@ -836,8 +872,17 @@ fn write(lines: &[Line], indent: &str, groups: &mut usize, out: &mut Vec<String>
                 }
                 t
             }
-            Line::Multi(a, b, c) => format!("n{a} --> n{b}; n{b} -.-> n{c};  %% two"),
-            Line::Fan(a, b, c) => format!("n{a} & n{b} --> n{c}"),
+            Line::Multi(a, b, c) => {
+                let [a, b, c] = [a, b, c].map(|i| NAMES[*i]);
+                format!("{a} --> {b}; {b} -.-> {c};  %% two")
+            }
+            Line::Fan(a, b, c) => {
+                let [a, b, c] = [a, b, c].map(|i| NAMES[*i]);
+                format!("{a} & {b} ==> {c}")
+            }
+            Line::About(k, a, b) => (ABOUT[*k].split_inclusive([' ', ',']))
+                .map(|w| w.replace('A', NAMES[*a]).replace('B', NAMES[*b]))
+                .collect(),
             Line::Fixed(i) => FIXED[*i].to_string(),
             Line::Group(inner) => {
                 let k = *groups;
@@ -1097,8 +1142,53 @@ fn shown(s: &Sheet, name: &dyn Fn(&Node) -> String) -> (HashMap<String, Shown>, 
 }
 
 fn has_word(line: &str, word: &str) -> bool {
-    line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+    line.split(|c: char| !c.is_alphanumeric() && !"_-.".contains(c))
         .any(|w| w == word)
+}
+
+/// What a text says about nodes that are still on the canvas, counted: links the
+/// canvas does not show, `:::css`, and `class`, `click` and `style` lines. `same`
+/// tells which of the links that are shown were not edited.
+fn sayings(
+    text: &str,
+    alive: &dyn Fn(&str) -> bool,
+    same: &dyn Fn(Id) -> bool,
+) -> HashMap<String, usize> {
+    let (sheet, map) = mermaid::locate(text).unwrap();
+    let key = |id: Id| sheet.node(id).unwrap().key.clone();
+    let mut out: HashMap<String, usize> = HashMap::new();
+    let mut css: HashSet<String> = HashSet::new();
+    let mut say = |s: String| *out.entry(s).or_default() += 1;
+    for stmt in &map.stmts {
+        for m in stmt.mentions().filter(|m| alive(&key(m.node))) {
+            if let Some((_, class)) = text[m.range.clone()].split_once(":::") {
+                css.insert(format!("{}:::{class}", key(m.node)));
+            }
+        }
+        for hop in stmt.hops() {
+            for l in &hop.links {
+                let (a, b) = (key(l.from), key(l.to));
+                if alive(&a) && alive(&b) && l.id.is_none_or(same) {
+                    say(format!("{a} {} {b}", text[hop.op.clone()].trim()));
+                }
+            }
+        }
+        if let StmtKind::Refs(names) = &stmt.kind {
+            let word = text[stmt.range.clone()].split_whitespace().next().unwrap();
+            let rest = text[names[names.len() - 1].end..stmt.range.end].trim();
+            for name in names.iter().map(|n| &text[n.clone()]).filter(|n| alive(n)) {
+                if word != "style" {
+                    say(format!("{word} {name} {rest}"));
+                    continue;
+                }
+                for p in rest.split(',').filter(|p| !p.starts_with("fill")) {
+                    say(format!("{word} {name} {p}"));
+                }
+            }
+        }
+    }
+    css.into_iter().for_each(say);
+    out
 }
 
 fn config() -> ProptestConfig {
@@ -1127,7 +1217,7 @@ proptest! {
         let mut out = vec!["flowchart TD".to_string()];
         let mut groups = 0;
         write(&lines, "  ", &mut groups, &mut out);
-        out.push(format!("  style n{styled} fill:#abc,rx:3"));
+        out.push(format!("  style {} fill:#abc,rx:3", NAMES[styled]));
         let mut src = out.join("\n");
         prop_assume!(mermaid::decode(&src).is_ok());
         if with_layout {
@@ -1149,7 +1239,8 @@ proptest! {
             touched.extend(apply(&mut sheet, e));
         }
         let patched = source.patch(&sheet);
-        prop_assert_ne!(patched.scope, Scope::Rewritten, "{}\n----\n{}", src, patched.text);
+        let minimal = matches!(patched.scope, Scope::Minimal | Scope::Unchanged);
+        prop_assert!(minimal, "{:?}\n{}\n----\n{}", patched.lost, src, patched.text);
         let text = &patched.text;
 
         // Line endings and the final newline.
@@ -1201,6 +1292,22 @@ proptest! {
         if sheet.nodes.is_empty() {
             return Ok(());
         }
+        // Nothing said about what is still there disappears.
+        let alive = |key: &str| {
+            let was = before.nodes.iter().find(|n| n.key == key);
+            was.is_none_or(|n| sheet.node(n.id).is_some_and(|m| m.key == key))
+        };
+        let same = |id: Id| before.link(id) == sheet.link(id).map(|l| Link {
+            color: before.link(id).unwrap().color,
+            waypoints: before.link(id).unwrap().waypoints.clone(),
+            ..l.clone()
+        }).as_ref();
+        let now = sayings(text, &|_| true, &|_| true);
+        for (what, n) in sayings(&src, &alive, &same) {
+            let left = now.get(&what).copied().unwrap_or(0);
+            prop_assert!(left >= n, "lost {what:?}\n{src}\n----\n{text}");
+        }
+
         let back = mermaid::decode(text).unwrap();
         let old: HashSet<&str> = before.nodes.iter().map(|n| n.key.as_str()).collect();
         let name = |n: &Node| if old.contains(n.key.as_str()) {
@@ -1287,7 +1394,6 @@ fn cloud_services_are_remembered_in_a_comment() {
             "-  Lambda(\"Lambda\")",
             "+  Lambda[(\"Lambda\")]",
             "-%% @icon Lambda aws/lambda",
-            "+  style Lambda fill:#7aa116",
             "+%% @icon Lambda aws/s3",
         ],
     );
@@ -1354,11 +1460,12 @@ proptest! {
 
     #[test]
     fn random_er_and_class_edits_draw_the_canvas(
-        class in any::<bool>(),
+        which in 0..3usize,
         with_layout in any::<bool>(),
         edits in prop::collection::vec((0..7usize, any::<usize>(), any::<usize>()), 1..6),
     ) {
-        let mut src = if class { CLASS } else { ER }.to_string();
+        let class = which == 0;
+        let mut src = [CLASS, ER, QUOTED][which].to_string();
         if with_layout {
             let full = mermaid::encode(&mermaid::decode(&src).unwrap());
             src = format!("{src}\n{}", &full[full.find("%% linkcraft").unwrap()..]);
@@ -1400,15 +1507,215 @@ proptest! {
                 _ => {}
             }
         }
-        let text = source.patch(&s).text;
+        let new = source.patch(&s);
+        prop_assert!(new.lost.is_empty(), "{:?}\n{}", new.lost, src);
+        let text = new.text;
+        for name in ["\"LINE ITEM\"", "\"Khách hàng\"", "\"Khích hàng\"", "\"Đơn\"", "\"a--b [c]\""] {
+            let named = |n: &&Node| format!("\"{}\"", n.text.lines().next().unwrap()) == name;
+            let there = before.nodes.iter().find(named).is_some_and(|n| s.node(n.id).is_some());
+            prop_assert_eq!(text.contains(name), there, "{}\n{}", name, text);
+        }
         if s.nodes.iter().any(|n| n.kind != Kind::Container) {
             let flavor = if class { mermaid::Flavor::Class } else { mermaid::Flavor::Er };
             let want = mermaid::decode(&mermaid::encode_as(&s, flavor)).unwrap();
             prop_assert_eq!(drawn(&mermaid::decode(&text).unwrap()), drawn(&want), "{}", text);
         }
-        for l in src.lines().filter(|l| l.contains("%% people") || l.contains("direction")) {
+        for l in src.lines().filter(|l| ["%% people", "direction", "CUSTOMER : self", "rx:5"].iter().any(|p| l.contains(p) && (*p != "CUSTOMER : self" && *p != "rx:5" || s.nodes.iter().any(|n| n.key == "CUSTOMER")))) {
             prop_assert!(text.lines().any(|t| t == l), "lost {l:?}\n{text}");
         }
         prop_assert_eq!(source.patch(&before).text, src);
+    }
+}
+
+/// Names Mermaid takes besides plain words, with everything the canvas hides.
+const NAMED: &str = "flowchart TD
+    Đơn[Đặt hàng]:::hot ==> api-gw[Gateway]
+    api-gw --> api-gw
+    api-gw ~~~ v1.db[(DB)]
+    Đơn & 客户 ---> v1.db
+    click Đơn href \"https://x.vn\"
+    classDef hot fill:#f00
+    class api-gw,客户 hot
+    style v1.db stroke:#333
+";
+
+#[test]
+fn names_with_accents_dashes_and_dots_are_edited_in_place() {
+    check(
+        NAMED,
+        |s| {
+            let ids = [id(s, "api-gw"), id(s, "v1.db")];
+            s.group_selection(&ids, 1).unwrap();
+        },
+        &[
+            "+    subgraph Group[\"Group\"]",
+            "+        api-gw",
+            "+        v1.db",
+            "+    end",
+        ],
+    );
+    check(
+        NAMED,
+        |s| delete(s, "v1.db"),
+        &[
+            "-    api-gw ~~~ v1.db[(DB)]",
+            "-    Đơn & 客户 ---> v1.db",
+            "+    客户",
+            "-    style v1.db stroke:#333",
+        ],
+    );
+    check(
+        NAMED,
+        |s| rename(s, "客户", "Khách"),
+        &[
+            "-    Đơn & 客户 ---> v1.db",
+            "+    Đơn & 客户(\"Khách\") ---> v1.db",
+        ],
+    );
+    let src = "flowchart TD\n  Đơn[Đặt hàng] --> Kho[Kho]\n  Kho --> Giao[Giao hàng]\n  click Đơn href \"https://x.vn\"\n  classDef hot fill:#f00\n  class Đơn hot\n  style Đơn stroke:#333\n";
+    check(
+        src,
+        |s| delete(s, "Kho"),
+        &[
+            "-  Đơn[Đặt hàng] --> Kho[Kho]",
+            "-  Kho --> Giao[Giao hàng]",
+            "+  Đơn[Đặt hàng]",
+            "+  Giao[Giao hàng]",
+        ],
+    );
+    // A group can have such a name as well.
+    let src = "flowchart TD\n  subgraph kho-1\n    A\n  end\n  B --> kho-1\n";
+    assert_eq!(mermaid::decode(src).unwrap().nodes.len(), 3);
+    check(src, |s| delete(s, "B"), &["-  B --> kho-1"]);
+    // A diagram written anew keeps the names it has.
+    let mut s = mermaid::decode(NAMED).unwrap();
+    s.name = "Copy".into();
+    let keys = |s: &Sheet| -> Vec<String> { s.nodes.iter().map(|n| n.key.clone()).collect() };
+    assert_eq!(
+        keys(&mermaid::decode(&mermaid::encode(&s)).unwrap()),
+        keys(&s)
+    );
+}
+
+#[test]
+fn a_plain_shape_becomes_a_cloud_service_in_place() {
+    let lambda = |s: &mut Sheet, key: &str| cloud::find("aws/lambda").unwrap().apply(node(s, key));
+    check(
+        "flowchart LR\n  A(Gateway) --> B[Auth]\n  B --> B\n",
+        |s| lambda(s, "A"),
+        &["+  style A font-size:16px", "+%% @icon A aws/lambda"],
+    );
+    let out = patch(NAMED, |s| lambda(s, "api-gw"));
+    let diff = line_diff(NAMED, &out);
+    assert!(
+        diff.iter().all(|l| l.contains("api-gw")) && diff.len() <= 4,
+        "{diff:?}"
+    );
+    let out = patch(CLASS, |s| {
+        let n = s
+            .nodes
+            .iter()
+            .position(|n| !n.text.contains('\n') && n.kind == Kind::Class);
+        cloud::find("aws/lambda")
+            .unwrap()
+            .apply(&mut s.nodes[n.unwrap()]);
+    });
+    assert!(
+        line_diff(CLASS, &out).iter().all(|l| l.starts_with('+')),
+        "{out}"
+    );
+}
+
+#[test]
+fn quoted_entity_names_stay_as_they_are_written() {
+    let src = "erDiagram\n    CUSTOMER ||--o{ \"LINE ITEM\" : places\n    \"LINE ITEM\" {\n        int id\n    }\n    \"Khách hàng\" ||--|| CUSTOMER : is\n    \"Khích hàng\" ||--|| CUSTOMER : was\n";
+    let read = mermaid::decode(src).unwrap();
+    assert_eq!(
+        read.nodes.len(),
+        4,
+        "names that look alike are two entities"
+    );
+    check(
+        src,
+        |s| rename(s, "LINE_ITEM", "Z\nid: int"),
+        &["-    \"LINE ITEM\" {", "+    \"LINE ITEM\"[\"Z\"] {"],
+    );
+    check(
+        src,
+        |s| connect(s, "CUSTOMER", "LINE_ITEM"),
+        &["+    CUSTOMER ||--|| \"LINE ITEM\" : \"\""],
+    );
+    check(
+        src,
+        |s| rename(s, "Khách_hàng", "Người mua\ntên: string"),
+        &[
+            "+    \"Khách hàng\"[\"Người mua\"] {",
+            "+        string tên",
+            "+    }",
+        ],
+    );
+    // Mermaid has no way to colour a name with a space, so that is reported.
+    let mut s = read.clone();
+    let source = Source::new(src, &s);
+    node(&mut s, "LINE_ITEM").fill = 0xff0000;
+    let out = source.patch(&s);
+    assert_eq!(out.text, src);
+    assert_eq!(out.unstyled, ["LINE ITEM"]);
+    // One word needs no quotes there.
+    let src = "erDiagram\n    \"Khách\" ||--|| B : is\n";
+    check(
+        src,
+        |s| node(s, "Khách").fill = 0xff0000,
+        &["+    style Khách fill:#ff0000"],
+    );
+}
+
+#[test]
+fn an_edge_id_goes_with_its_edge() {
+    let src = "flowchart LR\n  A[One] e1@--> B\n  B e2@==> C & D\n  e1@{ animate: true }\n";
+    check(src, |s| delete(s, "A"), &["-  A[One] e1@--> B"]);
+    check(
+        src,
+        |s| reverse(link(s, "A", "B")),
+        &["-  A[One] e1@--> B", "+  B e1@--> A[One]"],
+    );
+    check(
+        src,
+        |s| {
+            delete(s, "C");
+            delete(s, "D");
+        },
+        &["-  B e2@==> C & D"],
+    );
+    // One id for two edges, of which one changes.
+    let before = mermaid::decode(src).unwrap();
+    let source = Source::new(src, &before);
+    let mut s = before.clone();
+    link(&mut s, "B", "C").dashed = true;
+    let out = source.patch(&s);
+    assert_eq!((out.scope, out.text.as_str()), (Scope::Kept, src));
+    assert!(out.lost.iter().any(|l| l.contains("e2@")), "{:?}", out.lost);
+    let told = out.problem().unwrap();
+    assert!(
+        told.contains("e2@") && told.contains("left as it was"),
+        "{told}"
+    );
+    // Every shape still has the id the text gives it.
+    assert_eq!(out.ids, source.patch(&before).ids);
+    assert_eq!(source.patch(&before).scope, Scope::Unchanged, "undo");
+}
+
+#[test]
+fn a_byte_order_mark_stays_first() {
+    for src in [FLOW, ER, CLASS] {
+        let src = format!("\u{feff}{src}");
+        let out = patch(&src, |s| {
+            add(s, Kind::Process, "Extra");
+        });
+        assert!(out.starts_with('\u{feff}') && out.matches('\u{feff}').count() == 1);
+        let bare = |t: &str| t.trim_start_matches('\u{feff}').to_string();
+        assert!(line_diff(&bare(&src), &bare(&out))
+            .iter()
+            .all(|l| l.starts_with('+')));
     }
 }

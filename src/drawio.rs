@@ -1,4 +1,7 @@
 mod html;
+mod unread;
+
+pub use unread::Unread;
 
 use crate::{
     cloud,
@@ -257,9 +260,17 @@ fn link_style(e: &Link) -> String {
     s
 }
 pub fn encode(pages: &[Sheet]) -> String {
+    encode_with(pages, &[])
+}
+/// `pages`, plus what [`Loaded::unread`] kept of each page.
+pub fn encode_with(pages: &[Sheet], unread: &[Vec<Unread>]) -> String {
     let mut s = String::from("<mxfile host=\"LinkCraft\" compressed=\"false\">\n");
     for (ix, page) in pages.iter().enumerate() {
         writeln!(s,r#"<diagram name="{}" id="page{}"><mxGraphModel grid="1" gridSize="10"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,escape(&page.name),ix+1).unwrap();
+        let rest = unread::still_attached(unread.get(ix).map_or(&[], Vec::as_slice), page);
+        for u in rest.iter().filter(|u| u.layer) {
+            writeln!(s, "{}", u.xml).unwrap();
+        }
         for n in &page.nodes {
             let r = n.rect;
             let (parent_id, gx, gy) = match n.parent.and_then(|pid| page.node(pid)) {
@@ -391,6 +402,9 @@ pub fn encode(pages: &[Sheet]) -> String {
                 link_style(e)
             )
             .unwrap();
+        }
+        for u in rest.iter().filter(|u| !u.layer) {
+            writeln!(s, "{}", u.xml).unwrap();
         }
         s.push_str("</root></mxGraphModel></diagram>\n");
     }
@@ -771,6 +785,9 @@ pub struct Loaded {
     pub pages: Vec<Sheet>,
     pub imported: bool,
     pub skipped: usize,
+    /// Per page, the cells that are hidden or cannot be shown, for
+    /// [`encode_with`].
+    pub unread: Vec<Vec<Unread>>,
 }
 /// Placement of a cell inside its parent. A relative one is measured in
 /// fractions of the parent's size, plus an offset.
@@ -898,6 +915,9 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
     let mut paints: HashMap<&str, Paint> = HashMap::new();
     // Labels draw.io keeps as children of a connector: (edge, position, text).
     let mut edge_labels: HashMap<Id, Vec<(LabelAt, String)>> = HashMap::new();
+    let mut on_edge: HashMap<&str, Id> = HashMap::new();
+    // Groups without a look of their own.
+    let mut flat = std::collections::HashSet::new();
     for (c, id) in &cells {
         if c.attribute("vertex") != Some("1") {
             continue;
@@ -906,30 +926,32 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
             doc.skipped += 1;
             continue;
         };
-        if !own && invisible(*c) {
+        if invisible(*c) {
             doc.skipped += 1;
             continue;
         }
         let s = c.attribute("style").unwrap_or("");
         let rich = label(*c, s);
-        if !own {
-            if let Some(edge) = c.attribute("parent").and_then(|p| edges.get(p)) {
-                let blank = rich.text.trim().is_empty();
-                if blank && !s.starts_with("edgeLabel") {
-                    doc.skipped += 1;
-                } else if !blank {
+        let key = key_of(*c).unwrap_or("");
+        if let Some(edge) = c.attribute("parent").and_then(|p| edges.get(p)) {
+            let blank = rich.text.trim().is_empty();
+            if blank && !s.starts_with("edgeLabel") {
+                doc.skipped += 1;
+            } else {
+                on_edge.insert(key, *edge);
+                if !blank {
                     edge_labels
                         .entry(*edge)
                         .or_default()
                         .push((label_place(g), rich.text));
                 }
-                continue;
             }
+            continue;
         }
-        let key = key_of(*c).unwrap_or("");
         let is_group = s.split(';').any(|t| t == "group") && rich.text.is_empty();
         let mut paint = foreign_paint(s, c.attribute("parent").and_then(|p| paints.get(p)));
         if is_group && !paint.fill.1 && !paint.stroke.1 && !attached.contains(key) {
+            flat.insert(key);
             continue;
         }
         let icon = cloud::from_style(s).unwrap_or_default();
@@ -1084,7 +1106,7 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
         }
         // A cell marked both vertex and edge already became a shape; reusing its
         // ID for a connector would write two cells with the same ID.
-        if valid.contains(&id) || (!own && invisible(*c)) {
+        if valid.contains(&id) || invisible(*c) {
             doc.skipped += 1;
             continue;
         }
@@ -1238,6 +1260,33 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
     if sheet.nodes.is_empty() && sheet.links.is_empty() && !ids.is_empty() {
         return Err("No supported shapes on this page. The original file was left intact.".into());
     }
+    let connected: std::collections::HashSet<Id> = sheet.links.iter().map(|l| l.id).collect();
+    let drawn = |key: &str| -> Option<Id> {
+        let id = *ids.get(key)?;
+        (valid.contains(&id) || connected.contains(&id)).then_some(id)
+    };
+    let shown = |c: Xml<'a, 'a>| {
+        let key = key_of(c).unwrap_or("");
+        let is_cell = c.attribute("vertex") == Some("1") || c.attribute("edge") == Some("1");
+        match on_edge.get(key) {
+            _ if !is_cell => !invisible(c),
+            // Part of its connector, if that is there.
+            Some(edge) => connected.contains(edge),
+            None => flat.contains(key) || drawn(key).is_some(),
+        }
+    };
+    let unread = unread::collect(
+        model,
+        &key_of,
+        &shown,
+        &drawn,
+        &invisible,
+        &|parent, written| {
+            let base = written.and_then(|id| sheet.node(id));
+            resolve_offset(parent) - base.map_or(Vec2::ZERO, |n| n.rect.min.to_vec2())
+        },
+    );
+    doc.unread.push(unread);
     doc.pages.push(sheet);
     Ok(())
 }
@@ -1251,6 +1300,7 @@ pub fn decode(xml: &str) -> Result<Loaded, String> {
         pages: vec![],
         imported: root.attribute("host") != Some("LinkCraft"),
         skipped: 0,
+        unread: vec![],
     };
     let mut remaining = LIMIT;
     if root.has_tag_name("mxGraphModel") {

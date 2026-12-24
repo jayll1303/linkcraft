@@ -541,8 +541,7 @@ pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<St
         .map(|e| e.to_lowercase())
         .ok_or("Output file must have an extension (.svg, .png, or .drawio)")?;
     if ext == "drawio" || ext == "xml" {
-        let xml = drawio::encode(pages);
-        drawio::write(output, xml.as_bytes())?;
+        doc.write_drawio(output)?;
         return Ok(format!(
             "Saved {} page(s) to {}",
             pages.len(),

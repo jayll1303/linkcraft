@@ -280,3 +280,79 @@ fn a_cloud_service_in_a_file_keeps_its_identity() {
     let seen = call("inspect_diagram", &path, "").unwrap().stringify();
     assert!(seen.contains(r#""icon":"aws/lambda""#), "{seen}");
 }
+
+#[test]
+fn accents_dashes_and_links_the_canvas_hides_survive_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = "flowchart LR
+    api-gw[Gateway]:::hot ==> auth-svc[Auth]
+    auth-svc --> auth-svc
+    auth-svc ~~~ db[(DB)]
+    api-gw & auth-svc ---> db
+    classDef hot fill:#f00
+";
+    let path = file(&dir, "flow.mmd", src);
+    let ids = format!(
+        r#","ids":[{},{}]"#,
+        id_of(&path, "Gateway"),
+        id_of(&path, "Auth")
+    );
+    call("group_nodes", &path, &ids).unwrap();
+    let text = read(&path);
+    for l in src.lines() {
+        assert!(text.lines().any(|t| t == l), "lost {l:?}\n{text}");
+    }
+
+    let path = file(&dir, "icon.mmd", src);
+    let id = id_of(&path, "Auth");
+    call(
+        "update_node",
+        &path,
+        &format!(r#","id":{id},"icon":"AWS Lambda""#),
+    )
+    .unwrap();
+    let text = read(&path);
+    for l in src.lines().skip(2) {
+        assert!(text.lines().any(|t| t == l), "lost {l:?}\n{text}");
+    }
+    assert!(text.contains("%% @icon auth-svc aws/lambda"), "{text}");
+    assert!(!text.contains("@pos"), "{text}");
+}
+
+#[test]
+fn a_sequence_file_with_a_byte_order_mark_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = "\u{feff}sequenceDiagram\r\n  A->>B: hi\r\n";
+    let path = file(&dir, "bom.mmd", src);
+    let id = id_of(&path, "A");
+    call("update_node", &path, &format!(r#","id":{id},"text":"Ann""#)).unwrap();
+    let text = read(&path);
+    assert!(text.starts_with("\u{feff}sequenceDiagram\r\n"), "{text:?}");
+    assert!(
+        text.contains("Ann") && text.contains("A->>B: hi"),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn an_edit_that_would_lose_something_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    // One id for two edges, of which only one goes.
+    let src = "flowchart LR\n  A[One] e1@--> B[Two] & C[Three]\n  A ~~~ C\n";
+    let path = file(&dir, "ids.mmd", src);
+    let link = linkcraft::mermaid::decode(src).unwrap().links[0].id;
+    let told = call("delete_items", &path, &format!(r#","ids":[{link}]"#)).unwrap_err();
+    assert!(told.contains("e1@"), "{told}");
+    assert!(told.contains("The file was not changed"), "{told}");
+    assert_eq!(read(&path), src);
+
+    let src = "erDiagram\n  \"LINE ITEM\" ||--|| B : is\n";
+    let path = file(&dir, "er.mmd", src);
+    let id = id_of(&path, "LINE ITEM");
+    let told = call("update_node", &path, &format!(r#","id":{id},"color":2"#)).unwrap_err();
+    assert!(
+        told.contains("LINE ITEM") && told.contains("quotes"),
+        "{told}"
+    );
+    assert_eq!(read(&path), src);
+}

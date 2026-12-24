@@ -66,7 +66,7 @@ pub(super) fn patch(
     } else {
         Scope::Minimal
     };
-    Some(Patched { text, scope, ids })
+    Some(Patched::new(text, scope, ids))
 }
 
 /// Has the page become a diagram of another type?

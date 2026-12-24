@@ -88,16 +88,32 @@ impl Editor {
         }
     }
 
+    /// [`Editor::page_mermaid`] to hand out: an error when the text cannot take
+    /// what the canvas shows.
+    pub(super) fn finished_mermaid(&self) -> Result<mermaid::Patched, String> {
+        let new = self.page_mermaid();
+        match new.problem().filter(|_| new.scope == mermaid::Scope::Kept) {
+            Some(problem) => Err(format!(
+                "{problem}. Undo the change, edit the Mermaid text instead, or save as .drawio"
+            )),
+            None => Ok(new),
+        }
+    }
+
     /// What to tell when `sheet` was written as `text`: `done`, and what is
     /// missing there.
     pub(super) fn mermaid_notice(done: &str, sheet: &Sheet, text: &mermaid::Patched) -> String {
         let ids = sheet.nodes.iter().map(|n| n.id);
         let ids = ids.chain(sheet.links.iter().map(|l| l.id));
-        match ids.filter(|id| !text.ids.contains_key(id)).count() {
+        let mut out = match ids.filter(|id| !text.ids.contains_key(id)).count() {
             0 => done.into(),
             1 => format!("{done}. 1 item has no Mermaid form and was left out"),
             n => format!("{done}. {n} items have no Mermaid form and were left out"),
+        };
+        if let Some(problem) = text.problem() {
+            out += &format!(". {problem}");
         }
+        out
     }
 
     /// `ids` gives the id in the panel text of each canvas id.
@@ -127,8 +143,9 @@ impl Editor {
             return;
         };
         let new = source.patch(self.sheet());
+        // The canvas keeps the edit; only the text could not follow.
+        self.mermaid_error = new.problem();
         self.mermaid_text = new.text;
-        self.mermaid_error = None;
         self.mermaid_dirty_at = None;
         self.mark_synced(&new.ids);
     }
@@ -159,7 +176,15 @@ impl Editor {
         self.finish_edit();
         let target = self.selection_or_page_sheet();
         let new = if target == *self.sheet() {
-            self.page_mermaid()
+            match self.finished_mermaid() {
+                Ok(new) => new,
+                Err(problem) => {
+                    // The status bar has no room for the reason.
+                    self.open_mermaid_modal();
+                    self.mermaid_error = Some(problem);
+                    return self.hint(ctx, "Mermaid not copied: the code panel says why");
+                }
+            }
         } else {
             mermaid::write_new(&target)
         };
@@ -170,10 +195,10 @@ impl Editor {
 
     pub(super) fn open_mermaid_modal(&mut self) {
         self.finish_edit();
+        self.mermaid_error = None;
         if !self.has_mermaid_draft() {
             self.mermaid_from_canvas();
         }
-        self.mermaid_error = None;
         self.mermaid_dirty_at = None;
         self.mermaid_open = true;
     }
@@ -199,7 +224,7 @@ impl Editor {
         self.mermaid_dirty_at = None;
         if !self.has_mermaid_draft() {
             // Typed and taken back, or Live was just switched on.
-            self.mermaid_error = None;
+            self.mermaid_error = self.page_mermaid().problem();
             return;
         }
         match mermaid::decode_with_prior(&self.mermaid_text, Some(self.sheet())) {

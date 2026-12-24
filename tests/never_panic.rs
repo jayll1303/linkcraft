@@ -19,6 +19,7 @@ const DRAWIO_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/drawio_decode/template0.drawio"),
     include_str!("../fuzz/seeds/drawio_decode/compressed.drawio"),
     include_str!("../fuzz/seeds/drawio_decode/bare_model.xml"),
+    include_str!("../fuzz/seeds/drawio_decode/hidden.drawio"),
 ];
 const VDX_SEEDS: &[&str] = &[include_str!("../fuzz/seeds/vdx_decode/legacy.vdx")];
 const VSDX_SEEDS: &[&[u8]] = &[
@@ -142,7 +143,12 @@ fn patch_mermaid(src: &str, mut sheet: Sheet) {
     }
     let _ = source.patch(&sheet);
     sheet.remove(&[first]);
-    let text = source.patch(&sheet).text;
+    let new = source.patch(&sheet);
+    if new.scope == mermaid::Scope::Kept {
+        assert!(new.text == src && !new.lost.is_empty());
+        return;
+    }
+    let text = new.text;
     let left = mermaid::decode(&text).map_or(0, |s| s.nodes.len());
     assert!(left <= sheet.nodes.len(), "{src:?} -> {text:?}");
 }
@@ -163,6 +169,12 @@ fn exercise_drawio(xml: &str) {
     if let Ok(doc) = drawio::decode(xml) {
         let again = drawio::encode(&doc.pages);
         assert!(drawio::decode(&again).is_ok(), "re-encoded .drawio fails");
+        // What is not shown stays the same, however often the file is written.
+        let full = drawio::encode_with(&doc.pages, &doc.unread);
+        let back = drawio::decode(&full).unwrap_or_else(|e| panic!("{e}\n{xml}\n{full}"));
+        let count = |d: &drawio::Loaded| d.unread.iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(count(&back), count(&doc), "{xml}\n{full}");
+        assert_eq!(drawio::encode_with(&back.pages, &back.unread), full);
     }
 }
 

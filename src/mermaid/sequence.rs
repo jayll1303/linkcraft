@@ -153,7 +153,8 @@ fn one_line(text: &str) -> String {
 /// `(line number, statement)` for every statement, without front matter and comments.
 fn statements(source: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
-    let mut lines = source.lines().enumerate().peekable();
+    let text = source.trim_start_matches('\u{feff}');
+    let mut lines = text.lines().enumerate().peekable();
     if lines.peek().is_some_and(|(_, l)| l.trim() == "---") {
         lines.next();
         for (_, l) in lines.by_ref() {

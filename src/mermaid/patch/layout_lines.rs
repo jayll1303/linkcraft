@@ -165,7 +165,7 @@ pub(super) fn update(text: String, base: &View, want: &Want) -> String {
 }
 
 /// Cloud services are remembered with or without positions.
-fn sync_icons(text: String, base: &View, want: &Want) -> String {
+pub(super) fn sync_icons(text: String, base: &View, want: &Want) -> String {
     let mut lines = Lines::new(&text);
     let mut wanted: Vec<(&str, String)> = (want.nodes.iter())
         .filter(|n| !n.icon.is_empty())

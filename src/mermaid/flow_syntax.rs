@@ -149,15 +149,43 @@ pub(super) fn chain(stmt: &str) -> Option<Chain<'_>> {
     (groups.len() >= 2).then_some(Chain { groups, hops })
 }
 
+/// Can `c` be part of a node name? Mermaid takes letters of any script and most
+/// punctuation: `Đơn`, `api-gw`, `v1.2`.
+fn is_name_char(c: char) -> bool {
+    starts_name(c) || "-.!#$%&'*+?/\\`".contains(c)
+}
+
+fn starts_name(c: char) -> bool {
+    match c.is_ascii() {
+        true => c.is_ascii_alphanumeric() || c == '_',
+        false => !c.is_whitespace() && !c.is_control(),
+    }
+}
+
+/// Is `s` read as one name, wherever a name can stand?
+pub(super) fn is_name(s: &str) -> bool {
+    // Part of an arrow or a comment.
+    let taken = ["--", "-.", "%%"].iter().any(|p| s.contains(p)) || s.ends_with('-');
+    s.starts_with(starts_name) && !taken && s.chars().all(is_name_char)
+}
+
 /// Nodes of a statement without edges: `A[Label]`, a bare `A`, or `A & B`.
 pub(super) fn declaration(stmt: &str) -> Option<Vec<NodeExpr<'_>>> {
-    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let group = node_group(stmt);
     let ok = |n: &NodeExpr| {
-        n.expr.starts_with(ident)
-            && (n.shape.is_some() || (n.key.chars().all(ident) && !n.expr.contains(' ')))
+        n.expr.starts_with(starts_name)
+            && (n.shape.is_some() || (is_name(n.key) && !n.expr.contains(' ')))
     };
     (!group.is_empty() && group.iter().all(ok)).then_some(group)
+}
+
+/// The brackets of `[Label]`, `(((Label)))` and so on.
+pub(super) fn brackets(shape: &str) -> (&'static str, &'static str) {
+    let pair = |s: &&(&str, &str, Kind)| {
+        let inner = shape.strip_prefix(s.0);
+        inner.is_some_and(|i| i.ends_with(s.1))
+    };
+    SHAPES.iter().find(pair).map_or(("", ""), |s| (s.0, s.1))
 }
 
 /// `A@{ shape: ... }`: its label lives in the attributes, not in brackets.
@@ -188,6 +216,14 @@ fn node_group(s: &str) -> Vec<NodeExpr<'_>> {
         .collect()
 }
 
+/// `A` and ` e1@` of `A e1@--> B`: the second part names the edge.
+pub(super) fn split_edge_id(mention: &str) -> (&str, &str) {
+    let at = mention
+        .rfind(char::is_whitespace)
+        .filter(|_| mention.ends_with('@'));
+    mention.split_at(at.map_or(mention.len(), |i| mention[..i].trim_end().len()))
+}
+
 fn node_expr(expr: &str) -> NodeExpr<'_> {
     // `:::css` is styling that the canvas does not show; it stays in the text.
     let mut depth = Depth::default();
@@ -195,6 +231,7 @@ fn node_expr(expr: &str) -> NodeExpr<'_> {
         .char_indices()
         .find(|&(i, c)| depth.outside(c) && expr[i..].starts_with(":::"))
         .map_or(expr, |(i, _)| expr[..i].trim_end());
+    let core = split_edge_id(core).0;
     let bare = |s: &'_ str| s.split_whitespace().next().unwrap_or(s).len();
     // `A@{ shape: ... }` is kept as written and read as a plain `A`.
     if let Some(at) = core.find("@{") {
@@ -476,11 +513,21 @@ mod tests {
         assert_eq!(c.groups[0][0].label, Some("Label"));
         assert_eq!(c.groups[0][0].expr, "A[Label]:::hot");
         assert_eq!(c.groups[1][0].key, "B");
+        let c = chain("A[Label] e1@--> B").unwrap();
+        assert_eq!(c.groups[0][0].label, Some("Label"));
+        assert_eq!(c.groups[0][0].expr, "A[Label] e1@");
         assert_eq!(
             statements("A[a;b] --> B; B -->|x;y| C ;"),
             ["A[a;b] --> B", "B -->|x;y| C"]
         );
         assert!(declaration("some free text").is_none());
+        for name in ["Đơn", "客户", "api-gw", "v1.2", "a/b"] {
+            assert_eq!(declaration(name).unwrap()[0].name, name);
+            assert_eq!(keys(&format!("{name} --> {name}")), [[name], [name]]);
+        }
+        for text in ["a--b", "-a", "a-", "50%%", "-->", "a:b"] {
+            assert!(!is_name(text), "{text}");
+        }
         assert!(declaration("A & B[Two]").is_some_and(|d| d.len() == 2));
     }
 }

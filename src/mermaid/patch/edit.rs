@@ -8,7 +8,9 @@ use super::{
 };
 use crate::{
     mermaid::{
-        class, clean_label, er, format_op,
+        class, clean_label, er,
+        flow_syntax::split_edge_id,
+        format_op,
         source_map::{Hop, Mention, Stmt, StmtKind},
         style, Flavor,
     },
@@ -22,11 +24,12 @@ use std::{
 /// Apply every stage. `None` when some change has no local edit.
 pub(super) fn minimal(base: &View, want: &Want) -> Option<String> {
     let mut text = rename_namespaces(base, want);
-    text = remove(&want.read(&text), want)?;
+    let cut;
+    (text, cut) = remove(&want.read(&text), want)?;
     let view = want.read(&text);
-    text = splice(&text, relabel(&view, want, want.assign(&view))?);
+    text = splice(&text, relabel(&view, want, want.assign(&view, &cut))?);
     text = members(&want.read(&text), want)?;
-    text = finish(text, want)?;
+    text = finish(text, base, want)?;
     // Moving statements can let another declaration of the same node win.
     let view = want.read(&text);
     let edits = relabel(&view, want, want.assign_moved(&view))?;
@@ -34,7 +37,7 @@ pub(super) fn minimal(base: &View, want: &Want) -> Option<String> {
 }
 
 /// The stages that also complete a rewritten text.
-pub(super) fn finish(text: String, want: &Want) -> Option<String> {
+pub(super) fn finish(text: String, base: &View, want: &Want) -> Option<String> {
     let text = add_containers(text, want)?;
     let text = move_containers(text, want)?;
     let mut text = text;
@@ -47,6 +50,8 @@ pub(super) fn finish(text: String, want: &Want) -> Option<String> {
         text = moved;
     }
     let text = add_missing(&want.read(&text), want);
+    // A service brings colours and a font size of its own.
+    let text = super::layout_lines::sync_icons(text, base, want);
     Some(restyle(text, want))
 }
 
@@ -552,14 +557,11 @@ fn drop_leftovers(
     }
 }
 
-fn is_bare(m: &Mention) -> bool {
-    m.shape.is_none() && m.range == m.key
-}
-
 /// Take out nodes, links and containers that are gone, and every reference to
 /// them. Links that must change but share an operator with others (`A & B --> C`)
-/// are taken out too and added back on their own line later.
-fn remove(view: &View, want: &Want) -> Option<String> {
+/// are taken out too and added back on their own line later; their ids are
+/// returned.
+fn remove(view: &View, want: &Want) -> Option<(String, HashSet<Id>)> {
     let canon = view.canon.as_ref()?;
     let gone = |id: Id| {
         let key = view.label(id);
@@ -571,6 +573,7 @@ fn remove(view: &View, want: &Want) -> Option<String> {
     let canon_links: HashMap<Id, &Link> = canon.links.iter().map(|l| (l.id, l)).collect();
     let index = Index::new(view);
     let mut plan = Plan::default();
+    let mut cut = HashSet::new();
     let mut leftovers = Vec::new();
     let mut seen: HashMap<Id, Vec<Option<Id>>> = HashMap::new();
     // Text inside a removed container belongs to the next one that stays.
@@ -587,6 +590,7 @@ fn remove(view: &View, want: &Want) -> Option<String> {
             StmtKind::Open(m) if gone(m.node) => {
                 plan.replace.insert(i, vec![]);
             }
+            StmtKind::Open(m) => seen.entry(m.node).or_default().push(parent),
             StmtKind::Close(id) if gone(*id) => {
                 plan.replace.insert(i, vec![]);
             }
@@ -652,14 +656,14 @@ fn remove(view: &View, want: &Want) -> Option<String> {
                 if swapped {
                     let (a, b) = (&groups[0][0].range, &groups[1][0].range);
                     let tail = &view.text[b.end..stmt.range.end];
+                    let (first, edge_id) = split_edge_id(view.at(a));
                     plan.replace.insert(
                         i,
                         vec![Piece {
                             text: format!(
-                                "{}{}{}{tail}",
+                                "{}{edge_id}{}{first}{tail}",
                                 view.at(b),
                                 &view.text[a.end..b.start],
-                                view.at(a)
                             ),
                             links: vec![Some(index.first_link[i])],
                         }],
@@ -669,9 +673,15 @@ fn remove(view: &View, want: &Want) -> Option<String> {
                     }
                     continue;
                 }
+                for h in hops {
+                    let ids = h.links.iter().filter(|l| dies(h, l.id));
+                    cut.extend(ids.filter_map(|l| l.id));
+                }
                 let (pieces, singles) =
-                    break_up(view, want, stmt, index.first_link[i], &gone, &dies);
-                for (k, _) in pieces.iter().enumerate() {
+                    break_up(view, want, stmt, index.first_link[i], &gone, &dies)?;
+                for (k, piece) in pieces.iter().enumerate() {
+                    let is_bare =
+                        |m: &Mention| m.shape.is_none() && piece.text == want.bare(view.at(&m.key));
                     match singles.iter().find(|(at, _)| *at == k) {
                         Some((_, m)) if is_bare(m) => leftovers.push(Leftover {
                             stmt: i,
@@ -694,15 +704,20 @@ fn remove(view: &View, want: &Want) -> Option<String> {
         }
     }
     drop_leftovers(&mut plan, leftovers, seen);
-    Some(if plan.replace.is_empty() {
+    let text = if plan.replace.is_empty() {
         view.text.clone()
     } else {
         run(index, plan)
-    })
+    };
+    Some((text, cut))
 }
 
+/// The pieces, and which of them name a single node.
+type Parts<'a> = (Vec<Piece>, Vec<(usize, &'a Mention)>);
+
 /// Cut a chain at links and nodes that go away. The parts keep their exact text.
-/// Also returns which parts are a lone node.
+/// Also returns which parts are a lone node. `None` when an edge id would have to
+/// be split up as well.
 fn break_up<'a>(
     view: &View,
     want: &Want,
@@ -710,19 +725,42 @@ fn break_up<'a>(
     first_link: usize,
     gone: &dyn Fn(Id) -> bool,
     dies: &dyn Fn(&Hop, Option<Id>) -> bool,
-) -> (Vec<Piece>, Vec<(usize, &'a Mention)>) {
+) -> Option<Parts<'a>> {
     let StmtKind::Graph { groups, hops, .. } = &stmt.kind else {
-        return (vec![], vec![]);
+        return Some((vec![], vec![]));
     };
     let alive: Vec<Vec<&Mention>> = (groups.iter())
         .map(|g| g.iter().filter(|m| !gone(m.node)).collect())
         .collect();
+    // How many links of each hop stay, of those between nodes that stay.
+    let left: Vec<(usize, usize)> = (hops.iter())
+        .map(|hop| {
+            let there = (hop.links.iter()).filter(|l| !gone(l.from) && !gone(l.to));
+            let live = there.clone().filter(|l| !dies(hop, l.id)).count();
+            (live, there.count())
+        })
+        .collect();
+    let edge_id = |g: usize| {
+        let last = groups[g].last().filter(|_| g < hops.len());
+        last.map_or("", |m| split_edge_id(view.at(&m.range)).1)
+    };
+    if (0..hops.len()).any(|h| !edge_id(h).is_empty() && left[h].0 > 0 && left[h] != whole(hops, h))
+    {
+        return None;
+    }
+    // A name goes with its edge.
+    let mention = |g: usize, m: &Mention| {
+        let text = view.at(&m.range);
+        let named = g < hops.len() && left[g].0 == 0;
+        if named { split_edge_id(text).0 } else { text }.to_string()
+    };
     let group_text = |g: usize| {
-        if alive[g].len() == groups[g].len() {
+        let own = !edge_id(g).is_empty() && left[g].0 == 0;
+        if alive[g].len() == groups[g].len() && !own {
             view.text[groups[g][0].range.start..groups[g][groups[g].len() - 1].range.end]
                 .to_string()
         } else {
-            let parts: Vec<&str> = alive[g].iter().map(|m| view.at(&m.range)).collect();
+            let parts: Vec<String> = alive[g].iter().map(|m| mention(g, m)).collect();
             parts.join(" & ")
         }
     };
@@ -785,7 +823,7 @@ fn break_up<'a>(
             // Nothing is connected any more: list the nodes one by one.
             for m in &alive[g] {
                 singles.push((pieces.len(), *m));
-                pieces.push(Piece::new(want.bare(view.at(&m.range))));
+                pieces.push(Piece::new(want.bare(&mention(g, m))));
             }
         } else {
             pieces.push(piece);
@@ -794,10 +832,15 @@ fn break_up<'a>(
     if hops.is_empty() && pieces.len() > 1 {
         // `A & B & C` without edges stays one statement.
         let text = group_text(0);
-        return (vec![Piece::new(text)], vec![]);
+        return Some((vec![Piece::new(text)], vec![]));
     }
     pieces.extend(extras);
-    (pieces, singles)
+    Some((pieces, singles))
+}
+
+/// All links of hop `h`, as a count of those that stay and those between nodes.
+fn whole(hops: &[Hop], h: usize) -> (usize, usize) {
+    (hops[h].links.len(), hops[h].links.len())
 }
 
 /// Quote `text` for a label, or leave it bare if the old one was and it is safe.

@@ -24,6 +24,21 @@ pub(super) fn link_props(l: &Link) -> Props {
     vec![("stroke", hex(l.color)), ("stroke-width", px(l.width))]
 }
 
+/// Names of the properties the canvas shows, of links or of nodes.
+pub(super) fn shown(links: bool) -> &'static [&'static str] {
+    match links {
+        true => &["stroke", "stroke-width"],
+        false => &[
+            "fill",
+            "stroke",
+            "stroke-width",
+            "color",
+            "font-size",
+            "font-weight",
+        ],
+    }
+}
+
 /// The properties of `now` that differ from `before`.
 pub(super) fn changed(before: Props, now: Props) -> Props {
     now.into_iter()

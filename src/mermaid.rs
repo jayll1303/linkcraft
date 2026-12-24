@@ -887,9 +887,7 @@ const RESERVED_KEYS: &[&str] = &[
 ];
 
 fn is_valid_key(k: &str) -> bool {
-    !k.is_empty()
-        && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !RESERVED_KEYS.contains(&k.to_ascii_lowercase().as_str())
+    flow_syntax::is_name(k) && !RESERVED_KEYS.contains(&k.to_ascii_lowercase().as_str())
 }
 
 /// Give every node a unique Mermaid key: its stored key when usable, else a
@@ -1048,6 +1046,10 @@ fn parse_subgraph_header(rest: &str) -> (String, String) {
         return (key, title);
     }
     let cleaned = rest.trim_matches('"').to_string();
+    if flow_syntax::is_name(&cleaned) {
+        return (cleaned.clone(), cleaned);
+    }
+    // A title of several words has no name in Mermaid.
     let key = cleaned
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '_')

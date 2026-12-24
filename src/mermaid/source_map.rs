@@ -182,13 +182,9 @@ impl SourceMap {
 
     /// An entity or class name: `NAME`, `NAME["Label"]`, `NAME~T~`, `NAME:::css`.
     pub(super) fn name_mention(&self, node: Id, expr: &str) -> Mention {
-        let core = expr.split(":::").next().unwrap_or(expr).trim();
-        let Some(at) = core.find('[') else {
-            return self.mention(node, expr, core, None, None);
-        };
-        let shape = &core[at..];
-        let label = shape[1..].trim_end_matches(']').trim();
-        self.mention(node, expr, core[..at].trim(), Some(shape), Some(label))
+        let (name, shape) = split_name(expr);
+        let label = shape.map(|s| s[1..].trim_end_matches(']').trim());
+        self.mention(node, expr, name, shape, label)
     }
 
     /// A declaration of one name, optionally opening a `{ ... }` body.
@@ -260,6 +256,22 @@ impl SourceMap {
             .iter()
             .flat_map(|s| s.hops())
             .flat_map(|h| &h.links)
+    }
+}
+
+/// The name in `NAME["Label"]:::css` as it is written, and its `["Label"]`. A
+/// quoted name can hold anything.
+pub(super) fn split_name(expr: &str) -> (&str, Option<&str>) {
+    let expr = expr.trim();
+    let quoted = expr.strip_prefix('"').and_then(|r| r.find('"'));
+    let from = quoted.map_or(0, |end| end + 2);
+    let core = match expr[from..].find(":::") {
+        Some(at) => expr[..from + at].trim(),
+        None => expr,
+    };
+    match core[from.min(core.len())..].find('[') {
+        Some(at) => (core[..from + at].trim(), Some(&core[from + at..])),
+        None => (core, None),
     }
 }
 

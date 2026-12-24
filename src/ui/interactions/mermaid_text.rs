@@ -140,3 +140,54 @@ fn every_page_keeps_its_own_text() {
     w.e.history(false);
     assert_eq!(w.e.page_mermaid().text, FLOW);
 }
+
+/// An edge id goes with the arrow; a new arrow on the canvas would lose it.
+const NAMED_EDGE: &str = "flowchart LR
+    A e1@--> B & C
+    A ~~~ C
+    A --> A
+";
+
+#[test]
+fn an_edit_the_text_cannot_take_stays_on_the_canvas() {
+    let (_dir, _path, mut w) = opened(NAMED_EDGE);
+    w.e.open_mermaid_modal();
+    w.e.mermaid_live = true;
+    w.frame(vec![]);
+    let undo_steps = w.e.undo.len();
+    // Only one of the two links the statement draws.
+    w.e.begin();
+    w.e.sheet_mut().links[0].dashed = true;
+    w.e.commit();
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    let new = w.e.page_mermaid();
+    assert_eq!(new.scope, mermaid::Scope::Kept, "{}", new.text);
+    assert_eq!(w.e.mermaid_text, NAMED_EDGE);
+    let told = w.e.mermaid_error.clone().unwrap();
+    assert!(
+        told.contains("e1@") && told.contains("left as it was"),
+        "{told}"
+    );
+    assert!(w.e.sheet().links[0].dashed, "the canvas keeps the edit");
+    assert!(w.e.finished_mermaid().is_err());
+    assert_eq!(w.e.undo.len(), undo_steps + 1);
+
+    // Copying gives no text without the edit, and says why.
+    w.e.mermaid_open = false;
+    let ctx = w.ctx.clone();
+    w.e.selected.clear();
+    w.e.copy_mermaid(&ctx);
+    assert!(w.e.mermaid_open && w.e.mermaid_error.is_some());
+
+    w.e.history(false);
+    w.frame(vec![]);
+    assert_eq!(w.e.mermaid_error, None);
+    assert!(!w.e.sheet().links[0].dashed);
+    assert_eq!(w.e.finished_mermaid().unwrap().text, NAMED_EDGE);
+    // The next edit that fits is written again.
+    rename(&mut w, "B", "Bee");
+    w.frame(vec![]);
+    assert!(w.e.mermaid_text.contains("Bee") && w.e.mermaid_error.is_none());
+}

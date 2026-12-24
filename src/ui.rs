@@ -190,6 +190,7 @@ fn mermaid_document(
         pages: vec![mermaid::decode_with_prior(&text, prior)?],
         imported: true,
         skipped: 0,
+        unread: vec![],
     };
     Ok((doc, Some(text)))
 }
@@ -1067,11 +1068,10 @@ impl Editor {
         };
         let mut done = String::from("Diagram exported");
         let payload: Result<Vec<u8>, String> = match fmt {
-            ExportFormat::Mermaid => {
-                let new = self.page_mermaid();
+            ExportFormat::Mermaid => self.finished_mermaid().map(|new| {
                 done = Self::mermaid_notice(&done, self.sheet(), &new);
-                Ok(new.text.into_bytes())
-            }
+                new.text.into_bytes()
+            }),
             ExportFormat::Svg => export::svg(self.sheet()).map(String::into_bytes),
             ExportFormat::Png => export::svg(self.sheet()).and_then(|s| export::png(&s)),
             ExportFormat::Pdf => export::svg(self.sheet()).and_then(|s| export::pdf(&s)),
