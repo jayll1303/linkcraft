@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 mod cache;
 mod canvas;
 mod context_menu;
+mod mermaid_select;
 mod mermaid_sync;
 mod panels;
 mod paper;
@@ -119,6 +120,7 @@ struct Editor {
     mermaid_live: bool,
     mermaid_dirty_at: Option<f64>,
     mermaid_synced: mermaid_sync::Synced,
+    mermaid_follow: mermaid_select::Follow,
     notice: Option<(String, f64)>,
     last_view: Rect,
     tab: Tab,
@@ -202,6 +204,7 @@ impl Editor {
             mermaid_live: false,
             mermaid_dirty_at: None,
             mermaid_synced: Default::default(),
+            mermaid_follow: Default::default(),
             notice: None,
             last_view: Rect::NOTHING,
             tab: Tab::Home,

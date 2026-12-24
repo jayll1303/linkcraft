@@ -5,8 +5,9 @@
 //! comments, order and formatting survive canvas edits. Sources are part of undo
 //! snapshots: undoing an import brings the old text back with the old shapes.
 
-use super::*;
+use super::{mermaid_select::Names, *};
 use linkcraft::mermaid::Source;
+use std::collections::HashMap;
 
 /// What the code panel showed when it last agreed with the canvas.
 #[derive(Default)]
@@ -14,6 +15,15 @@ pub(super) struct Synced {
     text: String,
     page: usize,
     sheet: Option<Sheet>,
+    /// Which canvas shape each name in `text` stands for.
+    pub(super) names: Names,
+}
+
+impl Synced {
+    /// The canvas as it was then, if it was `page`.
+    pub(super) fn sheet_of(&self, page: usize) -> Option<&Sheet> {
+        self.sheet.as_ref().filter(|_| self.page == page)
+    }
 }
 
 impl Book {
@@ -62,7 +72,11 @@ impl Editor {
         self.book.pages[active] = sheet;
         self.selected.clear();
         self.commit();
-        self.mark_synced();
+        // Ids in a sheet just read are those of its text.
+        let nodes = self.sheet().nodes.iter().map(|n| n.id);
+        let links = self.sheet().links.iter().map(|l| l.id);
+        let ids = nodes.chain(links).map(|id| (id, id)).collect();
+        self.mark_synced(&ids);
     }
 
     /// The current page as Mermaid: its own text with the canvas edits patched in.
@@ -73,12 +87,15 @@ impl Editor {
         }
     }
 
-    fn mark_synced(&mut self) {
+    /// `ids` gives the id in the panel text of each canvas id.
+    fn mark_synced(&mut self, ids: &HashMap<Item, Item>) {
         self.mermaid_synced = Synced {
             text: self.mermaid_text.clone(),
             page: self.book.active,
             sheet: Some(self.sheet().clone()),
+            names: Names::of(&self.mermaid_text, ids),
         };
+        self.mermaid_follow.text_replaced();
     }
 
     /// Text typed into the panel that is not on the canvas yet.
@@ -93,10 +110,14 @@ impl Editor {
             let new = Source::encode(self.sheet());
             self.book.set_source(active, new);
         }
-        self.mermaid_text = self.page_mermaid();
+        let Some(source) = self.book.source(active) else {
+            return;
+        };
+        let new = source.patch(self.sheet());
+        self.mermaid_text = new.text;
         self.mermaid_error = None;
         self.mermaid_dirty_at = None;
-        self.mark_synced();
+        self.mark_synced(&new.ids);
     }
 
     /// In Live mode, bring finished canvas edits into the panel. Text that is
@@ -170,7 +191,11 @@ impl Editor {
             Ok(sheet) => {
                 let was_empty = self.sheet().nodes.is_empty();
                 let text = self.mermaid_text.clone();
+                let selected = self.selected.clone();
+                let before = std::mem::take(&mut self.mermaid_synced.names);
                 self.set_page_from_mermaid(&text, sheet);
+                self.selected = before.follow(&selected, &self.mermaid_synced.names);
+                self.mermaid_follow.selection_kept(&self.selected);
                 if was_empty {
                     self.fit = true;
                 }

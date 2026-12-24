@@ -8,8 +8,8 @@
 //! To support another diagram type, call [`SourceMap::push`] from its parser with
 //! slices of the source text; nothing else is needed for lookups.
 
-use crate::model::Id;
-use std::ops::Range;
+use crate::model::{Id, Sheet};
+use std::{collections::HashMap, ops::Range};
 
 /// One appearance of a node in the text: `A`, `A[Label]`, `A[Label]:::css`.
 #[derive(Clone, Debug, PartialEq)]
@@ -268,4 +268,70 @@ pub(super) fn reference_kind(map: &SourceMap, stmt: &str) -> Option<StmtKind> {
         .map(|n| map.span(n))
         .collect();
     (!names.is_empty()).then_some(StmtKind::Refs(names))
+}
+
+/// A piece of text that stands for one shape or connector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub id: Id,
+    /// The name, label or arrow itself.
+    pub token: Range<usize>,
+    /// The statement around it.
+    pub stmt: Range<usize>,
+}
+
+impl SourceMap {
+    /// Everything in `source` that stands for something in `sheet`, both read from
+    /// it by [`super::locate`]. Within a statement nodes come before connectors.
+    pub fn marks(&self, source: &str, sheet: &Sheet) -> Vec<Mark> {
+        let by_key: HashMap<&str, Id> =
+            sheet.nodes.iter().map(|n| (n.key.as_str(), n.id)).collect();
+        let links: Vec<&HopLink> = self.links().collect();
+        let mut out = vec![];
+        for s in &self.stmts {
+            let mut add = |id: Id, token: &Range<usize>| {
+                out.push(Mark {
+                    id,
+                    token: token.clone(),
+                    stmt: s.range.clone(),
+                })
+            };
+            match &s.kind {
+                StmtKind::Graph { groups, hops, .. } => {
+                    for m in groups.iter().flatten() {
+                        add(m.node, &m.range);
+                    }
+                    for h in hops {
+                        for id in h.links.iter().filter_map(|l| l.id) {
+                            add(id, &h.range);
+                            if let Some(label) = &h.label {
+                                add(id, label);
+                            }
+                        }
+                    }
+                }
+                StmtKind::Open(m) => add(m.node, &s.range),
+                StmtKind::Close(id) | StmtKind::Member { node: id, .. } => add(*id, &s.range),
+                StmtKind::Refs(names) => {
+                    for r in names {
+                        if let Some(id) = by_key.get(&source[r.clone()]) {
+                            add(*id, r);
+                        }
+                    }
+                }
+                StmtKind::LinkRefs(list) => {
+                    let mut at = list.start;
+                    for part in source[list.clone()].split(',') {
+                        let link = part.trim().parse().ok().and_then(|i: usize| links.get(i));
+                        if let Some(id) = link.and_then(|l| l.id) {
+                            add(id, &(at..at + part.len()));
+                        }
+                        at += part.len() + 1;
+                    }
+                }
+                StmtKind::Header | StmtKind::Direction | StmtKind::Other => {}
+            }
+        }
+        out
+    }
 }

@@ -16,6 +16,7 @@ pub mod source_map;
 mod style;
 
 pub use patch::{write_new, Patched, Scope, Source};
+pub use source_map::Mark;
 
 use crate::{
     layout::{self, Direction},
