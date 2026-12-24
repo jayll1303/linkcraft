@@ -90,7 +90,7 @@ The release workflow builds one bundle per platform from
 
 ```bash
 cargo build --release --locked
-packaging/mcpb.sh target/release/linkcraft linux-x86_64 linux 0.4.0 dist
+packaging/mcpb.sh target/release/linkcraft linux-x86_64 linux 0.5.0 dist
 ```
 
 ## MCP Registry entry
