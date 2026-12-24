@@ -280,6 +280,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # Two runs for the same tag must not change the same release at once.
+    concurrency:
+      group: publish-${{ needs.meta.outputs.tag }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -288,6 +292,27 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Check that every platform's files are there
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          export LC_ALL=C
+          printf '%s\n' \
+            "linkcraft-${VERSION}-linux-x86_64.deb" \
+            "linkcraft-${VERSION}-linux-x86_64.tar.gz" \
+            "LinkCraft-${VERSION}-macos-aarch64.dmg" \
+            "LinkCraft-${VERSION}-macos-x86_64.dmg" \
+            "linkcraft-${VERSION}-windows-x64-portable.zip" \
+            linkcraft-linux-x86_64.mcpb \
+            linkcraft-macos-aarch64.mcpb \
+            linkcraft-macos-x86_64.mcpb \
+            linkcraft-windows-x64.mcpb \
+            | sort > expected.txt
+          if ! diff expected.txt <(cd release-assets && printf '%s\n' * | sort); then
+            echo "::error::The built files differ from the expected list (< missing, > unexpected)."
+            exit 1
+          fi
 
       - name: Generate MCP Registry server.json
         env:
@@ -312,11 +337,49 @@ jobs:
           name: release-bundle-${{ needs.meta.outputs.tag }}
           path: release-assets/*
 
-      - name: Publish GitHub Release
+      - name: Fill a draft release, then publish it
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.meta.outputs.tag }}
-          name: LinkCraft ${{ needs.meta.outputs.tag }}
-          generate_release_notes: true
-          files: release-assets/*
+        shell: bash # adds -e and pipefail
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          export LC_ALL=C
+          (cat expected.txt; echo server.json; echo SHA256SUMS.txt) | sort > expected-release.txt
+          check_release_files() {
+            gh release view "$TAG" --json assets --jq '.assets[].name' | sort > attached.txt
+            diff expected-release.txt attached.txt
+          }
+
+          # Lists drafts too. Empty when the tag has no release yet.
+          DRAFT="$(gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          case "$DRAFT" in
+            "")
+              gh release create "$TAG" --draft --verify-tag --title "LinkCraft $TAG" --generate-notes
+              ;;
+            true)
+              echo "Continuing with the existing draft release."
+              ;;
+            false)
+              # People may have downloaded these files, so a rerun never replaces them.
+              if check_release_files; then
+                echo "::notice::$TAG is already published with every file; nothing was changed."
+                exit 0
+              fi
+              echo "::error::$TAG is already public but its files differ from the expected list."
+              exit 1
+              ;;
+            *)
+              echo "::error::$TAG has more than one release. Keep one, then re-run this job."
+              exit 1
+              ;;
+          esac
+
+          gh release upload "$TAG" release-assets/* --clobber
+          if ! check_release_files; then
+            echo "::error::The draft's files differ from the expected list (< missing, > unexpected); not publishing."
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false
