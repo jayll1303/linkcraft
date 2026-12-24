@@ -1,0 +1,97 @@
+name: Publish to MCP Registry
+
+on:
+  # TEMPORARY: first publish from this branch; a manual run needs the file on main.
+  push:
+    branches: [docs/mcp-registry-entry]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.2.3)"
+        required: true
+
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC login to the registry
+
+concurrency:
+  group: publish-mcp
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag || 'v0.4.0' }}
+      DRY_RUN: "true" # TEMPORARY
+      SERVER_NAME: io.github.jayll1303/linkcraft
+      REGISTRY: https://registry.modelcontextprotocol.io
+      MCP_PUBLISHER_VERSION: v1.8.41
+    defaults:
+      run:
+        shell: bash # adds -e and pipefail
+    steps:
+      - name: Check the tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The tag must look like v1.2.3"
+            exit 1
+          fi
+
+      - name: Check server.json and the bundles against the release
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          fetch() { curl --fail --location --silent --show-error --retry 3 --remote-name "$1"; }
+          fetch "$base/server.json"
+          fetch "$base/SHA256SUMS.txt"
+          grep -E ' [ *]?server\.json$' SHA256SUMS.txt | sha256sum -c -
+
+          jq -e --arg name "$SERVER_NAME" --arg version "${TAG#v}" \
+            '.name == $name and .version == $version and all(.packages[]; .version == $version)' \
+            server.json > /dev/null || { echo "::error::server.json is not $SERVER_NAME ${TAG#v}"; exit 1; }
+
+          # The entry must list exactly the release's bundles, with the same hashes.
+          jq -r '.packages[] | "\(.fileSha256) \(.identifier)"' server.json | sort > entry.txt
+          grep -E '\.mcpb$' SHA256SUMS.txt | sed -E "s|^([0-9a-f]{64}) [ *]|\1 $base/|" | sort > release.txt
+          diff entry.txt release.txt || { echo "::error::server.json does not match the release bundles"; exit 1; }
+          while read -r sum url; do
+            fetch "$url"
+            echo "$sum  ${url##*/}" | sha256sum -c -
+          done < entry.txt
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download and verify mcp-publisher
+        run: |
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --retry 3 --remote-name-all "$base/$archive" "$base/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate server.json
+
+      - name: Check whether this version is already listed
+        id: registry
+        run: |
+          url="$REGISTRY/v0.1/servers/${SERVER_NAME/\//%2F}/versions/${TAG#v}"
+          status="$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' "$url")"
+          case "$status" in
+            200) echo "::notice::$SERVER_NAME ${TAG#v} is already in the registry; nothing to publish."
+                 echo "listed=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "$SERVER_NAME ${TAG#v} is not in the registry yet."
+                 echo "listed=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::The registry answered HTTP $status"; exit 1 ;;
+          esac
+
+      - name: Log in and publish
+        if: steps.registry.outputs.listed == 'false' && env.DRY_RUN != 'true'
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json
