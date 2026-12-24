@@ -82,7 +82,7 @@ pub(super) fn update(text: String, base: &View, want: &Want) -> String {
         if want.flavor != Flavor::Flowchart {
             block.push(format!("%% @type {}", want.flavor.as_str()));
         }
-        let view = View::of(&text);
+        let view = want.read(&text);
         for n in &view.parsed.sheet.nodes {
             if let Some(w) = want.node(&n.key) {
                 block.push(pos_line(&n.key, w.node.rect));

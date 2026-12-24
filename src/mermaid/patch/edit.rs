@@ -22,13 +22,13 @@ use std::{
 /// Apply every stage. `None` when some change has no local edit.
 pub(super) fn minimal(base: &View, want: &Want) -> Option<String> {
     let mut text = rename_namespaces(base, want);
-    text = remove(&View::of(&text), want)?;
-    let view = View::of(&text);
+    text = remove(&want.read(&text), want)?;
+    let view = want.read(&text);
     text = splice(&text, relabel(&view, want, want.assign(&view))?);
-    text = members(&View::of(&text), want)?;
+    text = members(&want.read(&text), want)?;
     text = finish(text, want)?;
     // Moving statements can let another declaration of the same node win.
-    let view = View::of(&text);
+    let view = want.read(&text);
     let edits = relabel(&view, want, want.assign_moved(&view))?;
     Some(splice(&text, edits))
 }
@@ -40,13 +40,13 @@ pub(super) fn finish(text: String, want: &Want) -> Option<String> {
     let mut text = text;
     // An edge that leaves takes its nodes' mentions along, so look again.
     for _ in 0..4 {
-        let moved = move_nodes(&View::of(&text), want);
+        let moved = move_nodes(&want.read(&text), want);
         if moved == text {
             break;
         }
         text = moved;
     }
-    let text = add_missing(&View::of(&text), want);
+    let text = add_missing(&want.read(&text), want);
     Some(restyle(text, want))
 }
 
@@ -1240,7 +1240,7 @@ fn place_of(view: &View, parent: Option<&str>) -> Option<Place> {
 
 fn add_containers(mut text: String, want: &Want) -> Option<String> {
     for _ in 0..=want.nodes.len() {
-        let view = View::of(&text);
+        let view = want.read(&text);
         let missing: Vec<(&WantNode, Place)> = (want.nodes.iter())
             .filter(|n| n.node.kind == Kind::Container && !view.ids.contains_key(&n.key))
             .filter_map(|n| Some((n, place_of(&view, n.parent.as_deref())?)))
@@ -1277,7 +1277,7 @@ fn add_containers(mut text: String, want: &Want) -> Option<String> {
 /// Carry a container with everything inside it to its new parent, one at a time.
 fn move_containers(mut text: String, want: &Want) -> Option<String> {
     for _ in 0..=want.nodes.len() {
-        let view = View::of(&text);
+        let view = want.read(&text);
         let canon = view.canon.as_ref()?;
         let parent = |id: Option<Id>| id.map(|p| view.label(p));
         let moved = canon.nodes.iter().find_map(|n| {
@@ -1478,7 +1478,7 @@ fn restyle(text: String, want: &Want) -> String {
     if !styled {
         return text;
     }
-    let view = View::of(&text);
+    let view = want.read(&text);
     let index = Index::new(&view);
     let mut plan = Plan::default();
     let mut new = Vec::new();

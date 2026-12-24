@@ -20,6 +20,7 @@ use super::{encode_keyed, flavor_of, source_map::StmtKind, Flavor};
 use crate::model::{Id, Sheet};
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
 };
 use want::{View, Want};
@@ -101,7 +102,7 @@ impl Source {
                 ids,
             };
         }
-        let base = View::of(&self.text);
+        let base = Rc::new(View::of(&self.text));
         let Some(want) = Want::new(&base, &self.sheet, &self.keys, sheet, unplaced) else {
             return self.fresh(sheet, base.parsed.flavor);
         };

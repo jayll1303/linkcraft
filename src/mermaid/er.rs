@@ -7,7 +7,7 @@
 //! relationships are dashed.
 
 use super::{
-    assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction,
+    assign_keys, class_box, clean_label, content_lines, decode_label, next_id, parse_direction,
     source_map::{reference_kind, SourceMap, StmtKind},
 };
 use crate::{
@@ -81,7 +81,7 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
             if let (Some(a), Some(b)) = (a, b) {
                 let mut id = None;
                 if a != b {
-                    let mut link = Link::new(sheet.next(), a, b);
+                    let mut link = Link::new(next_id(&sheet), a, b);
                     id = Some(link.id);
                     link.text = rel.label;
                     link.dashed = rel.dashed;
@@ -146,7 +146,7 @@ impl Entities {
             }
             return Some(id);
         }
-        let id = sheet.next();
+        let id = next_id(sheet);
         let mut n = crate::model::Node::new(id, Kind::Class, eframe::egui::pos2(60., 60.), 1);
         n.text = label.unwrap_or_else(|| key.clone());
         n.bold = true;
