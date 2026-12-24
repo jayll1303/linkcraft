@@ -1279,13 +1279,7 @@ impl Editor {
                 ui.add_space(8.);
                 let mut edited = false;
                 ScrollArea::vertical().show(ui, |ui| {
-                    let resp = ui.add(
-                        TextEdit::multiline(&mut self.mermaid_text)
-                            .code_editor()
-                            .desired_rows(22)
-                            .desired_width(f32::INFINITY),
-                    );
-                    edited = resp.changed();
+                    edited = self.mermaid_editor(ui);
                 });
                 if edited && self.mermaid_live {
                     self.mermaid_dirty_at = Some(ctx.input(|i| i.time));

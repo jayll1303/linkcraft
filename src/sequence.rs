@@ -29,6 +29,21 @@ pub enum Event {
     End(Id),
 }
 
+impl Event {
+    /// The shape or connector it is about.
+    pub fn id(&self) -> Id {
+        match *self {
+            Event::Message(id)
+            | Event::Activate(id)
+            | Event::Deactivate(id)
+            | Event::Note(id)
+            | Event::Frame(id)
+            | Event::Section(id)
+            | Event::End(id) => id,
+        }
+    }
+}
+
 /// Where a note sits relative to the participants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
