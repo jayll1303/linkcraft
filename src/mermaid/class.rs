@@ -7,7 +7,7 @@
 //! [`Link::end_labels`]. `namespace` blocks become containers.
 
 use super::{
-    assign_keys, class_box, clean_label, content_lines, decode_label, parse_direction,
+    assign_keys, class_box, clean_label, content_lines, decode_label, next_id, parse_direction,
     source_map::{reference_kind, SourceMap, StmtKind},
 };
 use crate::{
@@ -61,7 +61,7 @@ impl Classes {
             }
             return Some(id);
         }
-        let id = sheet.next();
+        let id = next_id(sheet);
         let mut n = Node::new(id, Kind::Class, pos2(60., 60.), 1);
         n.text = title.unwrap_or_else(|| key.clone());
         n.bold = true;
@@ -162,7 +162,7 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
         if lower.starts_with("namespace ") {
             let name = line[10..].trim().trim_end_matches('{').trim();
             if !name.is_empty() {
-                let id = sheet.next();
+                let id = next_id(&sheet);
                 let mut ns = Node::new(id, Kind::Container, pos2(60., 60.), 1);
                 ns.text = name.to_string();
                 ns.bold = true;
@@ -218,7 +218,7 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
             if let (Some(a), Some(b)) = (a, b) {
                 let mut id = None;
                 if a != b {
-                    let mut link = Link::new(sheet.next(), a, b);
+                    let mut link = Link::new(next_id(&sheet), a, b);
                     id = Some(link.id);
                     link.text = rel.label;
                     link.dashed = rel.dashed;

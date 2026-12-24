@@ -16,10 +16,15 @@ mod layout_lines;
 mod lines;
 mod want;
 
-use super::{encode_keyed, flavor_of, source_map::StmtKind, Flavor};
+use super::{
+    encode_keyed, flavor_of,
+    source_map::{Stmt, StmtKind},
+    Flavor,
+};
 use crate::model::{Id, Sheet};
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
 };
 use want::{View, Want};
@@ -101,9 +106,9 @@ impl Source {
                 ids,
             };
         }
-        let base = View::of(&self.text);
+        let base = Rc::new(View::of(&self.text));
         let Some(want) = Want::new(&base, &self.sheet, &self.keys, sheet, unplaced) else {
-            return self.fresh(sheet, base.parsed.flavor);
+            return self.fresh(&base, sheet);
         };
         if let Some(text) = edit::minimal(&base, &want) {
             let text = layout_lines::update(text, &base, &want);
@@ -117,7 +122,7 @@ impl Source {
             }
         }
         self.rewrite(&base, &want)
-            .unwrap_or_else(|| self.fresh(sheet, base.parsed.flavor))
+            .unwrap_or_else(|| self.fresh(&base, sheet))
     }
 
     /// Write the body again, keeping everything that is not a node or a link.
@@ -148,7 +153,17 @@ impl Source {
         }
         let at = at.unwrap_or(header.map_or(0, |i| i + 1));
         for i in drop {
-            text.lines[i].drop_code(&self.text);
+            let line = &mut text.lines[i];
+            let kept: Vec<String> = base
+                .stmts_in(&line.range)
+                .filter_map(|s| disabled(base, s))
+                .collect();
+            line.drop_code(&self.text);
+            if !kept.is_empty() {
+                let note = if line.removed { "" } else { line.text.trim() };
+                line.text = format!("    {} {note}", kept.join(" ")).trim_end().into();
+                line.removed = false;
+            }
         }
         text.insert(at, body);
         let text = edit::finish(text.join(), want)?;
@@ -161,29 +176,127 @@ impl Source {
         })
     }
 
-    /// Last resort: a new text, with the comments of the old one on top.
-    fn fresh(&self, sheet: &Sheet, flavor: Flavor) -> Patched {
-        let comments = self.text.lines().filter(|line| {
-            let t = line.trim();
-            t.starts_with("%%") && !layout_lines::is_layout(t)
-        });
-        write(comments, sheet, flavor)
+    /// Last resort: a new text between the front matter and comments of the old
+    /// one and the statements that draw nothing.
+    fn fresh(&self, base: &View, sheet: &Sheet) -> Patched {
+        let mut top = String::new();
+        let mut lines = self.text.lines().peekable();
+        if lines.peek().is_some_and(|l| l.trim() == "---") {
+            let rest = lines.by_ref().skip(1);
+            let inside: Vec<&str> = rest.take_while(|l| l.trim() != "---").collect();
+            top = format!("---\n{}\n---\n", inside.join("\n"));
+        }
+        for line in lines {
+            let comment = line.find("%%").map(|at| line[at..].trim_end());
+            if let Some(c) = comment.filter(|c| !layout_lines::is_layout(c)) {
+                top += &format!("{c}\n");
+            }
+        }
+        let mut new = write(top, sheet, base.parsed.flavor);
+        for s in base.stmts() {
+            let kept = match s.kind {
+                StmtKind::Refs(_) | StmtKind::Other => Some(base.at(&s.range).to_string()),
+                _ => disabled(base, s),
+            };
+            if let Some(kept) = kept {
+                new.text += &format!("    {kept}\n");
+            }
+        }
+        if self.text.contains("\r\n") {
+            new.text = new.text.replace("\r\n", "\n").replace('\n', "\r\n");
+        }
+        new
     }
+}
+
+/// A statement that only fits the old body, as a comment so that it is not lost.
+fn disabled(base: &View, s: &Stmt) -> Option<String> {
+    let inside = matches!(s.kind, StmtKind::Refs(_) | StmtKind::Other) && s.parent.is_some();
+    let fits_old = matches!(s.kind, StmtKind::LinkRefs(_) | StmtKind::Direction);
+    (inside || fits_old).then(|| format!("%% {}", base.at(&s.range)))
 }
 
 /// `sheet` as a new Mermaid text.
 pub fn write_new(sheet: &Sheet) -> Patched {
-    write(std::iter::empty(), sheet, flavor_of(sheet))
+    write(String::new(), sheet, flavor_of(sheet))
 }
 
-fn write<'a>(comments: impl Iterator<Item = &'a str>, sheet: &Sheet, flavor: Flavor) -> Patched {
+fn write(mut text: String, sheet: &Sheet, flavor: Flavor) -> Patched {
     let (body, keys) = encode_keyed(sheet, flavor);
-    let mut text: String = comments.flat_map(|line| [line, "\n"]).collect();
     text.push_str(&body);
     let ids = View::of(&text).ids_of(sheet, &keys);
     Patched {
         text,
         scope: Scope::Rewritten,
         ids,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mermaid::decode;
+
+    const TEXT: &str = "---
+title: T
+---
+%%{init: {}}%%
+flowchart LR
+    %% why
+    A[One] --> B[Two]  %% first
+    subgraph S
+        direction TB
+        accTitle: inside
+        C
+    end
+    classDef hot fill:#f00
+    class A hot
+    linkStyle 0 stroke:#f00
+    ??? unknown
+";
+
+    /// Neither fallback is reached by ordinary edits, so they are called directly.
+    #[test]
+    fn wider_rewrites_lose_no_text() {
+        for eol in ["\n", "\r\n"] {
+            let text = TEXT.replace('\n', eol);
+            let mut sheet = decode(&text).unwrap();
+            let source = Source::new(&text, &sheet);
+            sheet.nodes[0].text = "Uno".into();
+            let base = Rc::new(View::of(&text));
+            let none = HashSet::new();
+            let want = Want::new(&base, &source.sheet, &source.keys, &sheet, &none).unwrap();
+            for new in [
+                source.rewrite(&base, &want).unwrap(),
+                source.fresh(&base, &sheet),
+            ] {
+                assert_eq!(new.scope, Scope::Rewritten);
+                assert!(new
+                    .text
+                    .starts_with(&format!("---{eol}title: T{eol}---{eol}")));
+                for part in [
+                    "%%{init: {}}%%",
+                    "%% why",
+                    "%% first",
+                    "direction TB",
+                    "accTitle: inside",
+                    "classDef hot fill:#f00",
+                    "class A hot",
+                    "linkStyle 0 stroke:#f00",
+                    "??? unknown",
+                ] {
+                    assert!(new.text.contains(part), "lost {part}:\n{}", new.text);
+                }
+                assert_eq!(
+                    new.text.matches('\n').count(),
+                    new.text.matches(eol).count()
+                );
+                let back = decode(&new.text).unwrap();
+                assert_eq!(back.nodes.len(), sheet.nodes.len(), "{}", new.text);
+                assert!(back.nodes.iter().any(|n| n.text == "Uno"));
+                assert_eq!(back.links.len(), 1);
+                assert_eq!(new.ids.len(), sheet.nodes.len() + sheet.links.len());
+            }
+        }
     }
 }

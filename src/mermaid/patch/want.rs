@@ -12,8 +12,10 @@ use crate::{
     model::{Id, Kind, Link, Node, Sheet, COLORS},
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
+    rc::Rc,
 };
 
 pub(super) type Pair = (String, String);
@@ -135,11 +137,13 @@ pub(super) struct Want {
     pub kept: HashSet<String>,
     /// Namespaces to rename, old key to new.
     pub renamed: HashMap<String, String>,
+    /// The last reading: most stages leave the text as it is.
+    last: RefCell<Rc<View>>,
 }
 
 impl Want {
     pub fn new(
-        base: &View,
+        base: &Rc<View>,
         before: &Sheet,
         keys: &HashMap<Id, String>,
         now: &Sheet,
@@ -323,7 +327,16 @@ impl Want {
             links,
             kept,
             renamed,
+            last: RefCell::new(base.clone()),
         })
+    }
+
+    pub fn read(&self, text: &str) -> Rc<View> {
+        let mut last = self.last.borrow_mut();
+        if last.text != text {
+            *last = Rc::new(View::of(text));
+        }
+        last.clone()
     }
 
     pub fn node(&self, key: &str) -> Option<&WantNode> {
@@ -430,7 +443,7 @@ impl Want {
     /// Does `text` draw exactly the wanted diagram? Positions are only compared
     /// where the text stores them. Gives the id in `text` of each canvas id.
     pub fn matches(&self, text: &str) -> Option<HashMap<Id, Id>> {
-        let view = View::of(text);
+        let view = self.read(text);
         let canon = view.canon.as_ref()?;
         let mut ids = HashMap::new();
         if view.parsed.flavor != self.flavor && !self.nodes.is_empty()

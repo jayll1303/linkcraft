@@ -219,13 +219,13 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
             let (sg_key, sg_title) = parse_subgraph_header(rest);
             // An edge may have named the subgraph before its header.
             let known = key_to_id.get(&sg_key).copied();
-            let cid = known.unwrap_or_else(|| sheet.next());
+            let cid = known.unwrap_or_else(|| next_id(&sheet));
             if known.is_none() {
                 sheet
                     .nodes
                     .push(Node::new(cid, Kind::Container, pos2(60., 60.), 1));
             }
-            if let Some(cont) = sheet.nodes.iter_mut().find(|n| n.id == cid) {
+            if let Some(cont) = parsed_node(&mut sheet, cid) {
                 cont.kind = Kind::Container;
                 cont.rect = Rect::from_min_size(cont.rect.min, Kind::Container.size());
                 cont.text = sg_title;
@@ -278,7 +278,7 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
                 for b in &groups[i + 1] {
                     let mut id = None;
                     if a.node != b.node && !edge.invisible {
-                        let mut link = Link::new(sheet.next(), a.node, b.node);
+                        let mut link = Link::new(next_id(&sheet), a.node, b.node);
                         link.text = edge.label.map(decode_label).unwrap_or_default();
                         link.dashed = edge.dashed;
                         link.start_arrow = edge.start_arrow;
@@ -980,6 +980,18 @@ fn parse_subgraph_header(rest: &str) -> (String, String) {
     (key, cleaned)
 }
 
+/// [`Sheet::next`] without the search: parsers number shapes and connectors in
+/// reading order and never remove one.
+fn next_id(sheet: &Sheet) -> Id {
+    (sheet.nodes.len() + sheet.links.len()) as Id + 2
+}
+
+/// The node with this id while the parser is still adding them in order.
+fn parsed_node(sheet: &mut Sheet, id: Id) -> Option<&mut Node> {
+    let at = sheet.nodes.binary_search_by_key(&id, |n| n.id).ok()?;
+    sheet.nodes.get_mut(at)
+}
+
 /// The first container that mentions a node owns it, unless that is the node
 /// itself or something inside it.
 fn adopt(sheet: &mut Sheet, id: Id, parent: Option<Id>) {
@@ -988,7 +1000,7 @@ fn adopt(sheet: &mut Sheet, id: Id, parent: Option<Id>) {
     };
     let mut above = std::iter::successors(Some(p), |p| sheet.node(*p)?.parent);
     if sheet.node(id).is_some_and(|n| n.parent.is_none()) && above.all(|a| a != id) {
-        if let Some(n) = sheet.nodes.iter_mut().find(|n| n.id == id) {
+        if let Some(n) = parsed_node(sheet, id) {
             n.parent = Some(p);
         }
     }
@@ -1001,7 +1013,7 @@ fn upsert_node(
     parent: Option<Id>,
 ) -> Id {
     if let Some(&existing) = key_to_id.get(&expr.name) {
-        if let Some(node) = sheet.nodes.iter_mut().find(|n| n.id == existing) {
+        if let Some(node) = parsed_node(sheet, existing) {
             if let Some(k) = expr.kind.filter(|_| node.kind != Kind::Container) {
                 node.kind = k;
                 node.rect = Rect::from_min_size(node.rect.min, k.size());
@@ -1016,7 +1028,7 @@ fn upsert_node(
 
     let kind = expr.kind.unwrap_or(Kind::Round);
     let color = default_color_for_kind(kind);
-    let id = sheet.next();
+    let id = next_id(sheet);
     let mut node = Node::new(id, kind, pos2(60., 60.), color);
     node.text = expr.text().unwrap_or_else(|| expr.name.clone());
     node.bold = true;
