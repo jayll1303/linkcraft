@@ -86,7 +86,7 @@ const ARROWS: &[(&str, bool, bool, Option<Head>)] = &[
     ("-)", false, false, Some(Head::Open)),
 ];
 
-fn is_valid_key(k: &str) -> bool {
+pub(super) fn is_valid_key(k: &str) -> bool {
     !k.is_empty()
         && k.chars().all(|c| c.is_alphanumeric() || c == '_')
         && !KEYWORDS.contains(&k.to_lowercase().as_str())
@@ -97,7 +97,7 @@ fn is_valid_key(k: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Mermaid treats `;` as a line end and `#` as the start of an entity.
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.replace("\r\n", "\n").trim().chars() {
         match c {
@@ -131,7 +131,7 @@ fn entity(s: &str) -> Option<(char, usize)> {
     Some((c, end + 2))
 }
 
-fn unescape(text: &str) -> String {
+pub(super) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
@@ -217,6 +217,12 @@ pub(super) struct Rows {
     places: HashMap<Id, Place>,
     /// Why the text cannot be read.
     pub error: Option<String>,
+}
+
+impl Rows {
+    pub fn columns(&self) -> &[Id] {
+        &self.order
+    }
 }
 
 struct Parser<'a> {
@@ -636,6 +642,11 @@ fn with_prior(mut saved: SavedLayout, prior: Option<&Sheet>) -> SavedLayout {
     saved
 }
 
+/// The statements for `sheet`, without layout comments.
+pub(super) fn encode_body(sheet: &Sheet) -> String {
+    write_body(sheet).0
+}
+
 /// `sheet` with every saved position applied, or `None` when one is missing.
 fn restore(sheet: &Sheet, saved: SavedLayout) -> Option<Sheet> {
     let mut out = sheet.clone();
@@ -661,104 +672,169 @@ fn restore(sheet: &Sheet, saved: SavedLayout) -> Option<Sheet> {
 // Writing
 // ---------------------------------------------------------------------------
 
-/// Statements for the sheet, plus the name each written shape has in the layout
-/// comments: the participant key, or its number among shapes of that kind.
-fn write_body(sheet: &Sheet) -> (String, HashMap<Id, String>) {
+/// One statement as LinkCraft writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Line {
+    pub event: Event,
+    /// Keyword, arrow, or place of a note.
+    pub word: &'static str,
+    /// The life lines it names.
+    pub who: Vec<Id>,
+    /// Its text, escaped.
+    pub rest: String,
+    /// How many blocks are around it.
+    level: usize,
+}
+
+impl Line {
+    pub fn show(&self, names: &HashMap<Id, String>) -> String {
+        let name = |i: usize| names[&self.who[i]].as_str();
+        let Self { word, rest, .. } = self;
+        let text = match self.event {
+            Event::Message(_) => format!("{}{word}{}: {rest}", name(0), name(1)),
+            Event::Activate(_) | Event::Deactivate(_) => format!("{word} {}", name(0)),
+            Event::Note(_) => format!("Note {}: {rest}", self.place(names)),
+            Event::Frame(_) | Event::Section(_) | Event::End(_) => format!("{word} {rest}"),
+        };
+        text.trim_end().to_string()
+    }
+
+    /// `right of A`, `over A,B`.
+    pub fn place(&self, names: &HashMap<Id, String>) -> String {
+        let who: Vec<&str> = self.who.iter().map(|id| names[id].as_str()).collect();
+        format!("{} {}", self.word, who.join(","))
+    }
+}
+
+/// The statements after the participants, in reading order.
+pub(super) fn body(sheet: &Sheet) -> Vec<Line> {
     let lifelines = sequence::participants(sheet);
-    let mut people = Sheet::blank("");
-    people.nodes = lifelines.iter().map(|n| (*n).clone()).collect();
-    let mut names = super::assign_keys(&people, is_valid_key);
     let nodes: HashMap<Id, &Node> = sheet.nodes.iter().map(|n| (n.id, n)).collect();
     let links: HashMap<Id, &Link> = sheet.links.iter().map(|l| (l.id, l)).collect();
-    let mut out = String::from("sequenceDiagram\n");
-    for n in &lifelines {
-        let key = &names[&n.id];
-        let word = if n.kind == Kind::ActorLifeline {
-            "actor"
-        } else {
-            "participant"
-        };
-        let label = escape(&n.text);
-        if label.is_empty() || label == *key {
-            out.push_str(&format!("    {word} {key}\n"));
-        } else {
-            out.push_str(&format!("    {word} {key} as {label}\n"));
-        }
-    }
     let owner: HashMap<Id, Id> = sheet
         .nodes
         .iter()
         .filter(|n| n.kind.is_lifeline() || n.kind == Kind::Activation)
         .filter_map(|n| Some((n.id, sequence::lifeline_of(sheet, n.id)?.id)))
         .collect();
-    let mut counts = [0usize; 4];
-    let mut number = |slot: usize, prefix: &str| {
-        counts[slot] += 1;
-        format!("{prefix}.{}", counts[slot])
-    };
-    let mut depth = 1usize;
     let mut blocks: Vec<&'static str> = Vec::new();
-    for e in sequence::events(sheet) {
-        let mut level = depth;
-        let line = match e {
+    let mut out = Vec::new();
+    for event in sequence::events(sheet) {
+        let mut level = blocks.len();
+        let (word, who, rest) = match event {
             Event::Message(id) => {
                 let l = links[&id];
                 let (from, to, both, head) = sequence::message_ends(l);
-                let op = arrow_for(l.dashed, both, head);
-                let text = escape(&l.text);
-                format!("{}{op}{}: {text}", names[&owner[&from]], names[&owner[&to]])
-                    .trim_end()
-                    .to_string()
+                let who = vec![owner[&from], owner[&to]];
+                (arrow_for(l.dashed, both, head), who, escape(&l.text))
             }
-            Event::Activate(id) => {
-                names.insert(id, number(0, "bar"));
-                format!("activate {}", names[&owner[&id]])
-            }
-            Event::Deactivate(id) => format!("deactivate {}", names[&owner[&id]]),
+            Event::Activate(id) => ("activate", vec![owner[&id]], String::new()),
+            Event::Deactivate(id) => ("deactivate", vec![owner[&id]], String::new()),
             Event::Note(id) => {
                 let Some(place) = sequence::note_place(nodes[&id], &lifelines) else {
                     continue;
                 };
-                names.insert(id, number(1, "note"));
-                let place = match place {
-                    Place::LeftOf(a) => format!("left of {}", names[&a]),
-                    Place::RightOf(a) => format!("right of {}", names[&a]),
-                    Place::Over(a, b) if a == b => format!("over {}", names[&a]),
-                    Place::Over(a, b) => format!("over {},{}", names[&a], names[&b]),
+                let (word, who) = match place {
+                    Place::LeftOf(a) => ("left of", vec![a]),
+                    Place::RightOf(a) => ("right of", vec![a]),
+                    Place::Over(a, b) if a == b => ("over", vec![a]),
+                    Place::Over(a, b) => ("over", vec![a, b]),
                 };
-                format!("Note {place}: {}", escape(&nodes[&id].text))
-                    .trim_end()
-                    .to_string()
+                (word, who, escape(&nodes[&id].text))
             }
             Event::Frame(id) => {
-                names.insert(id, number(2, "block"));
                 let label = one_line(&nodes[&id].text);
                 let (word, rest) = sequence::block_label(&label);
                 blocks.push(word);
-                depth += 1;
-                format!("{word} {}", escape(rest)).trim_end().to_string()
+                (word, vec![], escape(rest))
             }
             Event::Section(id) => {
-                names.insert(id, number(3, "section"));
-                level = depth.saturating_sub(1);
+                level = level.saturating_sub(1);
                 let word = blocks
                     .last()
                     .and_then(|b| sequence::section_word(b))
                     .unwrap_or("else");
                 let label = one_line(&nodes[&id].text);
-                let rest = strip_word(&label, word).unwrap_or(&label);
-                format!("{word} {}", escape(rest)).trim_end().to_string()
+                // The keyword may still be that of the block's former kind.
+                let rest = ([word, "else", "and", "option"].iter())
+                    .find_map(|w| strip_word(&label, w))
+                    .unwrap_or(&label);
+                (word, vec![], escape(rest))
             }
             Event::End(_) => {
                 blocks.pop();
-                depth = depth.saturating_sub(1).max(1);
-                level = depth;
-                "end".into()
+                level = blocks.len();
+                ("end", vec![], String::new())
             }
         };
-        out.push_str(&"    ".repeat(level.min(12)));
-        out.push_str(&line);
+        out.push(Line {
+            event,
+            word,
+            who,
+            rest,
+            level,
+        });
+    }
+    // Bars that start (or end) one after the other do so at the same moment in
+    // the text: the order between participants is that of their columns.
+    let column: HashMap<Id, usize> = (lifelines.iter().enumerate())
+        .map(|(i, n)| (n.id, i))
+        .collect();
+    let bars = |l: &Line| match l.event {
+        Event::Activate(_) => 1,
+        Event::Deactivate(_) => 2,
+        _ => 0,
+    };
+    for run in out.chunk_by_mut(|a, b| bars(a) > 0 && bars(a) == bars(b)) {
+        run.sort_by_key(|l| l.who.first().map(|id| column[id]));
+    }
+    out
+}
+
+/// `participant A as Label`.
+pub(super) fn declare(n: &Node, name: &str) -> String {
+    let word = declare_word(n.kind);
+    let label = escape(&n.text);
+    if label.is_empty() || label == name {
+        format!("{word} {name}")
+    } else {
+        format!("{word} {name} as {label}")
+    }
+}
+
+pub(super) fn declare_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::ActorLifeline => "actor",
+        _ => "participant",
+    }
+}
+
+/// Statements for the sheet, plus the name each written shape has in the layout
+/// comments: the participant key, or its number among shapes of that kind.
+fn write_body(sheet: &Sheet) -> (String, HashMap<Id, String>) {
+    let mut people = Sheet::blank("");
+    people.nodes = (sequence::participants(sheet).into_iter().cloned()).collect();
+    let mut names = super::assign_keys(&people, is_valid_key);
+    let mut out = String::from("sequenceDiagram\n");
+    for n in &people.nodes {
+        out.push_str(&format!("    {}\n", declare(n, &names[&n.id])));
+    }
+    let mut counts = [0usize; 4];
+    for line in body(sheet) {
+        let numbered = match line.event {
+            Event::Activate(id) => Some((id, 0, "bar")),
+            Event::Note(id) => Some((id, 1, "note")),
+            Event::Frame(id) => Some((id, 2, "block")),
+            Event::Section(id) => Some((id, 3, "section")),
+            _ => None,
+        };
+        out.push_str(&"    ".repeat((line.level + 1).min(12)));
+        out.push_str(&line.show(&names));
         out.push('\n');
+        if let Some((id, slot, prefix)) = numbered {
+            counts[slot] += 1;
+            names.insert(id, format!("{prefix}.{}", counts[slot]));
+        }
     }
     (out, names)
 }

@@ -56,13 +56,13 @@ pub(super) fn finish(text: String, want: &Want) -> Option<String> {
 
 /// Text that replaces a statement or becomes a new line, with the old positions
 /// (in `linkStyle` order) of the links it draws; `None` marks a new link.
-struct Piece {
+pub(super) struct Piece {
     text: String,
     links: Vec<Option<usize>>,
 }
 
 impl Piece {
-    fn new(text: impl Into<String>) -> Self {
+    pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             links: vec![],
@@ -71,7 +71,7 @@ impl Piece {
 }
 
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     /// After the last node or edge that is outside every container.
     Top,
     /// Last in a container.
@@ -81,26 +81,26 @@ enum Place {
 }
 
 #[derive(Default)]
-struct Plan {
-    replace: HashMap<usize, Vec<Piece>>,
-    before: BTreeMap<usize, Vec<Piece>>,
-    after: BTreeMap<usize, Vec<Piece>>,
+pub(super) struct Plan {
+    pub replace: HashMap<usize, Vec<Piece>>,
+    pub before: BTreeMap<usize, Vec<Piece>>,
+    pub after: BTreeMap<usize, Vec<Piece>>,
     /// Whole lines to carry elsewhere.
-    moves: Vec<(Range<usize>, Place)>,
+    pub moves: Vec<(Range<usize>, Place)>,
 }
 
 /// Where each statement sits, computed once per reading.
-struct Index<'a> {
-    view: &'a View,
+pub(super) struct Index<'a> {
+    pub view: &'a View,
     lines: Lines,
-    line_of: Vec<usize>,
+    pub line_of: Vec<usize>,
     /// Position of each statement's first link in `linkStyle` order.
     first_link: Vec<usize>,
-    unit: String,
+    pub unit: String,
 }
 
 impl<'a> Index<'a> {
-    fn new(view: &'a View) -> Self {
+    pub fn new(view: &'a View) -> Self {
         let lines = Lines::new(&view.text);
         let line_of: Vec<usize> = (view.stmts().iter())
             .map(|s| lines.lines.partition_point(|l| l.range.end < s.range.start))
@@ -125,7 +125,8 @@ impl<'a> Index<'a> {
             .filter(|(_, s)| s.parent.is_none())
             .find_map(|(i, s)| {
                 let indent = index.indent(index.line_of[i]);
-                (matches!(s.kind, StmtKind::Graph { .. }) && !indent.is_empty()).then_some(indent)
+                (matches!(s.kind, StmtKind::Graph { .. } | StmtKind::Step(_)) && !indent.is_empty())
+                    .then_some(indent)
             });
         if let Some(step) = step {
             index.unit = step;
@@ -133,12 +134,12 @@ impl<'a> Index<'a> {
         index
     }
 
-    fn indent(&self, line: usize) -> String {
+    pub fn indent(&self, line: usize) -> String {
         let text = self.view.at(&self.lines.lines[line].range);
         text[..text.len() - text.trim_start().len()].to_string()
     }
 
-    fn is_first(&self, stmt: usize) -> bool {
+    pub fn is_first(&self, stmt: usize) -> bool {
         stmt == 0 || self.line_of[stmt - 1] != self.line_of[stmt]
     }
 
@@ -308,7 +309,7 @@ impl<'a> Index<'a> {
     }
 
     /// New text plus, for every link in it, the position it had before.
-    fn apply(mut self, mut plan: Plan) -> (String, Vec<Option<usize>>) {
+    pub fn apply(mut self, mut plan: Plan) -> (String, Vec<Option<usize>>) {
         let view = self.view;
         let mut by_line: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (i, line) in self.line_of.iter().enumerate() {
@@ -477,7 +478,7 @@ fn run(index: Index, plan: Plan) -> String {
 }
 
 /// Replace byte ranges, which must not overlap.
-fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+pub(super) fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
     edits.sort_by_key(|(r, _)| (r.start, r.end));
     let mut out = String::with_capacity(text.len());
     let mut at = 0;

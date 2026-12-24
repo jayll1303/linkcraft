@@ -84,6 +84,7 @@ fn parse(source: &str) -> Result<Parsed, String> {
     }
     let empty = match parsed.flavor {
         Flavor::Class => parsed.sheet.nodes.iter().all(|n| n.kind == Kind::Container),
+        Flavor::Sequence => !parsed.sheet.nodes.iter().any(|n| n.kind.is_lifeline()),
         _ => parsed.sheet.nodes.is_empty(),
     };
     if !empty {

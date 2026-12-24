@@ -61,6 +61,100 @@ pub(super) fn rename(text: String, renamed: &HashMap<String, String>) -> String 
     lines.join()
 }
 
+/// Take the layout lines of `full` over into `text`, which may already have some.
+/// Lines about names that are not `known` are left alone.
+pub(super) fn replace(text: String, full: &str, known: &dyn Fn(&str) -> bool) -> String {
+    let new: Vec<&str> = (full.lines())
+        .skip_while(|l| l.trim() != LAYOUT_NOTE)
+        .collect();
+    let mut lines = Lines::new(&text);
+    if !has_positions(&text) {
+        for l in &mut lines.lines {
+            l.removed = matches!(entry(&l.text), Some(Entry::Route(..)));
+        }
+        if !new.is_empty() {
+            let end = lines.lines.len();
+            let block = std::iter::once("").chain(new).map(String::from).collect();
+            lines.insert(end, block);
+        }
+        return lines.join();
+    }
+    let mut wanted: Vec<(String, &str)> = Vec::new();
+    let mut routes: Vec<&str> = Vec::new();
+    for l in new {
+        match entry(l) {
+            Some(Entry::Pos(key)) => wanted.push((key, l)),
+            Some(Entry::Route(..)) => routes.push(l),
+            None => {}
+        }
+    }
+    let mut last = 0;
+    for (i, l) in lines.lines.iter_mut().enumerate() {
+        let Some(Entry::Pos(key)) = entry(&l.text) else {
+            continue;
+        };
+        last = i + 1;
+        match wanted.iter().position(|(k, _)| *k == key) {
+            Some(w) => {
+                let (_, new) = wanted.remove(w);
+                let saved = |l: &str| positions(l).pos.remove(&key);
+                let same = saved(&l.text)
+                    .zip(saved(new))
+                    .is_some_and(|(a, b)| same(a, b));
+                if !same {
+                    l.text = reindent(l, new);
+                }
+            }
+            None => l.removed = known(&key),
+        }
+    }
+    let missing = wanted.into_iter().map(|(_, l)| l.to_string()).collect();
+    lines.insert(last, missing);
+    let text = lines.join();
+
+    // Routes count in reading order: keep the longest part that is still right.
+    let mut lines = Lines::new(&text);
+    let own: Vec<usize> = (lines.lines.iter().enumerate())
+        .filter(|(_, l)| match entry(&l.text) {
+            Some(Entry::Route(a, b)) => known(&a) && known(&b),
+            _ => false,
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let end = (lines.lines.iter())
+        .rposition(|l| entry(&l.text).is_some())
+        .map_or(lines.lines.len(), |i| i + 1);
+    let same = |i: usize, j: usize| lines.lines[own[i]].text.trim() == routes[j];
+    let mut head = 0;
+    while head < own.len().min(routes.len()) && same(head, head) {
+        head += 1;
+    }
+    let mut tail = 0;
+    while tail < own.len().min(routes.len()) - head
+        && same(own.len() - 1 - tail, routes.len() - 1 - tail)
+    {
+        tail += 1;
+    }
+    let (old, new) = (
+        &own[head..own.len() - tail],
+        &routes[head..routes.len() - tail],
+    );
+    let both = old.len().min(new.len());
+    let at = match (both.checked_sub(1), head.checked_sub(1)) {
+        (Some(k), _) => old[k] + 1,
+        (None, Some(h)) => own[h] + 1,
+        (None, None) => own.first().copied().unwrap_or(end),
+    };
+    for (i, new) in old.iter().zip(new) {
+        lines.lines[*i].text = reindent(&lines.lines[*i], new);
+    }
+    for i in &old[both..] {
+        lines.lines[*i].removed = true;
+    }
+    lines.insert(at, new[both..].iter().map(|l| l.to_string()).collect());
+    lines.join()
+}
+
 pub(super) fn update(text: String, base: &View, want: &Want) -> String {
     let mut lines = Lines::new(&text);
     let entries: Vec<Option<Entry>> = lines.lines.iter().map(|l| entry(&l.text)).collect();

@@ -17,7 +17,7 @@ const LEFT: f32 = 60.;
 const NOTE_GAP: f32 = 14.;
 
 /// One step of a sequence diagram, in reading order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Event {
     Message(Id),
     Activate(Id),
@@ -52,24 +52,41 @@ pub enum Place {
     Over(Id, Id),
 }
 
+/// Does a sequence diagram have a place for this shape?
+pub fn is_part(k: Kind) -> bool {
+    use Kind::{Activation, Frame, Note, Section};
+    k.is_lifeline() || matches!(k, Activation | Frame | Section | Note)
+}
+
 /// True when every shape and connector has a place in a sequence diagram.
 pub fn is_sequence(sheet: &Sheet) -> bool {
     if !sheet.nodes.iter().any(|n| n.kind.is_lifeline()) {
         return false;
     }
-    let known = |k: Kind| {
-        k.is_lifeline()
-            || matches!(
-                k,
-                Kind::Activation | Kind::Frame | Kind::Section | Kind::Note
-            )
-    };
     let index = Index::new(sheet);
-    sheet.nodes.iter().all(|n| known(n.kind))
+    sheet.nodes.iter().all(|n| is_part(n.kind))
         && sheet
             .links
             .iter()
             .all(|l| index.owner(l.from).is_some() && index.owner(l.to).is_some())
+}
+
+/// `sheet` without the shapes and connectors a sequence diagram has no place for.
+pub fn supported(sheet: &Sheet) -> Sheet {
+    let mut out = sheet.clone();
+    out.nodes.retain(|n| is_part(n.kind));
+    let ids: HashSet<Id> = out.nodes.iter().map(|n| n.id).collect();
+    for n in &mut out.nodes {
+        n.parent = n.parent.filter(|p| ids.contains(p));
+    }
+    let index = Index::new(&out);
+    let joined = |id: Id| index.owner(id).is_some();
+    let links: HashSet<Id> = (out.links.iter())
+        .filter(|l| joined(l.from) && joined(l.to))
+        .map(|l| l.id)
+        .collect();
+    out.links.retain(|l| links.contains(&l.id));
+    out
 }
 
 /// Participants from left to right.

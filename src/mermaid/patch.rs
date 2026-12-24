@@ -14,6 +14,7 @@
 mod edit;
 mod layout_lines;
 mod lines;
+mod sequence;
 mod want;
 
 use super::{
@@ -36,6 +37,8 @@ pub struct Source {
     sheet: Arc<Sheet>,
     /// Text key of every node of `sheet`.
     keys: Arc<HashMap<Id, String>>,
+    /// Id in the text of every shape and message; only for sequence diagrams.
+    steps: Arc<HashMap<Id, Id>>,
 }
 
 /// How much of the text a patch rewrote.
@@ -64,7 +67,16 @@ impl Source {
     pub fn new(text: &str, sheet: &Sheet) -> Self {
         let view = View::of(text);
         let keys = view.labels.clone();
+        let own = &view.parsed.sheet;
+        let ids = own.nodes.iter().map(|n| n.id);
+        let steps = match view.parsed.rows {
+            Some(_) => (ids.chain(own.links.iter().map(|l| l.id)))
+                .map(|id| (id, id))
+                .collect(),
+            None => HashMap::new(),
+        };
         Self {
+            steps: Arc::new(steps),
             text: text.into(),
             sheet: Arc::new(sheet.clone()),
             keys: Arc::new(keys),
@@ -73,8 +85,14 @@ impl Source {
 
     /// Start from a diagram that has no Mermaid text yet.
     pub fn encode(sheet: &Sheet) -> Self {
-        let (text, keys) = encode_keyed(sheet, flavor_of(sheet));
+        let flavor = flavor_of(sheet);
+        let (text, keys) = encode_keyed(sheet, flavor);
+        let steps = match flavor {
+            Flavor::Sequence => sequence::ids_in(&text, sheet).unwrap_or_default(),
+            _ => HashMap::new(),
+        };
         Self {
+            steps: Arc::new(steps),
             text: text.into(),
             sheet: Arc::new(sheet.clone()),
             keys: Arc::new(keys),
@@ -99,7 +117,11 @@ impl Source {
     /// `unplaced`, so none is written.
     pub fn patch_unplaced(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
         if sheet.nodes == self.sheet.nodes && sheet.links == self.sheet.links {
-            let ids = View::of(&self.text).ids_of(sheet, &self.keys);
+            let view = View::of(&self.text);
+            let ids = match view.parsed.flavor {
+                Flavor::Sequence => self.steps.as_ref().clone(),
+                _ => view.ids_of(sheet, &self.keys),
+            };
             return Patched {
                 text: self.text.to_string(),
                 scope: Scope::Unchanged,
@@ -107,6 +129,10 @@ impl Source {
             };
         }
         let base = Rc::new(View::of(&self.text));
+        if base.parsed.flavor == Flavor::Sequence {
+            return sequence::patch(&base, &self.sheet, &self.steps, sheet, unplaced)
+                .unwrap_or_else(|| self.fresh(&base, sheet));
+        }
         let Some(want) = Want::new(&base, &self.sheet, &self.keys, sheet, unplaced) else {
             return self.fresh(&base, sheet);
         };
@@ -192,7 +218,12 @@ impl Source {
                 top += &format!("{c}\n");
             }
         }
-        let mut new = write(top, sheet, base.parsed.flavor);
+        let mut flavor = base.parsed.flavor;
+        // Without any life line left there is no sequence to write.
+        if flavor == Flavor::Sequence && sequence::is_other(sheet) {
+            flavor = flavor_of(sheet);
+        }
+        let mut new = write(top, sheet, flavor);
         for s in base.stmts() {
             let kept = match s.kind {
                 StmtKind::Refs(_) | StmtKind::Other => Some(base.at(&s.range).to_string()),
@@ -224,7 +255,10 @@ pub fn write_new(sheet: &Sheet) -> Patched {
 fn write(mut text: String, sheet: &Sheet, flavor: Flavor) -> Patched {
     let (body, keys) = encode_keyed(sheet, flavor);
     text.push_str(&body);
-    let ids = View::of(&text).ids_of(sheet, &keys);
+    let ids = match flavor {
+        Flavor::Sequence => sequence::ids_in(&text, sheet).unwrap_or_default(),
+        _ => View::of(&text).ids_of(sheet, &keys),
+    };
     Patched {
         text,
         scope: Scope::Rewritten,
