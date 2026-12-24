@@ -2,6 +2,7 @@ use eframe::egui::{self as eg, *};
 use linkcraft::{
     drawio, export, layout, mermaid,
     model::{Id as Item, Link, *},
+    sequence,
     templates::TemplateKind,
     vsdx,
 };
@@ -399,7 +400,8 @@ impl Editor {
             self.edit_label(id)
         }
     }
-    fn connect(&mut self, from: Item, to: Item) {
+    /// `pointer_y` is where the line was dropped; it places a sequence message.
+    fn connect(&mut self, from: Item, to: Item, pointer_y: Option<f32>) {
         if from == to
             || self.sheet().node(from).is_none()
             || self.sheet().node(to).is_none()
@@ -411,6 +413,10 @@ impl Editor {
         let id = self.sheet().next();
         let mut line = Link::new(id, from, to);
         line.elbow = self.elbow;
+        if let Some(route) = sequence::new_message_route(self.sheet(), from, to, pointer_y) {
+            line.waypoints = route;
+            line.elbow = false;
+        }
         self.sheet_mut().links.push(line);
         self.selected = vec![id];
         self.source = None;

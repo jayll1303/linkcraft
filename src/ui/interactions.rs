@@ -474,8 +474,8 @@ fn route_cache_reuses_paths_and_only_reroutes_affected_edges() {
     let c = w.e.sheet().nodes.last().unwrap().id;
     w.e.insert(Kind::Process, pos2(1420., 900.));
     let d = w.e.sheet().nodes.last().unwrap().id;
-    w.e.connect(a, b);
-    w.e.connect(c, d);
+    w.e.connect(a, b, None);
+    w.e.connect(c, d, None);
 
     // First frame populates cache for the 2 new edges (2 new misses).
     let (_, base_misses) = w.e.route_cache.stats();
@@ -741,4 +741,59 @@ fn mermaid_reload_from_disk_keeps_arranged_nodes() {
     assert!(linkcraft::layout::validate_sheet(sheet)
         .overlapping_pairs
         .is_empty());
+}
+
+#[test]
+fn sequence_diagram_is_edited_on_the_canvas_and_exported_again() {
+    let mut w = Window::new(1600., 1000.);
+    w.e.open_mermaid_modal();
+    w.e.mermaid_text =
+        "sequenceDiagram\n  Ann->>Bob: first\n  Bob-->>Ann: second\n  Note over Bob: done\n".into();
+    let ctx = w.ctx.clone();
+    w.e.import_mermaid(&ctx);
+    assert!(w.e.mermaid_error.is_none());
+    w.e.mermaid_open = false;
+    for _ in 0..4 {
+        w.frame(vec![]);
+    }
+
+    // Draw a message from Ann's life line to Bob's, between the two others.
+    let sheet = w.e.sheet();
+    let y = (sheet.links[0].waypoints[0].y + sheet.links[1].waypoints[0].y) / 2.;
+    let x = |key: &str| {
+        let n = sheet.nodes.iter().find(|n| n.key == key).unwrap();
+        n.rect.center().x
+    };
+    let (from, to) = (w.e.screen(pos2(x("Ann"), y)), w.e.screen(pos2(x("Bob"), y)));
+    w.key(Key::Num3, true);
+    w.frame(vec![Event::PointerMoved(from), button(from, true)]);
+    w.frame(vec![Event::PointerMoved(to), button(to, false)]);
+    assert_eq!(w.e.sheet().links.len(), 3);
+    let id = w.e.sheet().links[2].id;
+    w.e.sheet_mut().links[2].text = "drawn".into();
+    let body = |w: &Window| -> Vec<String> {
+        mermaid::encode(w.e.sheet())
+            .lines()
+            .take_while(|l| !l.is_empty())
+            .skip(3)
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    let (first, second, note) = (
+        "Ann->>Bob: first",
+        "Bob-->>Ann: second",
+        "Note over Bob: done",
+    );
+    assert_eq!(body(&w), [first, "Ann->>Bob: drawn", second, note]);
+
+    // Drag its handle below the second message: the text order follows.
+    w.key(Key::Num1, true);
+    w.e.selected = vec![id];
+    w.frame(vec![]);
+    let handle = w.e.sheet().link(id).unwrap().waypoints[0];
+    let below = w.e.sheet().links[1].waypoints[0].y + 14.;
+    let (p, q) = (w.e.screen(handle), w.e.screen(pos2(handle.x, below)));
+    w.frame(vec![Event::PointerMoved(p), button(p, true)]);
+    w.frame(vec![Event::PointerMoved(q), button(q, false)]);
+    assert_eq!(body(&w), [first, second, "Ann->>Bob: drawn", note]);
 }

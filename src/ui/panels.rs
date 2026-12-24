@@ -58,6 +58,11 @@ pub(super) fn matching_shapes(filter: &str) -> Vec<Kind> {
                 Kind::Cloud => "aws azure gcp network internet",
                 Kind::Document => "doc file report page",
                 Kind::Actor => "uml user person stick",
+                Kind::Lifeline => "sequence participant uml",
+                Kind::ActorLifeline => "sequence participant uml person",
+                Kind::Activation => "sequence bar uml",
+                Kind::Frame => "sequence frame loop alt opt par uml",
+                Kind::Section => "sequence else and option divider uml",
                 _ => "",
             };
             k.name().to_lowercase().contains(filter) || alias.contains(filter)
@@ -623,6 +628,9 @@ impl Editor {
             Kind::Triangle => vec2(32., 25.),
             Kind::Actor => vec2(24., 30.),
             Kind::Cloud => vec2(38., 24.),
+            Kind::Lifeline => vec2(34., 30.),
+            Kind::ActorLifeline => vec2(26., 34.),
+            Kind::Activation => vec2(7., 28.),
             _ => vec2(38., 22.),
         } * if quick { 0.72 } else { 1. };
         if k == Kind::Text {
@@ -786,13 +794,13 @@ impl Editor {
                 ui.horizontal(|ui| {
                     ui.add(
                         DragValue::new(&mut size.x)
-                            .range(40.0..=5000.)
+                            .range(n.kind.min_size().x..=MAX_EXTENT)
                             .prefix("W  ")
                             .speed(1.),
                     );
                     ui.add(
                         DragValue::new(&mut size.y)
-                            .range(28.0..=5000.)
+                            .range(n.kind.min_size().y..=MAX_EXTENT)
                             .prefix("H  ")
                             .speed(1.),
                     );
@@ -1128,7 +1136,7 @@ impl Editor {
                 });
                 ui.add_space(4.);
                 ui.label(rich(
-                    "Paste Mermaid flowchart/graph code (supports subgraph containers) or load from canvas. Press Ctrl+Enter to import.",
+                    "Paste Mermaid flowchart, ER, class or sequence diagram code, or load from canvas. Press Ctrl+Enter to import.",
                     12.,
                     false,
                     MUTED,

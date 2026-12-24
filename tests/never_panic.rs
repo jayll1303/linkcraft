@@ -8,6 +8,7 @@ const MERMAID_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/mermaid_decode/services.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/layout.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/template0.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/sequence_checkout.mmd"),
 ];
 const DRAWIO_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/drawio_decode/template0.drawio"),
@@ -50,6 +51,9 @@ fn edit() -> impl Strategy<Value = Edit> {
         Just("-->".to_string()),
         Just("subgraph ".to_string()),
         Just("end\n".to_string()),
+        Just("\nactivate A\n".to_string()),
+        Just("->>+".to_string()),
+        Just("%% @pos bar.1 5 5 0.04 0.04\n".to_string()),
         Just("%% @pos A 1e39 -0 NaN 5\n".to_string()),
         Just("%% @route A A ,, 1,2,3\n".to_string()),
         Just("[\"".to_string()),

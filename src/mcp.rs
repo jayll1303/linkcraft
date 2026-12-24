@@ -1,4 +1,4 @@
-use crate::{diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, vsdx};
+use crate::{diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, sequence, vsdx};
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::{
     collections::BTreeMap,
@@ -362,6 +362,11 @@ fn kind_from_str(s: &str) -> Kind {
         "cloud" => Kind::Cloud,
         "document" | "doc" => Kind::Document,
         "actor" | "user" | "person" => Kind::Actor,
+        "lifeline" | "participant" => Kind::Lifeline,
+        "actor_lifeline" => Kind::ActorLifeline,
+        "activation" => Kind::Activation,
+        "frame" | "block" => Kind::Frame,
+        "section" => Kind::Section,
         _ => Kind::Process,
     }
 }
@@ -385,6 +390,11 @@ fn kind_to_key(k: Kind) -> &'static str {
         Kind::Cloud => "cloud",
         Kind::Document => "document",
         Kind::Actor => "actor",
+        Kind::Lifeline => "lifeline",
+        Kind::ActorLifeline => "actor_lifeline",
+        Kind::Activation => "activation",
+        Kind::Frame => "frame",
+        Kind::Section => "section",
     }
 }
 
@@ -697,6 +707,7 @@ fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
             .map(|v| v as f32)
             .unwrap_or(def_pos.y);
         let mut node = Node::new(id, kind, pos2(cx, cy), color);
+        let min = kind.min_size();
         if let Some(w) = item.get("width").and_then(Json::as_f64) {
             let h = item
                 .get("height")
@@ -705,12 +716,15 @@ fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
                 .unwrap_or(node.rect.height());
             node.rect = Rect::from_center_size(
                 pos2(cx, cy),
-                vec2((w as f32).clamp(40., 5000.), h.clamp(28., 5000.)),
+                vec2(
+                    (w as f32).clamp(min.x, MAX_EXTENT),
+                    h.clamp(min.y, MAX_EXTENT),
+                ),
             );
         } else if let Some(h) = item.get("height").and_then(Json::as_f64) {
             node.rect = Rect::from_center_size(
                 pos2(cx, cy),
-                vec2(node.rect.width(), (h as f32).clamp(28., 5000.)),
+                vec2(node.rect.width(), (h as f32).clamp(min.y, MAX_EXTENT)),
             );
         }
         if let Some(t) = item.get("text").and_then(Json::as_str) {
@@ -769,6 +783,12 @@ fn append_links_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
                     Some(Pos2::new(x, y))
                 })
                 .collect();
+        }
+        if link.waypoints.is_empty() {
+            // Messages without a height go below the previous one.
+            if let Some(route) = sequence::new_message_route(sheet, from, to, None) {
+                link.waypoints = route;
+            }
         }
         sheet.links.push(link);
         created.push(id);
@@ -901,10 +921,10 @@ fn tools_schema() -> Json {
         ),
         tool(
             "from_mermaid",
-            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities) and classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
+            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities) and classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces) and sequenceDiagram (participants, actors, messages, activations, notes, loop/alt/opt/par/critical/break/rect blocks). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
             obj([
                 ("path", str_prop("Output .drawio file path")),
-                ("mermaid", str_prop("Mermaid flowchart, graph, erDiagram or classDiagram source text")),
+                ("mermaid", str_prop("Mermaid flowchart, graph, erDiagram, classDiagram or sequenceDiagram source text")),
                 ("page_name", str_prop("Optional page title")),
                 ("direction", str_prop("Optional layout direction override: top_down or left_right")),
             ]),
@@ -912,11 +932,11 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
+            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
-                ("flavor", str_prop("Optional diagram type: auto (default), flowchart, er or class")),
+                ("flavor", str_prop("Optional diagram type: auto (default), flowchart, er, class or sequence")),
             ]),
             &["path"],
         ),
@@ -1072,15 +1092,16 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 .and_then(Json::as_f64)
                 .map(|v| v as f32)
                 .unwrap_or(node.rect.center().y);
+            let min = node.kind.min_size();
             let w = args
                 .get("width")
                 .and_then(Json::as_f64)
-                .map(|v| (v as f32).clamp(40., 5000.))
+                .map(|v| (v as f32).clamp(min.x, MAX_EXTENT))
                 .unwrap_or(node.rect.width());
             let h = args
                 .get("height")
                 .and_then(Json::as_f64)
-                .map(|v| (v as f32).clamp(28., 5000.))
+                .map(|v| (v as f32).clamp(min.y, MAX_EXTENT))
                 .unwrap_or(node.rect.height());
             node.rect = Rect::from_center_size(pos2(cx, cy), vec2(w, h));
             if let Some(p) = args.get("parent") {
@@ -1210,9 +1231,16 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             let flavor = match args.get("flavor").and_then(Json::as_str).map(str::trim) {
                 None | Some("") | Some("auto") => mermaid::flavor_of(sheet),
                 Some(f) => mermaid::Flavor::parse(f).ok_or_else(|| {
-                    format!("Unknown flavor '{f}': use auto, flowchart, er or class")
+                    format!("Unknown flavor '{f}': use auto, flowchart, er, class or sequence")
                 })?,
             };
+            if flavor == mermaid::Flavor::Sequence
+                && !sheet.nodes.iter().any(|n| n.kind.is_lifeline())
+            {
+                return Err(
+                    "This page has no life lines, so it cannot be a sequenceDiagram".into(),
+                );
+            }
             Ok(obj([
                 ("mermaid", Json::Str(mermaid::encode_as(sheet, flavor))),
                 ("flavor", Json::Str(flavor.as_str().into())),
@@ -1798,7 +1826,7 @@ mod tests {
             "to_mermaid",
             &obj([
                 ("path", Json::Str(path)),
-                ("flavor", Json::Str("sequence".into())),
+                ("flavor", Json::Str("gantt".into())),
             ]),
             &sb,
         );

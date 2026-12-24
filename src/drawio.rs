@@ -37,6 +37,11 @@ fn style(k: Kind) -> &'static str {
         Kind::Cloud => "ellipse;shape=cloud",
         Kind::Document => "shape=document;boundedLbl=1",
         Kind::Actor => "shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top",
+        Kind::Lifeline => "shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;size=40",
+        Kind::ActorLifeline => "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;size=64",
+        Kind::Activation => "perimeter=orthogonalPerimeter;outlineConnect=0;targetShapes=umlLifeline",
+        Kind::Frame => "shape=umlFrame;pointerEvents=0;height=26",
+        Kind::Section => "lcKind=section;shape=partialRectangle;top=1;left=0;right=0;bottom=0;dashed=1",
     }
 }
 pub fn encode(pages: &[Sheet]) -> String {
@@ -54,6 +59,12 @@ pub fn encode(pages: &[Sheet]) -> String {
                     "strokeColor=none;fillColor=none;lcFill={:06x};lcStroke={:06x}",
                     n.fill, n.stroke
                 )
+            } else if n.kind == Kind::Section {
+                // Only a divider: a filled strip would hide the life lines in draw.io.
+                format!(
+                    "strokeColor=#{:06x};fillColor=none;lcFill={:06x}",
+                    n.stroke, n.fill
+                )
             } else {
                 format!("strokeColor=#{:06x};fillColor=#{:06x}", n.stroke, n.fill)
             };
@@ -62,13 +73,23 @@ pub fn encode(pages: &[Sheet]) -> String {
             } else {
                 ""
             };
+            // draw.io writes a block's label into a corner tab of this width.
+            let tab = if n.kind == Kind::Frame {
+                let chars = n.text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+                format!(
+                    "width={};",
+                    (chars as f32 * n.size * 0.6 + 24.).ceil().min(r.width())
+                )
+            } else {
+                String::new()
+            };
             // Only persist keys that cannot break the `k=v;` style syntax.
             let key = if n.key.is_empty() {
                 String::new()
             } else {
                 format!("lcKey={};", encode_key(&n.key))
             };
-            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),key,below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
+            writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}{}{}whiteSpace=wrap;html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),style(n.kind),tab,key,below,paint,n.width,n.ink,n.size,n.bold as u8,gx,gy,r.width(),r.height()).unwrap();
         }
         for e in &page.links {
             let marker = |head: Head, on: bool| match native_head(head) {
@@ -126,6 +147,8 @@ fn native_head(head: Head) -> Option<(&'static str, bool)> {
         Head::ZeroOrOne => ("ERzeroToOne", false),
         Head::OneOrMany => ("ERoneToMany", false),
         Head::ZeroOrMany => ("ERzeroToMany", false),
+        Head::Cross => ("cross", false),
+        Head::Open => ("open", false),
     })
 }
 fn head_from_native(name: Option<&str>, fill: Option<&str>) -> Head {
@@ -134,6 +157,8 @@ fn head_from_native(name: Option<&str>, fill: Option<&str>) -> Head {
         (Some("ERzeroToOne"), _) => Head::ZeroOrOne,
         (Some("ERoneToMany" | "ERmany"), _) => Head::OneOrMany,
         (Some("ERzeroToMany"), _) => Head::ZeroOrMany,
+        (Some("cross"), _) => Head::Cross,
+        (Some("open" | "openThin" | "openAsync"), _) => Head::Open,
         (Some("diamond" | "diamondThin"), Some("1")) => Head::FilledDiamond,
         (Some("diamond" | "diamondThin"), _) => Head::Diamond,
         (Some("block" | "blockThin"), Some("0")) => Head::Triangle,
@@ -213,6 +238,12 @@ fn color(v: Option<&str>, def: u32) -> u32 {
         .unwrap_or(def)
 }
 fn kind(s: &str) -> Kind {
+    if val(s, "lcKind") == Some("section") {
+        return Kind::Section;
+    }
+    if val(s, "shape").is_none() && val(s, "targetShapes") == Some("umlLifeline") {
+        return Kind::Activation;
+    }
     let shape = val(s, "shape").unwrap_or_else(|| s.split(';').next().unwrap_or(""));
     match shape {
         "text" => Kind::Text,
@@ -229,6 +260,9 @@ fn kind(s: &str) -> Kind {
         "cloud" => Kind::Cloud,
         "document" | "mxgraph.flowchart.document" => Kind::Document,
         "umlActor" | "actor" => Kind::Actor,
+        "umlLifeline" if val(s, "participant") == Some("umlActor") => Kind::ActorLifeline,
+        "umlLifeline" => Kind::Lifeline,
+        "umlFrame" => Kind::Frame,
         "terminator" | "mxgraph.flowchart.terminator" => Kind::Terminal,
         "mxgraph.bpmn.task2" => Kind::Round,
         _ if shape.starts_with("mxgraph.aws4.")
@@ -390,8 +424,8 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             oy + number(g.attribute("y"), 0.),
         );
         let size = vec2(
-            number(g.attribute("width"), 140.).clamp(5., 5000.),
-            number(g.attribute("height"), 60.).clamp(5., 5000.),
+            number(g.attribute("width"), 140.).clamp(5., MAX_EXTENT),
+            number(g.attribute("height"), 60.).clamp(5., MAX_EXTENT),
         );
         let parent_id = c
             .attribute("parent")
@@ -426,6 +460,21 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             n.kind = Kind::Container;
         }
     }
+    // Older draw.io files draw an activation as a plain thin box on the life line.
+    let lifelines: std::collections::HashSet<Id> = sheet
+        .nodes
+        .iter()
+        .filter(|n| n.kind.is_lifeline())
+        .map(|n| n.id)
+        .collect();
+    for n in &mut sheet.nodes {
+        if n.kind == Kind::Process
+            && n.rect.width() <= 24.
+            && n.parent.is_some_and(|p| lifelines.contains(&p))
+        {
+            n.kind = Kind::Activation;
+        }
+    }
     sheet.ensure_parent_order();
     for (c, id) in cells {
         if c.attribute("edge") != Some("1") {
@@ -447,7 +496,13 @@ fn page(model: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result<(), String> 
             doc.skipped += 1;
             continue;
         };
-        if a == b {
+        // Only a sequence participant can send a message to itself.
+        let sequence = |id: Id| {
+            sheet
+                .node(id)
+                .is_some_and(|n| n.kind.is_lifeline() || n.kind == Kind::Activation)
+        };
+        if a == b && !sequence(a) {
             doc.skipped += 1;
             continue;
         }
