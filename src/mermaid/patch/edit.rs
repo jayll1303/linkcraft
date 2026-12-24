@@ -1251,7 +1251,12 @@ fn move_containers(mut text: String, want: &Want) -> Option<String> {
         let parent = |id: Option<Id>| id.map(|p| view.label(p));
         let moved = canon.nodes.iter().find_map(|n| {
             let w = want.node(view.label(n.id))?;
-            let wrong = n.kind == Kind::Container && parent(n.parent) != w.parent.as_deref();
+            let to = w.parent.as_ref().and_then(|p| view.ids.get(p).copied());
+            // To turn nesting inside out, the inner container has to leave first.
+            let mut above = std::iter::successors(to, |id| view.parsed.sheet.node(*id)?.parent);
+            let wrong = n.kind == Kind::Container
+                && parent(n.parent) != w.parent.as_deref()
+                && above.all(|id| id != n.id);
             wrong.then_some((n.id, w))
         });
         let Some((id, w)) = moved else {

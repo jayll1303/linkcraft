@@ -447,6 +447,27 @@ fn nest_a_subgraph_with_its_content() {
 }
 
 #[test]
+fn turn_nested_subgraphs_inside_out() {
+    let src =
+        "flowchart TD\n  subgraph a\n    x\n    subgraph b\n      y %% note\n    end\n  end\n";
+    let out = patch(src, |s| {
+        let (a, b) = (id(s, "a"), id(s, "b"));
+        s.set_parent(b, None);
+        s.set_parent(a, Some(b));
+    });
+    let back = mermaid::decode(&out).unwrap();
+    let parent = |key: &str| {
+        let n = back.nodes.iter().find(|n| n.key == key).unwrap();
+        n.parent.map(|p| back.node(p).unwrap().key.clone())
+    };
+    assert_eq!(
+        ["x", "y", "a", "b"].map(parent),
+        [Some("a".into()), Some("b".into()), Some("b".into()), None]
+    );
+    assert!(out.contains("      y %% note\n"), "{out}");
+}
+
+#[test]
 fn move_changes_one_layout_line() {
     let text = flow_with_layout();
     let mut old = String::new();
