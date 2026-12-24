@@ -1,9 +1,6 @@
 name: Publish to MCP Registry
 
 on:
-  # TEMPORARY: first publish from this branch; a manual run needs the file on main.
-  push:
-    branches: [docs/mcp-registry-entry]
   workflow_dispatch:
     inputs:
       tag:
@@ -22,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      TAG: ${{ inputs.tag || 'v0.4.0' }}
+      TAG: ${{ inputs.tag }}
       SERVER_NAME: io.github.jayll1303/linkcraft
       REGISTRY: https://registry.modelcontextprotocol.io
       MCP_PUBLISHER_VERSION: v1.8.41
