@@ -1188,11 +1188,23 @@ proptest! {
         }
 
         // Lines that name no edited shape are still there, in order. Only a
-        // container that changes its parent carries its lines elsewhere.
+        // container that changes its parent carries its lines elsewhere, and every
+        // node named in it can then belong to another container.
         let parent = |s: &Sheet, n: &Node| n.parent.and_then(|p| s.node(p)).map(|p| p.key.clone());
-        let carried = before.nodes.iter().filter(|n| n.kind == Kind::Container).any(|n| {
-            (sheet.node(n.id)).is_some_and(|now| parent(&sheet, now) != parent(&before, n))
-        });
+        let carried: HashSet<Id> = (before.nodes.iter())
+            .filter(|n| n.kind == Kind::Container)
+            .filter(|n| {
+                (sheet.node(n.id)).is_some_and(|now| parent(&sheet, now) != parent(&before, n))
+            })
+            .map(|n| n.id)
+            .collect();
+        for stmt in mermaid::locate(&src).unwrap().1.stmts {
+            let mut around = std::iter::successors(stmt.parent, |p| before.node(*p)?.parent);
+            if around.any(|p| carried.contains(&p)) {
+                touched.extend(stmt.mentions().map(|m| src[m.key.clone()].to_string()));
+            }
+        }
+        let carried = !carried.is_empty();
         let mut rest = text.lines();
         for l in src.lines() {
             let code = l.split("%%").next().unwrap();

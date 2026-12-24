@@ -76,6 +76,8 @@ enum Place {
     Top,
     /// Last in a container.
     In(Id),
+    /// Right after a line.
+    After(usize),
 }
 
 #[derive(Default)]
@@ -149,6 +151,30 @@ impl<'a> Index<'a> {
             .stmts()
             .iter()
             .rposition(|s| s.kind == StmtKind::Close(id))
+    }
+
+    fn open_of(&self, id: Id) -> Option<usize> {
+        let is_open = |s: &Stmt| matches!(&s.kind, StmtKind::Open(m) if m.node == id);
+        self.view.stmts().iter().position(is_open)
+    }
+
+    /// Where container `id` goes in its new parent `to` so that as few statements
+    /// as possible change their order: a node belongs to whoever names it first.
+    fn keeping_order(&self, id: Id, to: Option<Id>) -> Place {
+        let sheet = &self.view.parsed.sheet;
+        let alone = |stmt: Option<usize>| stmt.filter(|s| self.is_alone(*s));
+        let after = |stmt: usize| Place::After(self.line_of[stmt]);
+        // On the way out: behind the ancestor that stays in `to`.
+        let up = std::iter::successors(Some(id), |id| sheet.node(*id)?.parent);
+        let stays = (up.skip(1)).find(|a| sheet.node(*a).is_some_and(|n| n.parent == to));
+        let place = match (stays, to) {
+            (Some(a), _) => alone(self.close_of(a)).map(after),
+            (None, Some(to)) => {
+                (alone(self.open_of(to)).filter(|o| Some(*o) > self.open_of(id))).map(after)
+            }
+            (None, None) => None,
+        };
+        place.unwrap_or(to.map_or(Place::Top, Place::In))
     }
 
     /// First and last line of the containers that go into the new container `n`
@@ -231,6 +257,10 @@ impl<'a> Index<'a> {
                 })
                 .collect()
         };
+        if let Place::After(line) = place {
+            plan.after.entry(line).or_default().extend(pieces);
+            return;
+        }
         let Place::In(id) = place else {
             let (line, indent) = self.top();
             let slot = match line {
@@ -305,6 +335,7 @@ impl<'a> Index<'a> {
                     None => (count.saturating_sub(1), true),
                 },
                 Place::Top => (self.top().0.unwrap_or(0), true),
+                Place::After(line) => (line, true),
             };
             let slot = &mut rendered[at];
             let at = if end { slot.len() } else { 0 };
@@ -1269,11 +1300,13 @@ fn move_containers(mut text: String, want: &Want) -> Option<String> {
         if !index.is_alone(open) || !index.is_alone(close) {
             return None;
         }
+        let place = match place_of(&view, w.parent.as_deref())? {
+            Place::In(to) => index.keeping_order(id, Some(to)),
+            _ => index.keeping_order(id, None),
+        };
         let mut plan = Plan::default();
-        plan.moves.push((
-            index.line_of[open]..index.line_of[close] + 1,
-            place_of(&view, w.parent.as_deref())?,
-        ));
+        let lines = index.line_of[open]..index.line_of[close] + 1;
+        plan.moves.push((lines, place));
         text = run(index, plan);
     }
     None
