@@ -791,7 +791,7 @@ fn split_title(text: &str) -> (Vec<&str>, &str, Vec<&str>) {
 }
 
 /// The mention that decides a node's label.
-fn defining<'a>(view: &'a View, id: Id, flavor: Flavor) -> Option<&'a Mention> {
+fn defining(view: &View, id: Id, flavor: Flavor) -> Option<&Mention> {
     let own = || {
         view.stmts()
             .iter()
@@ -1201,7 +1201,7 @@ fn place_of(view: &View, parent: Option<&str>) -> Option<Place> {
 }
 
 fn add_containers(mut text: String, want: &Want) -> Option<String> {
-    loop {
+    for _ in 0..=want.nodes.len() {
         let view = View::of(&text);
         let missing: Vec<(&WantNode, Place)> = (want.nodes.iter())
             .filter(|n| n.node.kind == Kind::Container && !view.ids.contains_key(&n.key))
@@ -1232,6 +1232,8 @@ fn add_containers(mut text: String, want: &Want) -> Option<String> {
         }
         text = run(index, plan);
     }
+    // A name that cannot be read back.
+    None
 }
 
 /// Carry a container with everything inside it to its new parent, one at a time.

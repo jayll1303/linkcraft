@@ -1027,10 +1027,13 @@ fn apply(s: &mut Sheet, e: &Edit) -> Vec<String> {
             if s.node(id).unwrap().kind != Kind::Container || s.children(id).is_empty() {
                 return vec![];
             }
+            // A freed node may not be claimed by another container that names it.
+            let mut freed = s.children(id);
+            freed.push(id);
             let touched = (s.links.iter())
-                .filter(|l| l.from == id || l.to == id)
+                .filter(|l| freed.contains(&l.from) || freed.contains(&l.to))
                 .flat_map(|l| [l.from, l.to])
-                .chain([id])
+                .chain(freed.iter().copied())
                 .map(|id| key(s, id))
                 .collect();
             s.ungroup_selection(&[id]);
