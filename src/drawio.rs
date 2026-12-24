@@ -1,6 +1,7 @@
 mod html;
 
 use crate::{
+    cloud,
     connector::{elbow_waypoints, fixed_point, orthogonal_waypoints, Joint},
     model::*,
 };
@@ -219,6 +220,9 @@ fn look_from(v: &str) -> Option<Look> {
 }
 /// Shape keys of a node, whose container may have a title band of its own size.
 fn shape_style(n: &Node) -> String {
+    if let Some(s) = cloud::style(&n.icon) {
+        return s;
+    }
     match n.look.lane.filter(|_| n.kind == Kind::Container) {
         Some(l) if l.size > 0. => format!("swimlane;startSize={}", l.size),
         Some(_) => "rounded=0;container=1;collapsible=0".into(),
@@ -288,7 +292,7 @@ pub fn encode(pages: &[Sheet]) -> String {
                     part(n.look.no_fill, "fillColor", "lcFill", n.fill)
                 )
             };
-            let below = if n.label_below && n.kind != Kind::Actor {
+            let below = if n.label_below && (n.is_icon() || n.kind != Kind::Actor) {
                 "verticalLabelPosition=bottom;verticalAlign=top;"
             } else {
                 ""
@@ -711,20 +715,7 @@ fn kind(s: &str) -> Kind {
             || shape.starts_with("mxgraph.gcp2.")
             || shape.starts_with("mxgraph.azure.") =>
         {
-            let icon = val(s, "resIcon").unwrap_or(shape).to_lowercase();
-            if icon.contains("dynamo")
-                || icon.contains("rds")
-                || icon.contains("sql")
-                || icon.contains("database")
-                || icon.contains("s3")
-                || icon.contains("storage")
-            {
-                Kind::Store
-            } else if icon.contains("user") || icon.contains("actor") {
-                Kind::Actor
-            } else {
-                Kind::Round
-            }
+            cloud::kind(val(s, "resIcon").unwrap_or(shape))
         }
         _ if val(s, "container") == Some("1") => Kind::Container,
         _ if val(s, "rounded") == Some("1") => {
@@ -941,7 +932,12 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
         if is_group && !paint.fill.1 && !paint.stroke.1 && !attached.contains(key) {
             continue;
         }
-        let k = if is_group { Kind::Container } else { kind(s) };
+        let icon = cloud::from_style(s).unwrap_or_default();
+        let k = match &icon[..] {
+            _ if is_group => Kind::Container,
+            "" => kind(s),
+            icon => cloud::kind(icon),
+        };
         let origin = resolve_offset(Some(key)).to_pos2();
         let size = vec2(
             number(g.attribute("width"), if own { 140. } else { 5. }).clamp(5., MAX_EXTENT),
@@ -963,16 +959,20 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
             size: number(val(s, "fontSize"), 14.).clamp(6., 96.),
             bold: font_style & 1 != 0,
             width: number(val(s, "strokeWidth"), 1.5).clamp(0.25, 16.),
-            label_below: styled(s, "verticalLabelPosition") == Some("bottom") && k != Kind::Actor,
+            label_below: styled(s, "verticalLabelPosition") == Some("bottom")
+                && (k != Kind::Actor || !icon.is_empty()),
             look: val(s, "lcLook").and_then(look_from).unwrap_or_default(),
+            icon,
             key: val(s, "lcKey").map(decode_key).unwrap_or_default(),
             text: String::new(),
         };
         if !own {
             if val(s, "shape").is_some_and(|v| v == "image") || s.starts_with("image;") {
                 // The picture itself is not read; its place stays visible.
-                paint.fill = (0xf3f4f6, true);
-                paint.stroke = (0xc9ced6, true);
+                (paint.fill, paint.stroke) = match cloud::find(&node.icon) {
+                    Some(service) => ((service.fill, true), (0xffffff, false)),
+                    None => ((0xf3f4f6, true), (0xc9ced6, true)),
+                };
             }
             node.look = foreign_look(s, k, size, &paint, &rich);
             // A quarter turn swaps the sides of the box and turns shape and text.
@@ -1015,7 +1015,7 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
             continue;
         }
         // Drawn as before, only with other shapes inside.
-        let plain = matches!(n.kind, Kind::Process | Kind::Round);
+        let plain = matches!(n.kind, Kind::Process | Kind::Round) && !n.is_icon();
         let table = !own && n.kind == Kind::Class;
         if plain || table {
             n.kind = Kind::Container;
@@ -1043,6 +1043,7 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
         let rects: Vec<Rect> = sheet.nodes.iter().map(|n| n.rect).collect();
         for (i, n) in sheet.nodes.iter_mut().enumerate() {
             if matches!(n.kind, Kind::Process | Kind::Round)
+                && !n.is_icon()
                 && rects[i + 1..].iter().any(|r| n.rect.contains_rect(*r))
             {
                 n.kind = Kind::Container;

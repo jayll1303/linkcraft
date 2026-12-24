@@ -419,6 +419,8 @@ pub struct Node {
     pub width: f32,
     pub label_below: bool,
     pub look: Look,
+    /// Cloud service this shape stands for, see [`crate::cloud`]. Usually empty.
+    pub icon: String,
     /// Stable textual identifier (e.g. the Mermaid node key) used to match nodes
     /// across text round-trips. Empty when the node has no external name.
     pub key: String,
@@ -440,12 +442,17 @@ impl Node {
             width: 1.6,
             label_below: false,
             look: Look::default(),
+            icon: String::new(),
             key: String::new(),
         }
     }
     /// Whether the label is written under the shape.
     pub fn below(&self) -> bool {
         self.label_below || (self.look.bare && self.kind == Kind::Actor)
+    }
+    /// Drawn as the tile of a cloud service instead of its own shape.
+    pub fn is_icon(&self) -> bool {
+        !self.icon.is_empty()
     }
     /// Points of a shape drawn in the turned box, brought back into place.
     fn turned(&self, points: impl Fn(Rect) -> Vec<Vec<Pos2>>) -> Vec<Vec<Pos2>> {
@@ -472,6 +479,9 @@ impl Node {
     }
     /// A plain box: no title band and no shape of its own.
     pub fn boxy(&self) -> bool {
+        if self.is_icon() {
+            return false;
+        }
         match self.kind {
             Kind::Process | Kind::Round => true,
             Kind::Container => self.look.lane.is_some() && self.band().is_none(),
@@ -480,6 +490,10 @@ impl Node {
     }
     /// The outline this node is drawn, hit and connected with.
     pub fn outline(&self) -> Vec<Pos2> {
+        if self.is_icon() {
+            let side = self.rect.width().min(self.rect.height());
+            return round_rect(self.rect, side * 0.1);
+        }
         if let Some(a) = self
             .look
             .radius
@@ -512,10 +526,13 @@ impl Node {
     }
     /// Whether an outline is drawn at all; lines and dividers have none.
     pub fn outlined(&self) -> bool {
-        !self.look.bare && !matches!(self.kind, Kind::Line | Kind::Section)
+        self.is_icon() || !self.look.bare && !matches!(self.kind, Kind::Line | Kind::Section)
     }
     /// Strokes inside the outline. A draw.io container has its own title band.
     pub fn details(&self) -> Vec<Vec<Pos2>> {
+        if self.is_icon() {
+            return vec![];
+        }
         if self.look.bare && self.kind == Kind::Actor {
             return stick_figure(self.rect);
         }
@@ -588,7 +605,11 @@ impl Node {
         }
         let headless = self.kind == Kind::Container && look.lane.is_some();
         let area = band.unwrap_or(r);
-        let middle = if headless || !look.turn.is_multiple_of(4) || look.radius.is_some() {
+        let middle = if headless
+            || self.is_icon()
+            || !look.turn.is_multiple_of(4)
+            || look.radius.is_some()
+        {
             area.center()
         } else {
             self.kind.text_center(r)

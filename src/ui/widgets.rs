@@ -182,6 +182,20 @@ pub fn draw_node_shape(p: &Painter, n: &Node, to_screen: impl Fn(Pos2) -> Pos2, 
         line(map(row), false);
     }
 }
+/// The letters on the tile of a cloud service.
+pub fn draw_badge(p: &Painter, n: &Node, center: Pos2, zoom: f32) {
+    if let Some((letters, color, size)) = cloud::badge(n) {
+        let size = font(size * zoom, true);
+        p.text(center, Align2::CENTER_CENTER, letters, size, rgb(color));
+    }
+}
+/// The tile of a cloud service filling `r`.
+pub fn draw_service(p: &Painter, s: &cloud::Service, r: Rect) {
+    let mut n = s.node(1, r.center());
+    n.rect = r;
+    draw_node_shape(p, &n, |at| at, Stroke::NONE);
+    draw_badge(p, &n, r.center(), 1.);
+}
 /// Draw a label at `at`, the screen position of its anchor.
 pub fn draw_label(p: &Painter, n: &Node, text: &str, at: Pos2, zoom: f32) {
     let spot = n.label_spot();

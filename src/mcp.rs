@@ -1,4 +1,6 @@
-use crate::{diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, sequence, vsdx};
+use crate::{
+    cloud, diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, sequence, vsdx,
+};
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::{
     collections::BTreeMap,
@@ -487,6 +489,14 @@ fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
                 ("height", Json::Num(n.rect.height() as f64)),
                 ("fill", Json::Str(format!("#{:06x}", n.fill))),
                 ("stroke", Json::Str(format!("#{:06x}", n.stroke))),
+                (
+                    "icon",
+                    if n.is_icon() {
+                        Json::Str(n.icon.clone())
+                    } else {
+                        Json::Null
+                    },
+                ),
             ])
         })
         .collect();
@@ -708,7 +718,10 @@ fn append_nodes_from_json(sheet: &mut Sheet, items: &[Json]) -> Result<Vec<Id>, 
             .and_then(Json::as_f64)
             .map(|v| v as f32)
             .unwrap_or(def_pos.y);
-        let mut node = Node::new(id, kind, pos2(cx, cy), color);
+        let mut node = match item.get("icon").and_then(Json::as_str) {
+            Some(icon) => cloud::resolve(icon)?.node(id, pos2(cx, cy)),
+            None => Node::new(id, kind, pos2(cx, cy), color),
+        };
         let min = kind.min_size();
         if let Some(w) = item.get("width").and_then(Json::as_f64) {
             let h = item
@@ -846,7 +859,7 @@ fn tools_schema() -> Json {
             obj([
                 ("path", str_prop("Output .drawio file path")),
                 ("page_name", str_prop("Optional page name (default: Page 1)")),
-                ("nodes", arr_prop("Array of node objects: {id?, kind, text, x?, y?, width?, height?, color?, parent?}")),
+                ("nodes", arr_prop("Array of node objects: {id?, kind, text, x?, y?, width?, height?, color?, parent?, icon?}. icon is an AWS, Azure or Google Cloud service such as 'AWS Lambda' and replaces kind and color; an unknown one is answered with the closest names.")),
                 ("links", arr_prop("Array of link objects: {from, to, text?, elbow?, start_arrow?, arrow?, dashed?, waypoints?}")),
             ]),
             &["path"],
@@ -857,7 +870,7 @@ fn tools_schema() -> Json {
             obj([
                 ("path", str_prop("Path to .drawio file")),
                 ("page", str_prop("Optional page name or 0-based index")),
-                ("nodes", arr_prop("Array of node objects to add")),
+                ("nodes", arr_prop("Array of node objects to add, with the same fields as in create_diagram")),
             ]),
             &["path", "nodes"],
         ),
@@ -880,6 +893,7 @@ fn tools_schema() -> Json {
                 ("id", obj([("type", Json::Str("integer".into())), ("description", Json::Str("Node ID to update".into()))])),
                 ("text", str_prop("Optional new label")),
                 ("kind", str_prop("Optional new shape kind")),
+                ("icon", str_prop("Optional AWS, Azure or Google Cloud service to turn the node into, such as 'AWS Lambda'")),
                 ("x", obj([("type", Json::Str("number".into()))])),
                 ("y", obj([("type", Json::Str("number".into()))])),
                 ("width", obj([("type", Json::Str("number".into()))])),
@@ -1078,6 +1092,10 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             }
             if let Some(k) = args.get("kind").and_then(Json::as_str) {
                 node.kind = kind_from_str(k);
+                node.icon.clear();
+            }
+            if let Some(icon) = args.get("icon").and_then(Json::as_str) {
+                cloud::resolve(icon)?.apply(node);
             }
             if let Some(c) = args.get("color").and_then(Json::as_u64) {
                 let (fill, stroke) = COLORS[(c as usize) % COLORS.len()];

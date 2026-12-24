@@ -826,3 +826,45 @@ fn real_drawio_files_can_be_edited_on_the_canvas() {
         assert!(w.e.sheet().link(id).is_none(), "{name}");
     }
 }
+
+#[test]
+fn a_cloud_service_is_found_placed_and_survives_saving() {
+    let mut w = Window::new(1310., 752.);
+    w.click(pos2(100., 215.));
+    w.frame(vec![Event::Text("aws lambda".into())]);
+    w.frame(vec![]);
+    // Only services match, so the first row sits under the "Cloud services" line.
+    let row = pos2(60., 320.);
+    w.click(row);
+    let placed = w.e.sheet().nodes.last().unwrap().clone();
+    assert_eq!(
+        (&placed.icon[..], &placed.text[..]),
+        ("aws/lambda", "Lambda")
+    );
+    assert_eq!(w.e.selected, [placed.id]);
+
+    // The same row can be dragged to a place of its own.
+    let target = w.e.last_view.center() + vec2(90., 120.);
+    w.frame(vec![Event::PointerMoved(row), button(row, true)]);
+    w.frame(vec![Event::PointerMoved(target)]);
+    w.frame(vec![button(target, false)]);
+    let dragged = w.e.sheet().nodes.last().unwrap().clone();
+    assert_ne!(dragged.id, placed.id);
+    assert_eq!(dragged.icon, "aws/lambda");
+    assert!(w.e.screen(dragged.rect.center()).distance(target) < 20.);
+
+    let back = drawio::decode(&drawio::encode(&w.e.book.pages)).unwrap();
+    assert_eq!(back.pages, w.e.book.pages);
+    w.key(Key::Z, true);
+    assert!(w.e.sheet().node(dragged.id).is_none(), "undo removes it");
+}
+
+#[test]
+fn a_broad_service_search_stays_drawable() {
+    let mut w = Window::new(1310., 752.);
+    w.click(pos2(100., 215.));
+    w.frame(vec![Event::Text("azure".into())]);
+    w.frame(vec![]);
+    assert!(cloud::search("azure").len() > 600);
+    w.frame(vec![]);
+}
