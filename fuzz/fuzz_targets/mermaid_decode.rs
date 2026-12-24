@@ -17,6 +17,12 @@ fuzz_target!(|data: &[u8]| {
         let mut edited = sheet.clone();
         edited.nodes[0].text.push_str(" edited");
         let _ = source.patch(&edited);
+        // Trading the paths of two connectors moves messages of a sequence.
+        if let [first, .., last] = &mut edited.links[..] {
+            std::mem::swap(&mut first.waypoints, &mut last.waypoints);
+            last.text.push_str(" moved");
+        }
+        let _ = source.patch(&edited);
         edited.remove(&[sheet.nodes[0].id]);
         let _ = source.patch(&edited);
     }

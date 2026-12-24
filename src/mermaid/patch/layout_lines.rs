@@ -1,4 +1,5 @@
-//! `%% @pos` / `%% @route` lines: one line changes per shape that moved.
+//! `%% @pos`, `%% @route` and `%% @icon` lines: one line changes per shape that
+//! moved or became another cloud service.
 //!
 //! A text without layout lines gets them once something was placed by hand; until
 //! then its diagram is laid out automatically every time it is read.
@@ -7,19 +8,23 @@ use super::{
     lines::{Line, Lines},
     want::{View, Want},
 };
-use crate::mermaid::{decode, fmt_num, pos_line, route_line, Flavor, SavedLayout, LAYOUT_NOTE};
+use crate::mermaid::{
+    decode, fmt_num, icon_line, pos_line, route_line, Flavor, SavedLayout, LAYOUT_NOTE,
+};
 use eframe::egui::Rect;
 use std::collections::{HashMap, HashSet};
 
 enum Entry {
     Pos(String),
     Route(String, String),
+    Icon(String),
 }
 
 fn entry(line: &str) -> Option<Entry> {
     let mut words = line.trim().strip_prefix("%%")?.split_whitespace();
     match words.next()? {
         "@pos" => Some(Entry::Pos(words.next()?.into())),
+        "@icon" => Some(Entry::Icon(words.next()?.into())),
         "@route" => Some(Entry::Route(words.next()?.into(), words.next()?.into())),
         _ => None,
     }
@@ -85,7 +90,7 @@ pub(super) fn replace(text: String, full: &str, known: &dyn Fn(&str) -> bool) ->
         match entry(l) {
             Some(Entry::Pos(key)) => wanted.push((key, l)),
             Some(Entry::Route(..)) => routes.push(l),
-            None => {}
+            Some(Entry::Icon(_)) | None => {}
         }
     }
     let mut last = 0;
@@ -156,6 +161,41 @@ pub(super) fn replace(text: String, full: &str, known: &dyn Fn(&str) -> bool) ->
 }
 
 pub(super) fn update(text: String, base: &View, want: &Want) -> String {
+    sync_icons(update_places(text, base, want), base, want)
+}
+
+/// Cloud services are remembered with or without positions.
+fn sync_icons(text: String, base: &View, want: &Want) -> String {
+    let mut lines = Lines::new(&text);
+    let mut wanted: Vec<(&str, String)> = (want.nodes.iter())
+        .filter(|n| !n.icon.is_empty())
+        .map(|n| (n.key.as_str(), icon_line(&n.key, &n.icon)))
+        .collect();
+    let mut last = None;
+    for (i, l) in lines.lines.iter_mut().enumerate() {
+        let found = entry(&l.text);
+        if found.is_some() {
+            last = Some(i + 1);
+        }
+        let Some(Entry::Icon(key)) = found else {
+            continue;
+        };
+        match wanted.iter().position(|(k, _)| *k == key) {
+            Some(w) => {
+                let new = wanted.remove(w).1;
+                if l.text.trim() != new {
+                    l.text = reindent(l, &new);
+                }
+            }
+            None => l.removed = base.ids.contains_key(&key) && !want.kept.contains(&key),
+        }
+    }
+    let at = last.unwrap_or(lines.lines.len());
+    lines.insert(at, wanted.into_iter().map(|(_, l)| l).collect());
+    lines.join()
+}
+
+fn update_places(text: String, base: &View, want: &Want) -> String {
     let mut lines = Lines::new(&text);
     let entries: Vec<Option<Entry>> = lines.lines.iter().map(|l| entry(&l.text)).collect();
     let has_layout = has_positions(&text);
@@ -201,7 +241,7 @@ pub(super) fn update(text: String, base: &View, want: &Want) -> String {
             Some(Entry::Route(a, b)) => {
                 known(a) && known(b) && !pairs.contains(&(a.as_str(), b.as_str()))
             }
-            None => false,
+            Some(Entry::Icon(_)) | None => false,
         };
     }
     let text = sync_routes(lines, &routes, want);

@@ -13,6 +13,7 @@ const MERMAID_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/mermaid_decode/layout.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/template0.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/sequence_checkout.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/cloud_services.mmd"),
 ];
 const DRAWIO_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/drawio_decode/template0.drawio"),
@@ -59,6 +60,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         Just("->>+".to_string()),
         Just("%% @pos bar.1 5 5 0.04 0.04\n".to_string()),
         Just("%% @pos A 1e39 -0 NaN 5\n".to_string()),
+        Just("%% @icon A aws/lambda\n".to_string()),
         Just("%% @route A A ,, 1,2,3\n".to_string()),
         Just("[\"".to_string()),
         Just("{{".to_string()),
@@ -132,6 +134,11 @@ fn patch_mermaid(src: &str, mut sheet: Sheet) {
     if first != last {
         let link = Link::new(sheet.next(), last, first);
         sheet.links.push(link);
+    }
+    let _ = source.patch(&sheet);
+    // Trading the paths of two connectors moves messages of a sequence.
+    if let [first, .., last] = &mut sheet.links[..] {
+        std::mem::swap(&mut first.waypoints, &mut last.waypoints);
     }
     let _ = source.patch(&sheet);
     sheet.remove(&[first]);

@@ -7,6 +7,7 @@ mod line_diff;
 use eframe::egui::{pos2, vec2};
 use line_diff::line_diff;
 use linkcraft::{
+    cloud,
     mermaid::{self, Scope, Source},
     model::{Head, Id, Kind, Link, Node, Sheet},
 };
@@ -1238,6 +1239,97 @@ proptest! {
         let again = Source::new(text, &back);
         prop_assert_eq!(&again.patch(&back).text, text);
     }
+}
+
+#[test]
+fn cloud_services_are_remembered_in_a_comment() {
+    let src = "flowchart LR\n  A[Start] --> B[(Stock)] %% why\n";
+    let place = |s: &mut Sheet, icon: &str| {
+        let service = cloud::find(icon).unwrap();
+        let n = service.node(s.next(), pos2(900., 900.));
+        s.nodes.push(n);
+    };
+    // Nobody chose a position: only the service itself is new.
+    let mut sheet = mermaid::decode(src).unwrap();
+    let source = Source::new(src, &sheet);
+    place(&mut sheet, "aws/lambda");
+    place(&mut sheet, "aws/s3");
+    let new: HashSet<Id> = sheet.nodes[2..].iter().map(|n| n.id).collect();
+    let out = source.patch_unplaced(&sheet, &new);
+    assert_eq!(out.scope, Scope::Minimal);
+    assert_eq!(
+        line_diff(src, &out.text),
+        [
+            "+  Lambda(\"Lambda\")",
+            "+  Simple_Storage_Service_S3[(\"Simple Storage Service (S3)\")]",
+            "+%% @icon Lambda aws/lambda",
+            "+%% @icon Simple_Storage_Service_S3 aws/s3",
+        ]
+    );
+    let back = mermaid::decode(&out.text).unwrap();
+    for (a, b) in sheet.nodes[2..].iter().zip(&back.nodes[2..]) {
+        assert_eq!(
+            (&a.icon, a.kind, a.fill, &a.look),
+            (&b.icon, b.kind, b.fill, &b.look)
+        );
+        assert_eq!(
+            (&a.text, a.rect.size(), a.below()),
+            (&b.text, b.rect.size(), b.below())
+        );
+    }
+
+    // Another service, no service, another shape in the text, and gone.
+    let src = &out.text;
+    check(
+        src,
+        |s| cloud::find("aws/s3").unwrap().apply(node(s, "Lambda")),
+        &[
+            "-  Lambda(\"Lambda\")",
+            "+  Lambda[(\"Lambda\")]",
+            "-%% @icon Lambda aws/lambda",
+            "+  style Lambda fill:#7aa116",
+            "+%% @icon Lambda aws/s3",
+        ],
+    );
+    let plain = src.replace("Lambda(\"Lambda\")", "Lambda{Really?}");
+    let back = mermaid::decode(&plain).unwrap();
+    assert!(!back.nodes[2].is_icon() && back.nodes[3].is_icon());
+    check(
+        src,
+        |s| delete(s, "Lambda"),
+        &["-  Lambda(\"Lambda\")", "-%% @icon Lambda aws/lambda"],
+    );
+    check(
+        src,
+        |s| rename(s, "Lambda", "Resize"),
+        &["-  Lambda(\"Lambda\")", "+  Lambda(\"Resize\")"],
+    );
+    // The same in entity and class diagrams, and in a text written anew.
+    for src in [ER, CLASS] {
+        let mut sheet = mermaid::decode(src).unwrap();
+        let source = Source::new(src, &sheet);
+        place(&mut sheet, "aws/lambda");
+        let out = source.patch(&sheet);
+        assert_ne!(out.scope, Scope::Rewritten, "{}", out.text);
+        let back = mermaid::decode(&out.text).unwrap();
+        assert!(
+            back.nodes.iter().any(|n| n.icon == "aws/lambda"),
+            "{}",
+            out.text
+        );
+    }
+    let again = mermaid::decode(&mermaid::encode(&sheet)).unwrap();
+    assert_eq!(again.nodes[2].icon, "aws/lambda");
+    let actor = "flowchart LR\n  U[\"User\"]\n%% @icon U aws-shape/user\n";
+    let read = mermaid::decode(actor).unwrap();
+    assert!(read.nodes[0].is_icon());
+    check(
+        actor,
+        |s| rename(s, "U", "Buyer"),
+        &["-  U[\"User\"]", "+  U[\"Buyer\"]"],
+    );
+    let bad = mermaid::decode("flowchart LR\n  U\n%% @icon U ../../x\n").unwrap();
+    assert!(!bad.nodes[0].is_icon());
 }
 
 /// Nodes by key and links by ends, as the diagram type itself would write them.

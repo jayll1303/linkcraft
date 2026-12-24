@@ -164,3 +164,119 @@ fn new_files_and_layout_output_are_written_as_mermaid() {
     layout_file(&drawio, &out, linkcraft::layout::Direction::LeftRight, None).unwrap();
     assert!(read(&out).starts_with("flowchart "), "{}", read(&out));
 }
+
+const CALLS: &str = "sequenceDiagram
+    %% people first
+    participant A as Ann
+
+    A->>+B: Ask   %% politely
+    B-->>-A: Answer
+";
+
+#[test]
+fn sequence_files_are_edited_line_by_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "calls.mmd", CALLS);
+    let ann = id_of(&path, "Ann");
+    call(
+        "update_node",
+        &path,
+        &format!(r#","id":{ann},"text":"Anna""#),
+    )
+    .unwrap();
+    assert_eq!(read(&path), CALLS.replace("as Ann", "as Anna"));
+
+    let path = file(&dir, "more.mmd", CALLS);
+    let (a, b) = (id_of(&path, "Ann"), id_of(&path, "B"));
+    let args = format!(r#","links":[{{"from":{b},"to":{a},"text":"Bye"}}]"#);
+    let made = call("add_links", &path, &args).unwrap();
+    assert_eq!(read(&path), format!("{CALLS}    B->>A: Bye\n"));
+    let Json::Arr(ids) = field(&made, "link_ids") else {
+        panic!("{made:?}");
+    };
+    let Json::Num(id) = ids[0] else { panic!() };
+    call("delete_items", &path, &format!(r#","ids":[{id}]"#)).unwrap();
+    assert_eq!(read(&path), CALLS);
+    let text = call("to_mermaid", &path, "").unwrap();
+    assert_eq!(field(&text, "mermaid"), &Json::Str(CALLS.into()));
+
+    // It is laid out like this whenever it is read.
+    call("auto_layout", &path, "").unwrap();
+    assert_eq!(read(&path), CALLS);
+    call(
+        "add_nodes",
+        &path,
+        r#","nodes":[{"kind":"participant","text":"Carl","x":900,"y":100}]"#,
+    )
+    .unwrap();
+    assert!(
+        read(&path).contains("participant Carl\n"),
+        "{}",
+        read(&path)
+    );
+    let saved = read(&path);
+    assert!(saved.contains("%% @type sequence"));
+    call(
+        "from_mermaid",
+        &path,
+        r#","mermaid":"sequenceDiagram\n  X->>Y: hi""#,
+    )
+    .unwrap();
+    assert_ne!(read(&path), saved);
+    assert!(read(&path).starts_with("sequenceDiagram\n  X->>Y: hi"));
+}
+
+#[test]
+fn a_sequence_file_refuses_what_it_cannot_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "calls.mmd", CALLS);
+    let ids = format!(r#","ids":[{},{}]"#, id_of(&path, "Ann"), id_of(&path, "B"));
+    let edits = [
+        (
+            "add_nodes",
+            r#","nodes":[{"icon":"AWS Lambda"}]"#.to_string(),
+        ),
+        (
+            "add_nodes",
+            r#","nodes":[{"kind":"process","text":"Box"}]"#.to_string(),
+        ),
+        ("group_nodes", ids),
+    ];
+    for (tool, args) in edits {
+        let err = call(tool, &path, &args).unwrap_err();
+        assert!(
+            err.contains("cannot be written as a Mermaid sequence"),
+            "{err}"
+        );
+        assert_eq!(read(&path), CALLS, "{tool}");
+    }
+    let bad = file(
+        &dir,
+        "bad.mmd",
+        "sequenceDiagram\n  autonumber\n  A->>B: hi\n",
+    );
+    let err = call("add_links", &bad, r#","links":[]"#).unwrap_err();
+    assert!(
+        err.contains("Line 2") && err.contains("autonumber"),
+        "{err}"
+    );
+    assert!(read(&bad).contains("autonumber"));
+}
+
+#[test]
+fn a_cloud_service_in_a_file_keeps_its_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "flow.mmd", FLOW);
+    call(
+        "add_nodes",
+        &path,
+        r#","nodes":[{"icon":"AWS Lambda","text":"Resize"}]"#,
+    )
+    .unwrap();
+    let text = read(&path);
+    let kept: Vec<&str> = text.lines().filter(|l| FLOW.contains(l)).collect();
+    assert_eq!(kept.join("\n") + "\n", FLOW);
+    assert!(text.contains("%% @icon Resize aws/lambda"), "{text}");
+    let seen = call("inspect_diagram", &path, "").unwrap().stringify();
+    assert!(seen.contains(r#""icon":"aws/lambda""#), "{seen}");
+}

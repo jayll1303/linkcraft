@@ -103,6 +103,10 @@ impl Source {
         &self.text
     }
 
+    pub fn flavor(&self) -> Flavor {
+        super::scan(&self.text).flavor
+    }
+
     /// Does the text store where its shapes are?
     pub fn has_positions(&self) -> bool {
         layout_lines::has_positions(&self.text)

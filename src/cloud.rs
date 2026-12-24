@@ -86,6 +86,23 @@ impl Service {
     }
 }
 
+/// Turn a shape that was only described in words, as in Mermaid, into the tile
+/// of `icon`. Ids that draw.io would not know are ignored.
+pub fn dress(n: &mut Node, icon: &str) {
+    if style(icon).is_none() {
+        return;
+    }
+    n.rect = Rect::from_center_size(n.rect.center(), SIZE);
+    n.size = 13.;
+    n.look.nowrap = true;
+    if let Some(s) = find(icon) {
+        return s.apply(n);
+    }
+    n.icon = icon.into();
+    n.kind = kind(icon);
+    n.label_below = true;
+}
+
 /// Every service, sorted by set and id.
 pub fn services() -> &'static [Service] {
     static LIST: OnceLock<Vec<Service>> = OnceLock::new();

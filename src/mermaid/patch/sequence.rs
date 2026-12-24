@@ -178,15 +178,13 @@ fn names(base: &View, now: &Sheet) -> Names {
     let mut taken: HashSet<String> = out.values().cloned().collect();
     taken.extend(base.parsed.sheet.nodes.iter().map(|n| n.key.clone()));
     for (i, n) in participants(now).into_iter().enumerate() {
-        if !out.contains_key(&n.id) {
-            let own = text::is_valid_key(&n.key) && taken.insert(n.key.clone());
-            let name = if own {
+        out.entry(n.id).or_insert_with(|| {
+            if text::is_valid_key(&n.key) && taken.insert(n.key.clone()) {
                 n.key.clone()
             } else {
                 fresh_key(n, i, text::is_valid_key, &mut taken)
-            };
-            out.insert(n.id, name);
-        }
+            }
+        });
     }
     out
 }

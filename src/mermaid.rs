@@ -21,6 +21,7 @@ pub use patch::{write_new, Patched, Scope, Source};
 pub use source_map::Mark;
 
 use crate::{
+    cloud,
     layout::{self, Direction},
     model::{Id, Kind, Link, Node, Sheet, MAX_EXTENT},
 };
@@ -122,6 +123,11 @@ fn scan(source: &str) -> Parsed {
             (sheet, Direction::TopDown)
         }
     };
+    for n in &mut sheet.nodes {
+        if let Some(icon) = saved.icons.get(&n.key).filter(|i| keeps_icon(flavor, n, i)) {
+            cloud::dress(n, icon);
+        }
+    }
     style::apply(source, &map, &mut sheet);
     Parsed {
         flavor,
@@ -131,6 +137,26 @@ fn scan(source: &str) -> Parsed {
         saved,
         rows,
     }
+}
+
+/// Can the text shape `n` stand for the cloud service `icon`? Giving it another
+/// shape in the text takes the service away.
+fn keeps_icon(flavor: Flavor, n: &Node, icon: &str) -> bool {
+    let shape = match cloud::kind(icon) {
+        // Mermaid has no such shape.
+        Kind::Actor => Kind::Process,
+        k => k,
+    };
+    cloud::style(icon).is_some()
+        && match flavor {
+            Flavor::Flowchart => n.kind == shape,
+            Flavor::Er | Flavor::Class => !n.text.contains('\n'),
+            Flavor::Sequence => false,
+        }
+}
+
+fn icon_line(key: &str, icon: &str) -> String {
+    format!("%% @icon {key} {icon}")
 }
 
 /// Kind of Mermaid diagram. `encode` picks one from the sheet; `decode` reads
@@ -342,6 +368,8 @@ struct SavedLayout {
     flavor: Option<Flavor>,
     pos: HashMap<String, Rect>,
     routes: Vec<(String, String, Vec<Pos2>)>,
+    /// Cloud service of a node, by key.
+    icons: HashMap<String, String>,
 }
 
 impl SavedLayout {
@@ -360,6 +388,11 @@ impl SavedLayout {
                         );
                         self.pos.insert(key.to_owned(), r);
                     }
+                }
+            }
+            Some("@icon") => {
+                if let (Some(key), Some(icon)) = (parts.next(), parts.next()) {
+                    self.icons.insert(key.to_owned(), icon.to_owned());
                 }
             }
             Some("@route") => {
@@ -694,6 +727,12 @@ fn encode_keyed(sheet: &Sheet, flavor: Flavor) -> (String, HashMap<Id, String>) 
         let r = n.rect;
         out.push_str(&pos_line(&id_to_key[&n.id], r));
         out.push('\n');
+    }
+    for n in order.iter().filter_map(|&id| sheet.node(id)) {
+        if n.is_icon() {
+            out.push_str(&icon_line(&id_to_key[&n.id], &n.icon));
+            out.push('\n');
+        }
     }
     let emitted: HashSet<Id> = order.iter().copied().collect();
     let routed = routed_pairs(&sheet.links);

@@ -624,11 +624,14 @@ pub(super) fn arrange(
 
 /// Fill in what the text does not say from the diagram already on screen.
 fn with_prior(mut saved: SavedLayout, prior: Option<&Sheet>) -> SavedLayout {
-    let Some(prior) = prior.filter(|s| sequence::is_sequence(s)) else {
+    let Some(prior) = prior.map(sequence::supported) else {
         return saved;
     };
+    if sequence::participants(&prior).is_empty() {
+        return saved;
+    }
     let mut old = SavedLayout::default();
-    for line in encode(prior).0.lines() {
+    for line in encode(&prior).0.lines() {
         if let Some(d) = line.strip_prefix("%%") {
             old.parse_line(d.trim());
         }

@@ -494,7 +494,7 @@ fn write(parts: &[Part], indent: &str, n: &mut usize, out: &mut Vec<String>) {
                 }
             }
             Part::Bar(a, inner) => {
-                if k % 2 == 0 {
+                if k.is_multiple_of(2) {
                     out.push(format!("{indent}p0->>+p{a}: call {k}"));
                 } else {
                     out.push(format!("{indent}activate p{a}"));
@@ -562,7 +562,11 @@ fn edit(s: &mut Sheet, what: usize, a: usize, b: usize) {
         (2, Some(i)) => drop(s.links.remove(i)),
         (3, Some(i)) => {
             let l = &mut s.links[i];
-            (l.dashed, l.arrow, l.start_arrow) = (b % 2 == 0, b % 3 != 0, b % 5 == 0);
+            (l.dashed, l.arrow, l.start_arrow) = (
+                b.is_multiple_of(2),
+                !b.is_multiple_of(3),
+                b.is_multiple_of(5),
+            );
             l.heads = [Head::Auto; 2];
         }
         (4, Some(i)) => {

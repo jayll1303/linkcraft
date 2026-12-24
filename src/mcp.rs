@@ -927,7 +927,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "from_mermaid",
-            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities) and classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces) and sequenceDiagram (participants, actors, messages, activations, notes, loop/alt/opt/par/critical/break/rect blocks). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
+            "Best way to draw a new diagram: write Mermaid text and get a laid-out, non-overlapping .drawio file. No coordinates needed. Accepts flowchart/graph (subgraphs become containers), erDiagram (entities with attributes, crow's-foot cardinalities), classDiagram (members, <<annotations>>, inheritance/composition/aggregation, multiplicities, namespaces) and sequenceDiagram (participants, actors, messages, activations, notes, loop/alt/opt/par/critical/break/rect blocks). When the file already exists, nodes keep their current positions (matched by Mermaid key) and only new nodes are placed; `%% @pos` lines from to_mermaid are honoured too. Pass `direction` to force a fresh auto-layout. Follow with validate_diagram.",
             obj([
                 ("path", str_prop("Output .drawio or .mmd file path")),
                 ("mermaid", str_prop("Mermaid flowchart, graph, erDiagram, classDiagram or sequenceDiagram source text")),
@@ -938,7 +938,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout; keep them when editing so from_mermaid can restore it.",
+            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
@@ -1241,7 +1241,7 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             let doc = Document::open(Path::new(path))?;
             let pi = resolve_page_index(&doc.pages, args.get("page"))?;
             let sheet = &doc.pages[pi];
-            let auto = mermaid::flavor_of(sheet);
+            let auto = doc.flavor().unwrap_or_else(|| mermaid::flavor_of(sheet));
             let flavor = match args.get("flavor").and_then(Json::as_str).map(str::trim) {
                 None | Some("") | Some("auto") => auto,
                 Some(f) => mermaid::Flavor::parse(f).ok_or_else(|| {

@@ -84,6 +84,11 @@ impl Document {
         self.source.as_ref().is_none_or(Source::has_positions)
     }
 
+    /// Diagram type of the Mermaid text it was read from.
+    pub fn flavor(&self) -> Option<mermaid::Flavor> {
+        self.source.as_ref().map(Source::flavor)
+    }
+
     /// Page `page` as Mermaid, as close to the text it came from as possible.
     pub fn mermaid_text(&self, page: usize) -> String {
         self.to_mermaid(&self.pages[page]).text
@@ -106,9 +111,11 @@ impl Document {
         let new = self.to_mermaid(sheet);
         let read = mermaid::decode(&new.text).unwrap_or_else(|_| Sheet::blank(&sheet.name));
         let id = |id: Id| new.ids.get(&id).copied();
+        // Position decides what belongs together in a sequence diagram.
+        let ordered = mermaid::flavor_of(&read) == mermaid::Flavor::Sequence;
         let same_groups = sheet.nodes.iter().all(|n| {
             let written = id(n.id).and_then(|i| read.node(i));
-            written.is_some_and(|w| w.parent == n.parent.and_then(id))
+            written.is_some_and(|w| ordered || w.parent == n.parent.and_then(id))
         });
         if !same_groups || sheet.links.iter().any(|l| id(l.id).is_none()) {
             return Err(format!(

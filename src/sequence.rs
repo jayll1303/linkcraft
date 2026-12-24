@@ -89,6 +89,42 @@ pub fn supported(sheet: &Sheet) -> Sheet {
     out
 }
 
+/// Carry over what a sequence diagram has no place for from `old` to `new`, where
+/// participants with the same key stand for each other.
+pub fn keep_others(old: &Sheet, new: &mut Sheet) {
+    if participants(old).is_empty() || participants(new).is_empty() {
+        return;
+    }
+    let by_key: HashMap<&str, Id> = (participants(new).iter())
+        .map(|n| (n.key.as_str(), n.id))
+        .collect();
+    let mut ids: HashMap<Id, Id> = (participants(old).iter())
+        .filter_map(|n| Some((n.id, *by_key.get(n.key.as_str())?)))
+        .collect();
+    let mut next = new.next();
+    let mut nodes = Vec::new();
+    for n in old.nodes.iter().filter(|n| !is_part(n.kind)) {
+        ids.insert(n.id, next);
+        let mut n = n.clone();
+        n.id = next;
+        nodes.push(n);
+        next += 1;
+    }
+    for n in &mut nodes {
+        n.parent = n.parent.and_then(|p| ids.get(&p).copied());
+    }
+    let kept = supported(old);
+    for l in old.links.iter().filter(|l| kept.link(l.id).is_none()) {
+        if let (Some(a), Some(b)) = (ids.get(&l.from), ids.get(&l.to)) {
+            let mut l = l.clone();
+            (l.id, l.from, l.to) = (next, *a, *b);
+            new.links.push(l);
+            next += 1;
+        }
+    }
+    new.nodes.extend(nodes);
+}
+
 /// Participants from left to right.
 pub fn participants(sheet: &Sheet) -> Vec<&Node> {
     let mut v: Vec<&Node> = sheet

@@ -2,12 +2,13 @@
 
 use super::super::{
     assign_keys, class, clean_label, default_color_for_kind, encode_flowchart, er, flow_syntax,
-    format_link, format_node, fresh_key, is_valid_key, scan,
+    format_link, format_node, fresh_key, is_valid_key, keeps_icon, scan,
     source_map::{Stmt, StmtKind},
     style::{self, Props},
     Flavor, Parsed,
 };
 use crate::{
+    cloud,
     layout::Direction,
     model::{Id, Kind, Link, Node, Sheet, COLORS},
 };
@@ -106,6 +107,8 @@ pub(super) struct WantNode {
     /// Kind and text as the diagram type can express them; position from the canvas.
     pub node: Node,
     pub style: Props,
+    /// Cloud service it stands for, or empty.
+    pub icon: String,
     pub is_new: bool,
     /// New, and left to the automatic layout.
     pub unplaced: bool,
@@ -235,17 +238,32 @@ impl Want {
                     node.text = node.key.clone();
                 }
             }
+            let icon = if keeps_icon(flavor, &node, &real.icon) {
+                real.icon.clone()
+            } else {
+                String::new()
+            };
+            let props = style::node_props(real);
             let style = match was {
-                Some(o) => style::changed(style::node_props(o), style::node_props(real)),
-                // The editor's default look needs no style line.
-                None => {
+                Some(o) if o.icon == real.icon => style::changed(style::node_props(o), props),
+                // The editor's default look needs no style line, nor that of a service.
+                _ => {
                     let mut d = Node::new(0, n.kind, real.rect.center(), 1);
                     d.bold = real.bold;
                     let look = (real.fill, real.stroke);
                     if look == COLORS[default_color_for_kind(n.kind)] {
                         (d.fill, d.stroke) = look;
                     }
-                    style::changed(style::node_props(&d), style::node_props(real))
+                    if !icon.is_empty() {
+                        cloud::dress(&mut d, &icon);
+                    }
+                    let (new, old) = (style::node_props(&d), was.map(|o| style::node_props(o)));
+                    (props.iter().enumerate())
+                        .filter(|(i, p)| {
+                            **p != new[*i] || old.as_ref().is_some_and(|o| **p != o[*i])
+                        })
+                        .map(|(_, p)| p.clone())
+                        .collect()
                 }
             };
             nodes.push(WantNode {
@@ -253,6 +271,7 @@ impl Want {
                 parent: n.parent.map(|p| key_of[&p].clone()),
                 node,
                 style,
+                icon,
                 is_new,
                 unplaced: is_new && unplaced.contains(&n.id),
                 moved: was.is_some_and(|o| o.rect != real.rect),
@@ -466,8 +485,9 @@ impl Want {
             {
                 return None;
             }
-            let real = view.parsed.sheet.node(n.id).map(style::node_props);
-            if !real.is_some_and(|p| w.style.iter().all(|s| p.contains(s))) {
+            let real = view.parsed.sheet.node(n.id)?;
+            let props = style::node_props(real);
+            if real.icon != w.icon || !w.style.iter().all(|s| props.contains(s)) {
                 return None;
             }
         }
