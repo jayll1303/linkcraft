@@ -14,7 +14,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-linux-x86_64.mcpb",
       "version": "0.5.0",
-      "fileSha256": "31f605cbf3e67981f4924b9fcf80104625cfe165067e757e6361f4a89cacfe7a",
+      "fileSha256": "25e4b7833782510e4e3253a0cabc7f853c8b473f7fa95b2cf8e10d107b11b333",
       "transport": {
         "type": "stdio"
       }
@@ -23,7 +23,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-macos-aarch64.mcpb",
       "version": "0.5.0",
-      "fileSha256": "fa078ecbd1471d76d8105b40a30f505a36bd068d5a2075bc78594588220d7c58",
+      "fileSha256": "293db5faae561ca769ac6d292a1a9c4f2568c11ac669d3f51d8cb857fda3a5ed",
       "transport": {
         "type": "stdio"
       }
@@ -32,7 +32,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-macos-x86_64.mcpb",
       "version": "0.5.0",
-      "fileSha256": "8bc06127cd6acc633183c1737984247521f91c4d99be8443f74ffdf8eb27f254",
+      "fileSha256": "42403914e1f9870cfe64cfdea87c5c8eed066ded646e970e8aabb8b7f636da1f",
       "transport": {
         "type": "stdio"
       }
@@ -41,7 +41,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-windows-x64.mcpb",
       "version": "0.5.0",
-      "fileSha256": "7de7aa5feafaac558606b18436d2b19796fc7b7cf972a140476a9db63a86ea9d",
+      "fileSha256": "039de8bdff425afe1e7998b71818c69a5a9162829a37af360a43f10b7e30ccab",
       "transport": {
         "type": "stdio"
       }
