@@ -49,6 +49,8 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 
 ## Use with AI agents
 
+[![LinkCraft MCP server](https://mcprush.com/badge/linkcraft-mcp/card.svg)](https://mcprush.com/to/linkcraft-mcp?ref=badge)
+
 LinkCraft ships an MCP server in the same binary. Point your agent at it and confine it to the project folder with `--root`:
 
 ```bash
