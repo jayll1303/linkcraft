@@ -1,10 +1,13 @@
 //! A text as editable lines that keeps line endings and the final newline.
 
+use crate::mermaid::text_lines::{self, TextLine};
 use std::ops::Range;
 
+/// One [`TextLine`]: a label over several lines is not split.
 pub(super) struct Line {
     /// Byte range in the original text, without the line ending; empty for new lines.
     pub range: Range<usize>,
+    read: Option<TextLine>,
     pub text: String,
     eol: &'static str,
     pub removed: bool,
@@ -13,14 +16,14 @@ pub(super) struct Line {
 impl Line {
     /// Remove the statements of this line but keep its trailing comment.
     pub fn drop_code(&mut self, source: &str) {
-        let line = &source[self.range.clone()];
-        match line.find("%%") {
-            Some(at) => {
-                let indent = &line[..line.len() - line.trim_start().len()];
-                self.text = format!("{indent}{}", &line[at..]);
-            }
-            None => self.removed = true,
+        let note = self.read.as_ref().map_or(String::new(), |r| r.note(source));
+        if note.is_empty() {
+            self.removed = true;
+            return;
         }
+        let line = &source[self.range.clone()];
+        let indent = &line[..line.len() - line.trim_start().len()];
+        self.text = format!("{indent}{note}");
     }
 }
 
@@ -32,24 +35,19 @@ pub(super) struct Lines {
 
 impl Lines {
     pub fn new(source: &str) -> Self {
-        let mut lines = Vec::new();
-        let mut at = 0;
-        for raw in source.split_inclusive('\n') {
-            let (text, eol) = match raw.strip_suffix('\n') {
-                Some(t) => match t.strip_suffix('\r') {
-                    Some(t) => (t, "\r\n"),
-                    None => (t, "\n"),
+        let lines: Vec<Line> = (text_lines::read(source).into_iter())
+            .map(|read| Line {
+                range: read.range.clone(),
+                text: source[read.range.clone()].to_string(),
+                eol: match &source[read.range.end..] {
+                    rest if rest.starts_with("\r\n") => "\r\n",
+                    "" => "",
+                    _ => "\n",
                 },
-                None => (raw, ""),
-            };
-            lines.push(Line {
-                range: at..at + text.len(),
-                text: text.to_string(),
-                eol,
                 removed: false,
-            });
-            at += raw.len();
-        }
+                read: Some(read),
+            })
+            .collect();
         let eol = lines
             .first()
             .map(|l| l.eol)
@@ -73,6 +71,7 @@ impl Lines {
             .unwrap_or(self.eol);
         let new = new.into_iter().map(|text| Line {
             range: 0..0,
+            read: None,
             text,
             eol,
             removed: false,

@@ -356,3 +356,119 @@ fn an_edit_that_would_lose_something_is_refused() {
     );
     assert_eq!(read(&path), src);
 }
+
+#[test]
+fn update_node_says_what_mermaid_cannot_keep() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "a.mmd", FLOW);
+    let update = |path: &Path, text: &str, args: &str| {
+        let args = format!(r#","id":{}{args}"#, id_of(path, text));
+        call("update_node", path, &args).unwrap()
+    };
+    let warning = |reply: &Json| match field(reply, "warning") {
+        Json::Str(s) => s.clone(),
+        _ => String::new(),
+    };
+    let reply = update(&path, "Start", r#","kind":"actor","text":"User""#);
+    let said = warning(&reply);
+    assert!(
+        said.contains("'actor'") && said.contains("'process'"),
+        "{said}"
+    );
+    assert!(read(&path).contains("A[User]"));
+    let reply = update(&path, "User", r#","kind":"decision""#);
+    assert_eq!(warning(&reply), "");
+    let reply = update(&path, "Ship", r#","icon":"AWS Lambda""#);
+    assert_eq!(warning(&reply), "");
+
+    let path = file(&dir, "s.mmd", "sequenceDiagram\n  A->>B: hi\n");
+    let before = read(&path);
+    match call(
+        "update_node",
+        &path,
+        &format!(r#","id":{},"icon":"AWS Lambda""#, id_of(&path, "A")),
+    ) {
+        Ok(reply) => assert!(warning(&reply).contains("icon"), "{reply:?}"),
+        Err(e) => assert!(read(&path) == before && e.contains("Mermaid"), "{e}"),
+    }
+    let path = file(&dir, "c.mmd", "classDiagram\n  A --> B\n");
+    let reply = update(&path, "A", r#","kind":"cloud""#);
+    assert!(warning(&reply).contains("'cloud'"), "{reply:?}");
+    let reply = update(&path, "B", r#","icon":"AWS Lambda","text":"B\n+run()""#);
+    assert!(warning(&reply).contains("icon"), "{reply:?}");
+
+    // A .drawio file keeps everything.
+    let path = dir.path().join("a.drawio");
+    call("create_diagram", &path, r#","nodes":[{"text":"X"}]"#).unwrap();
+    assert_eq!(warning(&update(&path, "X", r#","kind":"actor""#)), "");
+}
+
+#[test]
+fn a_mermaid_file_without_shapes_can_be_filled_again() {
+    let dir = tempfile::tempdir().unwrap();
+    for text in ["A --> B\n", "sequenceDiagram\n  A->>B: hi\n", FLOW] {
+        let path = file(&dir, "a.mmd", text);
+        let doc = call("inspect_diagram", &path, "").unwrap();
+        let Json::Arr(pages) = field(&doc, "pages") else {
+            panic!("{doc:?}");
+        };
+        let Json::Arr(nodes) = field(&pages[0], "nodes") else {
+            panic!("{doc:?}");
+        };
+        let ids: Vec<String> = nodes.iter().map(|n| field(n, "id").stringify()).collect();
+        let args = format!(r#","ids":[{}]"#, ids.join(","));
+        call("delete_items", &path, &args).unwrap();
+        call("inspect_diagram", &path, "").unwrap();
+        let kind = if text.starts_with("seq") {
+            "lifeline"
+        } else {
+            "process"
+        };
+        let args = format!(r#","nodes":[{{"text":"New","kind":"{kind}"}}]"#);
+        call("add_nodes", &path, &args).unwrap();
+        assert!(read(&path).contains("New"), "{}", read(&path));
+    }
+}
+
+#[test]
+fn layout_warns_when_only_one_of_several_pages_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pages = vec![];
+    for name in ["One", "Two"] {
+        let mut sheet = linkcraft::mermaid::decode("flowchart LR\n  A --> B\n").unwrap();
+        sheet.name = name.into();
+        pages.push(sheet);
+    }
+    let input = file(&dir, "a.drawio", &linkcraft::drawio::encode(&pages));
+    let down = linkcraft::layout::Direction::TopDown;
+    let run = |name: &str, page| layout_file(&input, &dir.path().join(name), down, page).unwrap();
+    let said = run("a.mmd", Some("Two"));
+    assert!(
+        said.contains("Warning") && said.contains("Only 'Two' of 2 pages"),
+        "{said}"
+    );
+    assert!(!run("b.drawio", None).contains("Warning"));
+    let one = layout_file(
+        &dir.path().join("a.mmd"),
+        &dir.path().join("c.mmd"),
+        down,
+        None,
+    );
+    assert!(!one.unwrap().contains("Warning"));
+}
+
+#[test]
+fn inspect_diagram_tells_agents_that_it_reads_mermaid() {
+    let list = handle_rpc(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+    let list = parse_json(&list).unwrap();
+    let Json::Arr(tools) = field(field(&list, "result"), "tools") else {
+        panic!("{list:?}");
+    };
+    let tool = (tools.iter())
+        .find(|t| field(t, "name") == &Json::Str("inspect_diagram".into()))
+        .unwrap();
+    let path = field(field(field(tool, "inputSchema"), "properties"), "path");
+    for text in [field(tool, "description"), field(path, "description")] {
+        assert!(text.stringify().contains(".mmd"), "{text:?}");
+    }
+}

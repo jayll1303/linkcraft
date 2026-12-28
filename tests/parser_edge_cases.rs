@@ -92,6 +92,27 @@ fn drawio_rejects_non_diagrams_with_errors() {
 }
 
 #[test]
+fn deeply_nested_xml_is_an_error_not_a_stack_overflow() {
+    let nest = |tag: &str| {
+        format!(
+            "{}{}",
+            format!("<{tag}>").repeat(200_000),
+            format!("</{tag}>").repeat(200_000)
+        )
+    };
+    let run = move || {
+        for tag in ["mxCell", "a"] {
+            let inner = nest(tag);
+            assert!(drawio::decode(&format!("<mxfile><diagram><mxGraphModel><root>{inner}</root></mxGraphModel></diagram></mxfile>")).is_err());
+            assert!(vsdx::decode_vdx(&format!("<VisioDocument>{inner}</VisioDocument>")).is_err());
+        }
+    };
+    // What the main thread has on Windows and in a browser.
+    let thread = std::thread::Builder::new().stack_size(1 << 20);
+    thread.spawn(run).unwrap().join().unwrap();
+}
+
+#[test]
 fn drawio_duplicate_ids_and_parent_cycles_do_not_hang() {
     assert!(drawio::decode(
         r#"<mxGraphModel><root><mxCell id="2" vertex="1"><mxGeometry/></mxCell><mxCell id="2" vertex="1"><mxGeometry/></mxCell></root></mxGraphModel>"#
@@ -144,4 +165,22 @@ fn mermaid_subgraphs_that_name_each_other_do_not_form_a_cycle() {
     let mut edited = sheet.clone();
     edited.remove(&[sheet.nodes[0].id]);
     let _ = source.patch(&edited);
+}
+
+#[test]
+fn mermaid_relations_with_one_readable_name_do_not_bring_a_deleted_shape_back() {
+    for src in [
+        "classDiagram\n  class A\n  class B\n  A --> class B { }\n",
+        "erDiagram\n  A\n  B\n  A ||--o{ B C D : has\n",
+    ] {
+        let mut sheet = mermaid::decode(src).unwrap();
+        assert_eq!(sheet.nodes.len(), 2, "{src}");
+        let source = mermaid::Source::new(src, &sheet);
+        let gone = sheet.nodes[0].id;
+        sheet.remove(&[gone]);
+        let text = source.patch(&sheet).text;
+        let left = mermaid::decode(&text).unwrap();
+        assert_eq!(left.nodes.len(), 1, "{text}");
+        assert_eq!(left.nodes[0].key, "B");
+    }
 }

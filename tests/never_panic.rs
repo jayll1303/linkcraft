@@ -14,6 +14,8 @@ const MERMAID_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/mermaid_decode/template0.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/sequence_checkout.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/cloud_services.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/multi_line.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/class_bodies.mmd"),
 ];
 const DRAWIO_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/drawio_decode/template0.drawio"),

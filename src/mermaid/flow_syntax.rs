@@ -126,7 +126,8 @@ pub(super) fn chain(stmt: &str) -> Option<Chain<'_>> {
     let mut groups: Vec<Vec<NodeExpr>> = Vec::new();
     let mut hops: Vec<EdgeExpr> = Vec::new();
     let mut rest = stmt;
-    while let Some((left, edge, right)) = next_edge(rest) {
+    let closers = Closers::of(stmt);
+    while let Some((left, edge, right)) = next_edge(rest, &closers) {
         let group = node_group(left);
         if !group.is_empty() {
             groups.push(group);
@@ -283,14 +284,64 @@ fn node_expr(expr: &str) -> NodeExpr<'_> {
     }
 }
 
-/// The first edge outside labels: text before it, the edge, text after it.
-fn next_edge(s: &str) -> Option<(&str, EdgeExpr<'_>, &str)> {
+/// Where the edge around byte `at` of a statement ends, label included.
+pub(super) fn edge_around(stmt: &str, at: usize) -> Option<usize> {
+    let closers = Closers::of(stmt);
+    let mut rest = stmt;
+    while let Some((left, edge, right)) = next_edge(rest, &closers) {
+        let start = stmt.len() - rest.len() + left.len();
+        if start > at {
+            break;
+        }
+        if at < start + edge.token.len() {
+            return Some(start + edge.token.len());
+        }
+        rest = right;
+    }
+    None
+}
+
+/// The last places where `-- text -->`, `== text ==>` and `-. text .->` can end,
+/// counted from the end of the statement. Without them every `--` in a long line
+/// would search the rest of it.
+struct Closers([Option<usize>; 3]);
+
+impl Closers {
+    fn of(s: &str) -> Self {
+        let b = s.as_bytes();
+        let last = |c: u8| {
+            let found = (0..b.len()).rev().find(|&k| {
+                b[k] == c
+                    && match c {
+                        b'.' => b.get(k + 1) == Some(&b'-'),
+                        _ => body(b, k).is_some(),
+                    }
+            });
+            found.map(|k| b.len() - k)
+        };
+        Self([last(b'-'), last(b'='), last(b'.')])
+    }
+
+    /// Can a label that opens with `c`, `left` bytes before the end, be closed?
+    fn has(&self, c: u8, left: usize) -> bool {
+        let at = match c {
+            b'-' => self.0[0],
+            b'=' => self.0[1],
+            _ => self.0[2],
+        };
+        at.is_some_and(|at| at < left)
+    }
+}
+
+/// The first edge outside labels: text before it, the edge, text after it. `s` is
+/// the end of the statement that `closers` are of.
+fn next_edge<'a>(s: &'a str, closers: &Closers) -> Option<(&'a str, EdgeExpr<'a>, &'a str)> {
     let mut depth = Depth::default();
     for (i, c) in s.char_indices() {
         if !depth.outside(c) || !matches!(c, '-' | '=' | '<' | '~' | 'x' | 'o') {
             continue;
         }
-        if let Some((edge, end)) = edge_at(s, i) {
+        if let Some((edge, end)) = edge_at(s, i, closers) {
             return Some((&s[..i], edge, &s[end..]));
         }
     }
@@ -339,7 +390,7 @@ fn body(b: &[u8], j: usize) -> Option<(usize, bool)> {
     Some(head(b, end).map_or((end, false), |e| (e, true)))
 }
 
-fn edge_at(s: &str, i: usize) -> Option<(EdgeExpr<'_>, usize)> {
+fn edge_at<'a>(s: &'a str, i: usize, closers: &Closers) -> Option<(EdgeExpr<'a>, usize)> {
     let b = s.as_bytes();
     let left = s[..i].trim_end();
     let start_arrow = match b[i] {
@@ -372,7 +423,7 @@ fn edge_at(s: &str, i: usize) -> Option<(EdgeExpr<'_>, usize)> {
         edge.end_arrow = arrow;
         end
     } else {
-        let (label, end, arrow) = inline_label(s, j)?;
+        let (label, end, arrow) = inline_label(s, j, closers)?;
         edge.label = Some(label);
         edge.end_arrow = arrow;
         end
@@ -402,7 +453,7 @@ fn edge_at(s: &str, i: usize) -> Option<(EdgeExpr<'_>, usize)> {
 }
 
 /// `-- text -->`, `== text ==>`, `-. text .->` with the opening at `j`.
-fn inline_label(s: &str, j: usize) -> Option<(&str, usize, bool)> {
+fn inline_label<'a>(s: &'a str, j: usize, closers: &Closers) -> Option<(&'a str, usize, bool)> {
     let b = s.as_bytes();
     let c = *b.get(j)?;
     let open = match c {
@@ -411,6 +462,9 @@ fn inline_label(s: &str, j: usize) -> Option<(&str, usize, bool)> {
         _ => return None,
     };
     let dotted = b[j + 1] == b'.';
+    if !closers.has(if dotted { b'.' } else { c }, b.len() - j) {
+        return None;
+    }
     let mut quoted = false;
     let mut k = j + open;
     while k < b.len() {
@@ -420,6 +474,10 @@ fn inline_label(s: &str, j: usize) -> Option<(&str, usize, bool)> {
         if !quoted {
             let close = if dotted && b[k] == b'.' {
                 let dots = run(b, k, b'.');
+                if b.get(k + dots) != Some(&b'-') {
+                    k += dots;
+                    continue;
+                }
                 (b.get(k + dots) == Some(&b'-')).then(|| {
                     let end = k + dots + 1;
                     head(b, end).map_or((end, false), |e| (e, true))

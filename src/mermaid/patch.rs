@@ -19,9 +19,9 @@ mod sequence;
 mod want;
 
 use super::{
-    encode_keyed, flavor_of,
+    encode_keyed, flavor_of, has_type,
     source_map::{Stmt, StmtKind},
-    Flavor,
+    text_lines, Flavor,
 };
 use crate::model::{Id, Sheet};
 use std::{
@@ -171,12 +171,22 @@ impl Source {
     /// Like [`Source::patch`], but nobody chose a place for the new shapes in
     /// `unplaced`, so none is written.
     pub fn patch_unplaced(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
+        let mut new = self.patch_any(sheet, unplaced);
+        let written = matches!(new.scope, Scope::Minimal | Scope::Rewritten);
+        if written && sheet.nodes.is_empty() && !has_type(&new.text) {
+            // Nothing is left to tell what the text is.
+            new.text = with_header(&new.text, self.flavor(), &self.text);
+        }
+        new
+    }
+
+    fn patch_any(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
         if let Some(text) = self.text.strip_prefix(BOM) {
             let bare = Self {
                 text: text.into(),
                 ..self.clone()
             };
-            let mut out = bare.patch_unplaced(sheet, unplaced);
+            let mut out = bare.patch_any(sheet, unplaced);
             out.text.insert(0, BOM);
             return out;
         }
@@ -299,16 +309,15 @@ impl Source {
     /// one and the statements that draw nothing.
     fn fresh(&self, base: &View, sheet: &Sheet) -> Patched {
         let mut top = String::new();
-        let mut lines = self.text.lines().peekable();
-        if lines.peek().is_some_and(|l| l.trim() == "---") {
-            let rest = lines.by_ref().skip(1);
-            let inside: Vec<&str> = rest.take_while(|l| l.trim() != "---").collect();
-            top = format!("---\n{}\n---\n", inside.join("\n"));
-        }
-        for line in lines {
-            let comment = line.find("%%").map(|at| line[at..].trim_end());
-            if let Some(c) = comment.filter(|c| !layout_lines::is_layout(c)) {
-                top += &format!("{c}\n");
+        for line in text_lines::read(&self.text) {
+            if line.front {
+                top += &self.text[line.range];
+                top.push('\n');
+                continue;
+            }
+            let note = line.note(&self.text);
+            if !note.is_empty() && !layout_lines::is_layout(&note) {
+                top += &format!("{note}\n");
             }
         }
         let mut flavor = base.parsed.flavor;
@@ -333,11 +342,40 @@ impl Source {
     }
 }
 
+/// `text`, which draws nothing, with a first line that names its diagram type. The
+/// line ends like those of `old`, the text it was before.
+fn with_header(text: &str, flavor: Flavor, old: &str) -> String {
+    let header = match flavor {
+        Flavor::Flowchart => "flowchart TD",
+        Flavor::Er => "erDiagram",
+        Flavor::Class => "classDiagram",
+        Flavor::Sequence => "sequenceDiagram",
+    };
+    if text.is_empty() {
+        let eol = if old.contains("\r\n") { "\r\n" } else { "\n" };
+        let end = if old.ends_with('\n') { eol } else { "" };
+        return format!("{header}{end}");
+    }
+    let mut lines = lines::Lines::new(text);
+    let read = text_lines::read(text);
+    let front = read.iter().take_while(|l| l.front).count();
+    lines.insert(front, vec![header.into()]);
+    lines.join()
+}
+
 /// A statement that only fits the old body, as a comment so that it is not lost.
 fn disabled(base: &View, s: &Stmt) -> Option<String> {
     let inside = matches!(s.kind, StmtKind::Refs(_) | StmtKind::Other) && s.parent.is_some();
-    let fits_old = matches!(s.kind, StmtKind::LinkRefs(_) | StmtKind::Direction);
-    (inside || fits_old).then(|| format!("%% {}", base.at(&s.range)))
+    let fits_old = matches!(
+        s.kind,
+        StmtKind::LinkRefs(_) | StmtKind::EdgeRefs { .. } | StmtKind::Direction
+    );
+    let text = base.at(&s.range).lines();
+    (inside || fits_old).then(|| {
+        text.map(|l| format!("%% {l}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// `sheet` as a new Mermaid text.
