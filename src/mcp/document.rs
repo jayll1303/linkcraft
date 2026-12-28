@@ -6,7 +6,7 @@ use crate::{
     drawio,
     mermaid::{self, Patched, Source},
     model::{Id, Sheet},
-    text_import, vsdx,
+    vsdx,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -76,8 +76,8 @@ impl Document {
                 let sheet = mermaid::decode(&text)?;
                 return Self::from_mermaid(&text, sheet);
             }
-            ext if text_import::reads(ext) => {
-                text_import::decode(ext, &std::fs::read(path).map_err(|e| e.to_string())?)?
+            ext if crate::text_import::reads(ext) => {
+                crate::text_import::decode(ext, &std::fs::read(path).map_err(|e| e.to_string())?)?
             }
             _ => drawio::load(path)?,
         };
@@ -115,7 +115,7 @@ impl Document {
     /// Write every page, with what the file it came from hides.
     pub fn write_drawio(&self, path: &Path) -> Result<(), String> {
         let ext = extension(path);
-        if text_import::reads(&ext) {
+        if crate::text_import::reads(&ext) {
             return Err(format!(
                 "A .{ext} file can only be read. Export it to .drawio or .mmd first and edit that file"
             ));

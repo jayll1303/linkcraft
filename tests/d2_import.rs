@@ -360,6 +360,8 @@ fn the_command_line_reads_d2_but_never_writes_it() {
     let e = mcp::export_file(&path("shop.mmd"), &path("new.d2"), None).unwrap_err();
     assert!(e.contains("Unsupported export format"), "{e}");
     let down = linkcraft::layout::Direction::TopDown;
+    let done = mcp::layout_file(&input, &path("down.drawio"), down, None).unwrap();
+    assert!(done.contains("Not shown:"), "{done}");
     let e = mcp::layout_file(&input, &input, down, None).unwrap_err();
     assert!(e.contains("can only be read"), "{e}");
     assert_eq!(std::fs::read_to_string(&input).unwrap(), ARCHITECTURE);

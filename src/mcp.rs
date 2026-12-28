@@ -627,7 +627,18 @@ pub fn layout_file(
     direction: layout::Direction,
     page: Option<&str>,
 ) -> Result<String, String> {
-    let mut doc = Document::open(input)?;
+    let doc = Document::open(input)?;
+    let notes = doc.notes.clone();
+    let done = layout_document(doc, output, direction, page)?;
+    Ok(with_notes(done, &notes))
+}
+
+fn layout_document(
+    mut doc: Document,
+    output: &Path,
+    direction: layout::Direction,
+    page: Option<&str>,
+) -> Result<String, String> {
     let pages = &mut doc.pages;
     let page_idx = match page {
         None => 0,
@@ -648,13 +659,12 @@ pub fn layout_file(
     };
     layout::apply(&mut pages[page_idx], direction);
     doc.save(output, page_idx)?;
-    let done = format!(
+    Ok(format!(
         "Applied {} auto-layout to '{}' and saved to {}",
         direction.as_str(),
         doc.pages[page_idx].name,
         output.display()
-    );
-    Ok(with_notes(done, &doc.notes))
+    ))
 }
 
 fn validation_to_json(report: &layout::ValidationReport) -> Json {

@@ -1,9 +1,10 @@
 use super::*;
 
 mod agent_demo;
-mod import_text;
 mod mermaid_selection;
 mod mermaid_text;
+
+mod import_text;
 
 #[test]
 fn search_includes_flowchart_aliases() {
