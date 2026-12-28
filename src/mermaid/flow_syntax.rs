@@ -284,11 +284,11 @@ fn node_expr(expr: &str) -> NodeExpr<'_> {
     }
 }
 
-/// Where the edge around byte `at` of a statement ends, label included.
-pub(super) fn edge_around(stmt: &str, at: usize) -> Option<usize> {
-    let closers = Closers::of(stmt);
+/// Where the edge around byte `at` of a statement ends, label included. `closers`
+/// are of the statement or of a longer one with the same end.
+pub(super) fn edge_around(stmt: &str, at: usize, closers: &Closers) -> Option<usize> {
     let mut rest = stmt;
-    while let Some((left, edge, right)) = next_edge(rest, &closers) {
+    while let Some((left, edge, right)) = next_edge(rest, closers) {
         let start = stmt.len() - rest.len() + left.len();
         if start > at {
             break;
@@ -304,10 +304,10 @@ pub(super) fn edge_around(stmt: &str, at: usize) -> Option<usize> {
 /// The last places where `-- text -->`, `== text ==>` and `-. text .->` can end,
 /// counted from the end of the statement. Without them every `--` in a long line
 /// would search the rest of it.
-struct Closers([Option<usize>; 3]);
+pub(super) struct Closers([Option<usize>; 3]);
 
 impl Closers {
-    fn of(s: &str) -> Self {
+    pub fn of(s: &str) -> Self {
         let b = s.as_bytes();
         let last = |c: u8| {
             let found = (0..b.len()).rev().find(|&k| {

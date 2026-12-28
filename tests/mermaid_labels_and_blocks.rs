@@ -297,3 +297,17 @@ fn a_label_of_one_megabyte_is_handled_in_reasonable_time() {
     }
     assert!(start.elapsed() < PATIENCE, "{:?}", start.elapsed());
 }
+
+#[test]
+fn many_unclosed_blocks_and_labels_are_read_quickly() {
+    let start = std::time::Instant::now();
+    for text in [
+        "%%{\n".repeat(100_000),
+        format!("flowchart LR\nA --> B\n{}", "accDescr {\n".repeat(40_000)),
+        format!("flowchart LR\nA{}", " -- 50%% --> B".repeat(20_000)),
+        format!("flowchart LR\nA{}", " -->|50%%| B".repeat(20_000)),
+    ] {
+        let _ = mermaid::decode(&text);
+    }
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+}

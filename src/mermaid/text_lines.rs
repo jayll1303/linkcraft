@@ -54,6 +54,8 @@ pub(super) fn read(source: &str) -> Vec<TextLine> {
     let mut front = source[bom..line_end(source, bom)].trim() == "---";
     // Until the header is read; a `%% @type` line stands in for a missing one.
     let mut flavor = None;
+    // Looked up once: many blocks that are never closed would each search the file.
+    let last_brace = source.rfind('}');
     while at < source.len() {
         let end = line_end(source, at);
         let mut line = TextLine {
@@ -67,16 +69,16 @@ pub(super) fn read(source: &str) -> Vec<TextLine> {
         } else {
             let from = if at == 0 { bom } else { at };
             line = match flavor {
-                Some(flavor) => split(source, line, from, flavor),
+                Some(flavor) => split(source, line, from, flavor, last_brace),
                 None => {
-                    let first = split(source, line.clone(), from, Flavor::Flowchart);
+                    let first = split(source, line.clone(), from, Flavor::Flowchart, last_brace);
                     let code = &source[first.code.clone()];
                     if code.is_empty() {
                         first
                     } else {
                         let own = header_flavor(code).or_else(|| typed(source));
                         let own = *flavor.insert(own.unwrap_or(Flavor::Flowchart));
-                        split(source, line, from, own)
+                        split(source, line, from, own, last_brace)
                     }
                 }
             };
@@ -99,7 +101,13 @@ pub(super) fn typed(source: &str) -> Option<Flavor> {
 }
 
 /// Find the code of `line`, which starts at `from`, and the lines it runs on to.
-fn split(source: &str, mut line: TextLine, from: usize, flavor: Flavor) -> TextLine {
+fn split(
+    source: &str,
+    mut line: TextLine,
+    from: usize,
+    flavor: Flavor,
+    last_brace: Option<usize>,
+) -> TextLine {
     let mut at = from;
     loop {
         let rest = &source[at..line.range.end];
@@ -110,7 +118,10 @@ fn split(source: &str, mut line: TextLine, from: usize, flavor: Flavor) -> TextL
         at = end;
         line.range.end = line_end(source, end);
     }
-    let (code_end, end) = match description_end(source, at, line.range.end) {
+    let closed = last_brace.is_some_and(|last| last >= at);
+    let block_end = (closed && starts_block(source, at, line.range.end))
+        .then(|| source[at..].find('}').map(|i| at + i + 1));
+    let (code_end, end) = match block_end.flatten() {
         Some(end) => (end, line_end(source, end)),
         None => scan(source, at, flavor),
     };
@@ -123,21 +134,21 @@ fn split(source: &str, mut line: TextLine, from: usize, flavor: Flavor) -> TextL
 /// End of the `%%{ ... }%%` that starts at `at`.
 fn directive_end(source: &str, at: usize) -> Option<usize> {
     let inner = source[at..].strip_prefix("%%{")?;
-    let end = inner.find("}%%")?;
-    // One that is never closed ends with its line, like any comment.
-    (!inner[..end].contains("%%{")).then_some(at + 3 + end + 3)
+    // One that is not closed before the next one ends with its line, like any comment.
+    let end = (0..inner.len()).find(|&i| {
+        let rest = &inner.as_bytes()[i..];
+        rest.starts_with(b"}%%") || rest.starts_with(b"%%{")
+    })?;
+    inner[end..].starts_with('}').then_some(at + 3 + end + 3)
 }
 
-/// End of the `accDescr { ... }` that starts at `at`, on a line up to `end`.
-fn description_end(source: &str, at: usize, end: usize) -> Option<usize> {
+/// Does an `accDescr { ... }` start at `at`, on a line up to `end`?
+fn starts_block(source: &str, at: usize, end: usize) -> bool {
     let word = "accdescr".len();
     let line = &source[at..end];
-    let is_block = line
-        .get(..word)
+    line.get(..word)
         .is_some_and(|w| w.eq_ignore_ascii_case("accdescr"))
-        && line[word..].trim_start().starts_with('{');
-    is_block.then_some(())?;
-    source[at..].find('}').map(|i| at + i + 1)
+        && line[word..].trim_start().starts_with('{')
 }
 
 /// `accTitle: ...`, `accDescr: ...` and `accDescr { ... }` are for screen readers.
@@ -182,6 +193,8 @@ fn scan(source: &str, from: usize, flavor: Flavor) -> (usize, usize) {
     let mut maybe = None;
     // `%%` up to here is in the label of an edge.
     let mut edge = from;
+    // Of the text up to `end`, which can move.
+    let mut closers: Option<(usize, flow_syntax::Closers)> = None;
     let mut i = from;
     while i < end {
         match bytes[i] {
@@ -213,7 +226,12 @@ fn scan(source: &str, from: usize, flavor: Flavor) -> (usize, usize) {
                     maybe = maybe.or(Some(i));
                 } else if flow {
                     if i >= edge {
-                        edge = flow_syntax::edge_around(&source[edge..end], i - edge)
+                        let stmt = &source[edge..end];
+                        let (_, closers) = match closers.take().filter(|c| c.0 == end) {
+                            Some(known) => closers.insert(known),
+                            None => closers.insert((end, flow_syntax::Closers::of(stmt))),
+                        };
+                        edge = flow_syntax::edge_around(stmt, i - edge, closers)
                             .map_or(i, |e| edge + e);
                     }
                     if i >= edge {
