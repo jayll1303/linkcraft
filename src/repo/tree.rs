@@ -1,0 +1,261 @@
+//! The folders of a repository that may be looked at. Nothing outside of them is
+//! read, no link is followed and no program is started.
+
+use super::glob::{self, Rule};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const MAX_FILE: u64 = 1024 * 1024;
+const MAX_MANIFESTS: usize = 2_000;
+const MAX_ENTRIES: usize = 200_000;
+const MAX_DEPTH: usize = 32;
+/// Folders of tools and of code that belongs to others.
+const SKIPPED: [&str; 4] = ["target", "node_modules", "vendor", "dist"];
+/// Packages in these are only drawn when others belong together with them.
+const SAMPLES: [&str; 6] = [
+    "tests", "test", "testdata", "fixtures", "examples", "benches",
+];
+const NOTHING_WRITTEN: &str = "Nothing was written.";
+
+/// The part of the repository a diagram is about.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Part {
+    pub only: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+impl Part {
+    pub fn is_all(&self) -> bool {
+        self.only.is_empty() && self.exclude.is_empty()
+    }
+
+    pub fn contains(&self, folder: &str) -> bool {
+        (self.only.is_empty() || self.only.iter().any(|o| is_in(folder, o)))
+            && !self.excludes(folder)
+    }
+
+    fn excludes(&self, folder: &str) -> bool {
+        self.exclude.iter().any(|e| is_in(folder, e))
+    }
+
+    /// Is `folder` in the part, or on the way to it?
+    fn leads_to(&self, folder: &str) -> bool {
+        self.contains(folder)
+            || (!self.excludes(folder) && self.only.iter().any(|o| is_in(o, folder)))
+    }
+}
+
+/// Is `folder` the folder `of`, or somewhere in it?
+pub(super) fn is_in(folder: &str, of: &str) -> bool {
+    of.is_empty()
+        || folder
+            .strip_prefix(of)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// `path`, seen from `folder`, without `.` and `..`. `None` when it leaves the
+/// repository.
+pub(super) fn join(folder: &str, path: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
+    if path.starts_with('/') || path.contains(':') {
+        return None;
+    }
+    let mut out: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                out.pop()?;
+            }
+            p => out.push(p),
+        }
+    }
+    Some(out.join("/"))
+}
+
+pub(super) fn parent(folder: &str) -> &str {
+    folder.rsplit_once('/').map_or("", |(up, _)| up)
+}
+
+/// `folder` for people: the repository itself has no name.
+pub(super) fn shown(folder: &str) -> &str {
+    if folder.is_empty() {
+        "."
+    } else {
+        folder
+    }
+}
+
+pub(super) fn file_in(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_string()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Tree {
+    root: PathBuf,
+    pub part: Part,
+    /// Every manifest found, as (folder, file name).
+    pub manifests: Vec<(String, String)>,
+    pub notes: Vec<String>,
+}
+
+impl Tree {
+    /// Look for files called `names` in the chosen part of `root`.
+    pub fn read(root: &Path, part: Part, names: &[&str]) -> Result<Self, String> {
+        let root = fs::canonicalize(root)
+            .map_err(|e| format!("The repository '{}' cannot be read: {e}", root.display()))?;
+        if !root.is_dir() {
+            return Err(format!("'{}' is not a folder", root.display()));
+        }
+        let mut tree = Self {
+            root,
+            part,
+            manifests: vec![],
+            notes: vec![],
+        };
+        for folder in &tree.part.only {
+            if !tree.is_real(folder, true) {
+                return Err(format!(
+                    "The folder '{folder}' given with --only is not in the repository. {NOTHING_WRITTEN}"
+                ));
+            }
+        }
+        tree.walk(names)?;
+        Ok(tree)
+    }
+
+    fn walk(&mut self, names: &[&str]) -> Result<(), String> {
+        let mut rules: Vec<Rule> = vec![];
+        let (mut seen, mut links, mut unknown) = (0, 0, 0);
+        let mut todo = vec![(String::new(), 0)];
+        while let Some((folder, depth)) = todo.pop() {
+            if depth > MAX_DEPTH {
+                return Err(self.limit(&folder, "is more than 32 folders deep"));
+            }
+            if self.is_real(&file_in(&folder, ".gitignore"), false) {
+                let (new, odd) = glob::rules(&folder, &self.text(&file_in(&folder, ".gitignore"))?);
+                rules.extend(new);
+                unknown += odd;
+            }
+            let failed = |e: std::io::Error| {
+                format!(
+                    "The folder '{}' cannot be read: {e}. {NOTHING_WRITTEN}",
+                    shown(&folder)
+                )
+            };
+            let mut below = vec![];
+            for entry in fs::read_dir(self.root.join(&folder)).map_err(failed)? {
+                let entry = entry.map_err(failed)?;
+                seen += 1;
+                if seen > MAX_ENTRIES {
+                    return Err(self.limit("", "has more than 200,000 files and folders"));
+                }
+                let kind = entry.file_type().map_err(failed)?;
+                let name = entry.file_name();
+                // A name that is not text cannot be a manifest or be written down.
+                let Some(name) = name.to_str() else { continue };
+                if kind.is_symlink() {
+                    links += 1;
+                } else if kind.is_dir() {
+                    let path = file_in(&folder, name);
+                    if !name.starts_with('.')
+                        && !SKIPPED.contains(&name)
+                        && self.part.leads_to(&path)
+                        && !glob::ignored(&rules, &path)
+                    {
+                        below.push((path, depth + 1));
+                    }
+                } else if names.contains(&name) && self.part.contains(&folder) {
+                    if self.manifests.len() >= MAX_MANIFESTS {
+                        return Err(self.limit("", "has more than 2,000 packages"));
+                    }
+                    self.manifests.push((folder.clone(), name.to_string()));
+                }
+            }
+            todo.extend(below);
+        }
+        self.manifests.sort();
+        if links > 0 {
+            self.notes
+                .push(format!("Links to other places were not followed: {links}."));
+        }
+        if unknown > 0 {
+            self.notes.push(format!(
+                "Lines of .gitignore files that are not understood and were passed over: {unknown}."
+            ));
+        }
+        Ok(())
+    }
+
+    fn limit(&self, folder: &str, what: &str) -> String {
+        let name = if folder.is_empty() {
+            "The repository".to_string()
+        } else {
+            format!("'{folder}'")
+        };
+        format!("{name} {what}. Use --only or --exclude to choose a part. {NOTHING_WRITTEN}")
+    }
+
+    /// Is `folder` made for tests or examples, and not chosen with `--only`?
+    pub fn is_sample(&self, folder: &str) -> bool {
+        let chosen = self.part.only.iter().filter(|o| is_in(folder, o));
+        let base = chosen.map(|o| o.len()).max().unwrap_or(0);
+        folder[base..].split('/').any(|p| SAMPLES.contains(&p))
+    }
+
+    /// Is there a file (or folder) that is not reached through a link?
+    pub fn is_real(&self, path: &str, folder: bool) -> bool {
+        let mut at = self.root.clone();
+        let mut last = None;
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            at.push(part);
+            match fs::symlink_metadata(&at) {
+                Ok(m) if !m.file_type().is_symlink() => last = Some(m),
+                _ => return false,
+            }
+        }
+        last.map_or(folder, |m| if folder { m.is_dir() } else { m.is_file() })
+    }
+
+    /// The text of a file of the repository.
+    pub fn text(&self, path: &str) -> Result<String, String> {
+        let failed = |e: String| format!("'{path}' cannot be read: {e}. {NOTHING_WRITTEN}");
+        if !self.is_real(path, false) {
+            return Err(failed(
+                "it is missing, or reached through a link".to_string(),
+            ));
+        }
+        let file = fs::File::open(self.root.join(path)).map_err(|e| failed(e.to_string()))?;
+        let mut bytes = vec![];
+        file.take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| failed(e.to_string()))?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(failed("it is larger than 1 MB".to_string()));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| failed("it is not text".to_string()))?;
+        Ok(text.trim_start_matches('\u{feff}').to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_stay_in_the_repository() {
+        assert_eq!(join("a/b", "../c"), Some("a/c".into()));
+        assert_eq!(join("a", ".."), Some("".into()));
+        assert_eq!(join("a", "../.."), None);
+        assert_eq!(join("", "/etc"), None);
+        assert_eq!(join("", "C:\\x"), None);
+        assert!(is_in("a/b", "a") && is_in("a", "a") && !is_in("ab", "a"));
+    }
+}
