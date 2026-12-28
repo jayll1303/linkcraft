@@ -518,22 +518,49 @@ fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
     ])
 }
 
+/// `text`, followed by what the pages do not show of the file they came from.
+fn with_notes(mut text: String, notes: &[String]) -> String {
+    if !notes.is_empty() {
+        text.push_str("\nNot shown:");
+        for note in notes {
+            text.push_str("\n  ");
+            text.push_str(note);
+        }
+    }
+    text
+}
+
+fn add_notes(out: &mut Json, notes: &[String]) {
+    if let (Json::Obj(map), false) = (out, notes.is_empty()) {
+        let list = notes.iter().cloned().map(Json::Str).collect();
+        map.insert("not_shown".into(), Json::Arr(list));
+    }
+}
+
 pub fn inspect_file(path: &Path) -> Result<Json, String> {
-    let pages = load_any(path)?;
+    let doc = Document::open(path)?;
+    let pages = &doc.pages;
     let arr = pages
         .iter()
         .enumerate()
         .map(|(i, s)| sheet_to_json(s, i))
         .collect();
-    Ok(obj([
+    let mut out = obj([
         ("file", Json::Str(path.display().to_string())),
         ("page_count", Json::Num(pages.len() as f64)),
         ("pages", Json::Arr(arr)),
-    ]))
+    ]);
+    add_notes(&mut out, &doc.notes);
+    Ok(out)
 }
 
 pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<String, String> {
     let doc = Document::open(input)?;
+    let done = export_document(&doc, output, page)?;
+    Ok(with_notes(done, &doc.notes))
+}
+
+fn export_document(doc: &Document, output: &Path, page: Option<&str>) -> Result<String, String> {
     let pages = &doc.pages;
     let ext = output
         .extension()
@@ -621,12 +648,13 @@ pub fn layout_file(
     };
     layout::apply(&mut pages[page_idx], direction);
     doc.save(output, page_idx)?;
-    Ok(format!(
+    let done = format!(
         "Applied {} auto-layout to '{}' and saved to {}",
         direction.as_str(),
         doc.pages[page_idx].name,
         output.display()
-    ))
+    );
+    Ok(with_notes(done, &doc.notes))
 }
 
 fn validation_to_json(report: &layout::ValidationReport) -> Json {
@@ -916,9 +944,9 @@ fn tools_schema() -> Json {
         ),
         tool(
             "export_diagram",
-            "Export a .drawio, .vsdx, .vdx, or .mmd diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
+            "Export a .drawio, .vsdx, .vdx, .mmd, or .d2 diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
             obj([
-                ("input", str_prop("Input .drawio, .vsdx, .vdx, or .mmd file path")),
+                ("input", str_prop("Input .drawio, .vsdx, .vdx, .mmd, or .d2 file path")),
                 ("output", str_prop("Output .svg, .png, .pdf, .mmd, or .drawio file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
             ]),
@@ -937,7 +965,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
+            "Serialize a .drawio, .vsdx, .vdx, or .d2 diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
@@ -959,7 +987,7 @@ fn tools_schema() -> Json {
             "diff_diagrams",
             "Compare two versions of a diagram (e.g. before and after your edit) and return which nodes and links were added, removed or changed (moved, resized, relabelled, restyled, reparented). Use it to check that an edit changed only what you intended.",
             obj([
-                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, or .mmd file")),
+                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, .mmd, or .d2 file")),
                 ("new_path", str_prop("Path to the later file")),
                 ("page", str_prop("Optional page name or 0-based index (default 0)")),
             ]),
@@ -1260,10 +1288,12 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             } else {
                 mermaid::encode_as(sheet, flavor)
             };
-            Ok(obj([
+            let mut out = obj([
                 ("mermaid", Json::Str(text)),
                 ("flavor", Json::Str(flavor.as_str().into())),
-            ]))
+            ]);
+            add_notes(&mut out, &doc.notes);
+            Ok(out)
         }
         "auto_layout" => {
             let path = args
@@ -1489,7 +1519,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             println!(
                 "LinkCraft {} — Native diagram & flowchart editor\n\n\
                  USAGE:\n  \
-                   linkcraft [file.drawio|vsdx|vdx|mmd]              Open desktop editor\n  \
+                   linkcraft [file.drawio|vsdx|vdx|mmd|d2]           Open desktop editor\n  \
                    linkcraft mcp [--root <dir>]...                   Start MCP JSON-RPC server on stdio\n  \
                                                                      (--root confines tool file access)\n  \
                    linkcraft inspect <file>                          Print diagram structure as JSON\n  \

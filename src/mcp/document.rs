@@ -6,7 +6,7 @@ use crate::{
     drawio,
     mermaid::{self, Patched, Source},
     model::{Id, Sheet},
-    vsdx,
+    text_import, vsdx,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -20,6 +20,8 @@ pub(super) struct Document {
     source: Option<Source>,
     /// What a draw.io file has that is not on its pages.
     unread: Vec<Vec<drawio::Unread>>,
+    /// What the file says and the pages do not show.
+    pub notes: Vec<String>,
 }
 
 /// What a save did to shape and connector ids.
@@ -52,6 +54,7 @@ impl Document {
             unplaced: HashSet::new(),
             source: None,
             unread: vec![],
+            notes: vec![],
         }
     }
 
@@ -73,6 +76,9 @@ impl Document {
                 let sheet = mermaid::decode(&text)?;
                 return Self::from_mermaid(&text, sheet);
             }
+            ext if text_import::reads(ext) => {
+                text_import::decode(ext, &std::fs::read(path).map_err(|e| e.to_string())?)?
+            }
             _ => drawio::load(path)?,
         };
         Ok(Self {
@@ -80,6 +86,7 @@ impl Document {
             unplaced: HashSet::new(),
             source: None,
             unread: doc.unread,
+            notes: doc.notes.unwrap_or_default(),
         })
     }
 
@@ -107,6 +114,12 @@ impl Document {
 
     /// Write every page, with what the file it came from hides.
     pub fn write_drawio(&self, path: &Path) -> Result<(), String> {
+        let ext = extension(path);
+        if text_import::reads(&ext) {
+            return Err(format!(
+                "A .{ext} file can only be read. Export it to .drawio or .mmd first and edit that file"
+            ));
+        }
         let xml = drawio::encode_with(&self.pages, &self.unread);
         // A page with nothing but hidden shapes could not be opened any more.
         drawio::decode(&xml).map_err(|e| {

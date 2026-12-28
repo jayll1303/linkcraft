@@ -403,6 +403,7 @@ pub fn decode(bytes: &[u8]) -> Result<Loaded, String> {
         imported: true,
         skipped: 0,
         unread: vec![],
+        notes: None,
     };
     for (name, path) in page_list.into_iter().take(64) {
         if let Some(raw) = entries.get(&path) {
@@ -449,6 +450,7 @@ pub fn decode_vdx(xml: &str) -> Result<Loaded, String> {
         imported: true,
         skipped: 0,
         unread: vec![],
+        notes: None,
     };
 
     if let Some(pages_el) = root.children().find(|c| c.has_tag_name("Pages")) {
