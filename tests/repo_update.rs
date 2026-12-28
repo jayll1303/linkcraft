@@ -5,7 +5,7 @@ use eframe::egui::{pos2, vec2, Rect};
 use linkcraft::{
     drawio, mermaid,
     model::{End, Id, Kind, Link, Node, Sheet},
-    repo::{Options, Part, Plan, Request},
+    repo::{Detail, Options, Part, Plan, Request},
 };
 use proptest::prelude::*;
 use std::{
@@ -685,6 +685,151 @@ fn hidden_shapes_keep_what_they_are_attached_to() {
     }
 }
 
+/// A package of six modules, drawn as modules.
+fn modules(format: &str) -> Case {
+    let case = Case::new(format, &[]);
+    case.write("Cargo.toml", "[package]\nname = \"my-app\"\n");
+    case.write("src/lib.rs", "mod ui; mod model; #[cfg(test)] mod check;");
+    case.write("src/main.rs", "fn main() { my_app::ui::run() }");
+    case.write("src/ui.rs", "use crate::{model::Sheet, file};\nmod button;");
+    case.write("src/ui/button.rs", "use super::super::util; use super::x;");
+    case.write("src/model/mod.rs", "// crate::ui\nuse super::util;");
+    case.write("src/file.rs", "use my_app::model; use crate::net;");
+    case.write("src/net.rs", "use crate::file;");
+    case.write("src/util.rs", "#[cfg(test)] mod tests { use crate::ui; }");
+    case.write("src/check.rs", "use crate::ui;");
+    let mut request = case.request();
+    request.options.detail = Some(Detail::Modules);
+    Plan::new(request).unwrap().write().unwrap();
+    case
+}
+
+#[test]
+fn modules_of_a_package() {
+    for format in FORMATS {
+        let case = modules(format);
+        let s = case.sheet();
+        assert_eq!(
+            texts(&s),
+            ["file", "model", "net", "ui", "use each other", "util"]
+        );
+        let group = find(&s, "use each other").id;
+        assert_eq!(find(&s, "file").parent, Some(group));
+        assert_eq!(find(&s, "net").parent, Some(group));
+        // ui -> model follows from the other two.
+        assert_eq!(
+            arrows(&s),
+            ["model>util", "ui>use each other", "use each other>model"]
+        );
+        // The view is remembered.
+        assert!(!case.update().changes);
+        let mut request = case.request();
+        request.options.detail = Some(Detail::Packages);
+        let e = Plan::new(request).err().unwrap();
+        assert!(e.contains("shows modules"), "{e}");
+
+        // A module moves into a folder and another one is gone.
+        case.edit(|s| find_mut(s, "util").rect = rect(1200., 900., 200., 80.));
+        fs::remove_file(case.root().join("src/net.rs")).unwrap();
+        fs::remove_file(case.root().join("src/util.rs")).unwrap();
+        case.write("src/util/mod.rs", "");
+        case.write("src/file.rs", "use my_app::model;");
+        let plan = case.update();
+        assert_eq!(
+            plan.report.removed[..2],
+            ["box net (src/net)", "group use each other (src/file)"]
+        );
+        let s = case.sheet();
+        assert_eq!(texts(&s), ["file", "model", "ui", "util"]);
+        assert_eq!(find(&s, "util").rect, rect(1200., 900., 200., 80.));
+        assert_eq!(arrows(&s), ["file>model", "model>util", "ui>file"]);
+        assert!(!case.update().changes);
+    }
+}
+
+#[test]
+fn modules_that_cannot_be_read_are_not_gone() {
+    for format in FORMATS {
+        type Break<'a> = &'a dyn Fn(&Case);
+        let breaks: [(&str, Break); 5] = [
+            ("no text", &|c| {
+                fs::write(c.root().join("src/net.rs"), [0xff, 0xfe]).unwrap()
+            }),
+            ("too large", &|c| {
+                c.write("src/net.rs", &" ".repeat(1024 * 1024 + 1))
+            }),
+            ("only a part of it is left", &|c| {
+                fs::remove_file(c.root().join("src/net.rs")).unwrap();
+                c.write("src/net/part.rs", "");
+            }),
+            ("no sources", &|c| c.delete("src")),
+            ("no package", &|c| {
+                c.write("Cargo.toml", "[workspace]\nmembers = []")
+            }),
+        ];
+        for (name, damage) in breaks {
+            let case = modules(format);
+            let before = case.bytes();
+            damage(&case);
+            let e = Plan::new(case.request())
+                .err()
+                .unwrap_or_else(|| panic!("{name}"));
+            assert!(e.contains("Nothing was written"), "{name}: {e}");
+            assert_eq!(case.bytes(), before);
+        }
+        // One that is only for tests now was read, so it can go.
+        let case = modules(format);
+        case.write("src/lib.rs", "#[cfg(test)] mod net;");
+        let removed = case.update().report.removed;
+        assert!(removed.contains(&"box net (src/net)".into()), "{removed:?}");
+
+        // Modules outside of the chosen part stay.
+        let case = modules(format);
+        fs::remove_file(case.root().join("src/util.rs")).unwrap();
+        let mut request = case.request();
+        request.options.part = Some(Part {
+            only: vec![],
+            exclude: vec!["src/util".into()],
+        });
+        let plan = Plan::new(request).unwrap();
+        assert!(plan.report.removed.is_empty(), "{:?}", plan.report);
+        plan.write().unwrap();
+        find(&case.sheet(), "util");
+    }
+}
+
+#[test]
+fn the_package_whose_modules_are_drawn() {
+    for format in FORMATS {
+        let case = Case::new(format, &APP);
+        case.write("libs/core/src/lib.rs", "");
+        case.write("libs/core/src/one.rs", "use crate::two;");
+        case.write("libs/core/src/two.rs", "");
+        let mut request = case.request();
+        request.options.detail = Some(Detail::Modules);
+        let e = Plan::new(request.clone()).err().unwrap();
+        assert!(e.contains("there are 4 packages"), "{e}");
+        request.options.part = Some(Part {
+            only: vec!["libs/core".into()],
+            exclude: vec![],
+        });
+        Plan::new(request).unwrap().write().unwrap();
+        assert_eq!(texts(&case.sheet()), ["one", "two"]);
+
+        // The package moves; its modules are the same.
+        let moved = case.root().join("core");
+        fs::rename(case.root().join("libs/core"), moved).unwrap();
+        for folder in ["app", "libs/old", "libs/web"] {
+            case.package(folder, "x", &[]);
+        }
+        let mut request = case.request();
+        request.options.part = Some(Part::default());
+        let plan = Plan::new(request).unwrap();
+        assert!(plan.report.removed.is_empty(), "{:?}", plan.report);
+        assert!(plan.report.added.is_empty(), "{:?}", plan.report);
+    }
+}
+
 /// Which package depends on which, as bits.
 fn packages(bits: u32) -> Vec<(usize, Vec<usize>)> {
     (0..5)
@@ -754,7 +899,16 @@ proptest! {
                 let lost = alive(&before, l.from) != alive(&after, now.from) || alive(&before, l.to) != alive(&after, now.to);
                 if lost {
                     let (was, is) = (l.path(&before), now.path(&after));
-                    prop_assert!(is_same_path(&was, &is), "{}: {:?} {:?}", l.text, was, is);
+                    let place = |s: &Sheet, id: Id| s.node(id).map(|n| n.rect);
+                    // An end follows its box when that goes to another group.
+                    let moved = |then: Id, now: Id| alive(&after, now) && place(&before, then) != place(&after, now);
+                    let (start, end) = (moved(l.from, now.from), moved(l.to, now.to));
+                    if start || end {
+                        let (a, b) = if start { (was.last(), is.last()) } else { (was.first(), is.first()) };
+                        prop_assert!(a.unwrap().distance(*b.unwrap()) < 1.5, "{}: {:?} {:?}", l.text, was, is);
+                    } else {
+                        prop_assert!(is_same_path(&was, &is), "{}: {:?} {:?}", l.text, was, is);
+                    }
                 }
             }
             // What is generated is what the code says.

@@ -29,6 +29,10 @@ pub enum KeyKind {
     Area,
     /// Group around the packages in a folder.
     Folder,
+    /// Module of a Rust package.
+    Module,
+    /// Group around modules that all need each other.
+    Loop,
     /// Code from another Git repository.
     Git,
     /// Code from a folder outside the repository.
@@ -37,10 +41,12 @@ pub enum KeyKind {
     Store,
 }
 
-const KINDS: [(KeyKind, &str); 6] = [
+const KINDS: [(KeyKind, &str); 8] = [
     (KeyKind::Cargo, "cargo"),
     (KeyKind::Area, "area"),
     (KeyKind::Folder, "folder"),
+    (KeyKind::Module, "rust"),
+    (KeyKind::Loop, "loop"),
     (KeyKind::Git, "git"),
     (KeyKind::Outside, "outside"),
     (KeyKind::Store, "store"),
@@ -52,7 +58,7 @@ impl KeyKind {
     }
     /// Something the code of the repository has, not a way to show it.
     pub fn is_code(self) -> bool {
-        matches!(self, Self::Cargo | Self::Area)
+        matches!(self, Self::Cargo | Self::Area | Self::Module)
     }
     pub fn what(self) -> &'static str {
         if self.is_group() {
@@ -62,7 +68,7 @@ impl KeyKind {
         }
     }
     pub fn is_group(self) -> bool {
-        self == Self::Folder
+        matches!(self, Self::Folder | Self::Loop)
     }
     /// Not part of the repository.
     pub fn is_external(self) -> bool {
@@ -151,12 +157,18 @@ pub enum View {
     Packages,
     /// One box for each folder directly in this one.
     Folders(String),
+    /// The modules of the Rust package in this folder.
+    Modules {
+        folder: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detail {
     Packages,
     Folders,
+    Modules,
 }
 
 impl Detail {
@@ -164,13 +176,17 @@ impl Detail {
         match self {
             Self::Packages => "packages",
             Self::Folders => "folders",
+            Self::Modules => "modules",
         }
     }
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
             "packages" => Ok(Self::Packages),
             "folders" => Ok(Self::Folders),
-            _ => Err(format!("Unknown detail '{s}'. Use packages or folders")),
+            "modules" => Ok(Self::Modules),
+            _ => Err(format!(
+                "Unknown detail '{s}'. Use packages, folders or modules"
+            )),
         }
     }
 }
@@ -180,6 +196,7 @@ impl fmt::Display for View {
         match self {
             Self::Packages => write!(f, "packages"),
             Self::Folders(base) => write!(f, "folders:{base}"),
+            Self::Modules { folder, name } => write!(f, "modules:{folder}#{name}"),
         }
     }
 }
@@ -190,6 +207,13 @@ impl View {
         match s.split_once(':') {
             None if s == "packages" => Some(Self::Packages),
             Some(("folders", base)) => Some(Self::Folders(base.into())),
+            Some(("modules", package)) => {
+                let (folder, name) = package.rsplit_once('#')?;
+                Some(Self::Modules {
+                    folder: folder.into(),
+                    name: name.into(),
+                })
+            }
             _ => None,
         }
     }
@@ -198,6 +222,7 @@ impl View {
         match self {
             Self::Packages => Detail::Packages,
             Self::Folders(_) => Detail::Folders,
+            Self::Modules { .. } => Detail::Modules,
         }
     }
 }
@@ -211,6 +236,8 @@ pub(super) struct Found {
     pub arrows: Arrows,
     /// Ordinary libraries, which are only counted.
     pub libraries: BTreeSet<String>,
+    /// The name Rust code uses for the package in a folder.
+    pub crate_names: BTreeMap<String, String>,
     pub notes: Vec<String>,
 }
 
@@ -224,12 +251,12 @@ pub struct Graph {
 }
 
 impl Found {
-    /// The diagram of what was found. `saved` is the view of an existing diagram.
+    /// The diagram of the packages found. `saved` is the view of an existing diagram.
     pub fn graph(mut self, detail: Option<Detail>, saved: Option<View>, part: Part) -> Graph {
         let view = match (saved, detail) {
             (Some(view), None) => view,
             (Some(view), Some(d)) if view.detail() == d => view,
-            (_, Some(Detail::Packages)) => View::Packages,
+            (_, Some(Detail::Packages | Detail::Modules)) => View::Packages,
             (_, Some(Detail::Folders)) => View::Folders(self.common_folder()),
             (None, None) if self.packages.len() > MAX_BOXES => {
                 self.notes.push(format!(
@@ -254,7 +281,7 @@ impl Found {
             n => self.notes.push(format!("{n} libraries are not drawn.")),
         }
         let (items, arrows) = match &view {
-            View::Packages => self.packages_with_groups(),
+            View::Packages | View::Modules { .. } => self.packages_with_groups(),
             View::Folders(base) => self.folders(base),
         };
         Graph {

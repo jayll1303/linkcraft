@@ -13,6 +13,7 @@ pub(super) const FILE: &str = "Cargo.toml";
 
 struct Manifest {
     name: Option<String>,
+    library: Option<String>,
     deps: Vec<Dep>,
     workspace: Option<Workspace>,
 }
@@ -75,6 +76,11 @@ pub(super) fn read(tree: &Tree, known: &[String], found: &mut Found) -> Result<(
             continue;
         };
         let deps = manifest.deps.clone();
+        let library = manifest
+            .library
+            .clone()
+            .unwrap_or_else(|| name.replace('-', "_"));
+        found.crate_names.insert(folder.clone(), library);
         let from = Key::new(KeyKind::Cargo, &folder, &name);
         packages.insert(folder.clone(), from.clone());
         for (dep, base) in cargo.resolved(&folder, deps)? {
@@ -248,8 +254,11 @@ fn parse(path: &str, text: &str) -> Result<Manifest, String> {
             "'{path}' has a package without a name. Nothing was written."
         )),
     });
+    let library = doc.get("lib").and_then(Item::as_table_like);
+    let library = library.and_then(|l| l.get("name")).and_then(Item::as_str);
     let workspace = doc.get("workspace").and_then(Item::as_table_like);
     Ok(Manifest {
+        library: library.map(String::from),
         name: name.transpose()?,
         deps: deps.into_iter().map(|(_, d)| d).collect(),
         workspace: workspace.map(|w| {
