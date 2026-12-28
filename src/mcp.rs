@@ -429,11 +429,11 @@ fn resolve_page_index(pages: &[Sheet], page_arg: Option<&Json>) -> Result<usize,
 
 /// One page of a diagram for `diff`. `/dev/null` (git's name for a missing side)
 /// and a page the file does not have both give an empty sheet.
-fn load_diff_page(path: &Path, page: Option<&str>) -> Result<Sheet, String> {
+fn load_diff_page(path: &Path, page: Option<&str>) -> Result<(Sheet, Vec<String>), String> {
     if path == Path::new("/dev/null") {
-        return Ok(Sheet::blank("Page 1"));
+        return Ok((Sheet::blank("Page 1"), vec![]));
     }
-    let pages = load_any(path)?;
+    let Document { pages, notes, .. } = Document::open(path)?;
     let idx = match page {
         None => Some(0),
         Some(p) => match p.parse::<usize>() {
@@ -441,21 +441,31 @@ fn load_diff_page(path: &Path, page: Option<&str>) -> Result<Sheet, String> {
             Err(_) => pages.iter().position(|s| s.name.eq_ignore_ascii_case(p)),
         },
     };
-    Ok(idx
-        .and_then(|i| pages.get(i).cloned())
-        .unwrap_or_else(|| Sheet::blank("Page 1")))
+    let sheet = idx.and_then(|i| pages.get(i).cloned());
+    Ok((sheet.unwrap_or_else(|| Sheet::blank("Page 1")), notes))
 }
 
 /// Load both sides of a diff and compare them.
-pub fn diff_files(
+pub fn diff_files(old: &Path, new: &Path, page: Option<&str>) -> Result<Compared, String> {
+    compare_files(old, new, page).map(|c| c.0)
+}
+
+type Compared = (Sheet, Sheet, diff::SheetDiff);
+
+/// The same, with what the pages do not show of the files.
+fn compare_files(
     old: &Path,
     new: &Path,
     page: Option<&str>,
-) -> Result<(Sheet, Sheet, diff::SheetDiff), String> {
-    let a = load_diff_page(old, page)?;
-    let b = load_diff_page(new, page)?;
+) -> Result<(Compared, Vec<String>), String> {
+    let (a, old_notes) = load_diff_page(old, page)?;
+    let (b, new_notes) = load_diff_page(new, page)?;
     let d = diff::diff(&a, &b);
-    Ok((a, b, d))
+    let named = |side: &'static str, notes: Vec<String>| {
+        notes.into_iter().map(move |n| format!("{side} file: {n}"))
+    };
+    let notes = named("Old", old_notes).chain(named("New", new_notes));
+    Ok(((a, b, d), notes.collect()))
 }
 
 fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
@@ -528,6 +538,14 @@ fn with_notes(mut text: String, notes: &[String]) -> String {
         }
     }
     text
+}
+
+fn notes_markdown(notes: &[String]) -> String {
+    let items = notes.iter().map(|n| format!("- {}\n", diff::md_escape(n)));
+    match notes.is_empty() {
+        true => String::new(),
+        false => format!("\n**Not shown:**\n\n{}", items.collect::<String>()),
+    }
 }
 
 fn add_notes(out: &mut Json, notes: &[String]) {
@@ -1362,8 +1380,10 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 }
             };
             let (old, new) = (confine(old)?, confine(new)?);
-            let (a, b, d) = diff_files(&old, &new, page.as_deref())?;
-            Ok(diff::to_json(&a, &b, &d))
+            let ((a, b, d), notes) = compare_files(&old, &new, page.as_deref())?;
+            let mut out = diff::to_json(&a, &b, &d);
+            add_notes(&mut out, &notes);
+            Ok(out)
         }
         _ => Err(format!("Unknown tool '{name}'")),
     }
@@ -1664,7 +1684,8 @@ fn run_diff(args: &[String]) -> i32 {
         eprintln!("{usage}");
         return 2;
     };
-    let (a, b, d) = match diff_files(Path::new(old), Path::new(new), page.as_deref()) {
+    let compared = compare_files(Path::new(old), Path::new(new), page.as_deref());
+    let ((a, b, d), notes) = match compared {
         Ok(v) => v,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -1692,10 +1713,16 @@ fn run_diff(args: &[String]) -> i32 {
         }
     }
     if json {
-        println!("{}", diff::to_json(&a, &b, &d).stringify());
+        let mut out = diff::to_json(&a, &b, &d);
+        add_notes(&mut out, &notes);
+        println!("{}", out.stringify());
     }
     if markdown || !json {
-        print!("{}", diff::to_markdown(&a, &b, &d));
+        print!(
+            "{}{}",
+            diff::to_markdown(&a, &b, &d),
+            notes_markdown(&notes)
+        );
     }
     0
 }
@@ -2139,6 +2166,30 @@ mod tests {
             ]),
             Some(1)
         );
+    }
+
+    #[test]
+    fn a_diff_tells_what_the_files_do_not_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).display().to_string();
+        std::fs::write(path("a.d2"), "a -> b").unwrap();
+        std::fs::write(path("b.d2"), "a -> b\na.icon: x").unwrap();
+        let args = [
+            ("old_path", Json::Str(path("a.d2"))),
+            ("new_path", Json::Str(path("b.d2"))),
+        ];
+        let res = call_tool("diff_diagrams", &obj(args), &Sandbox::open()).unwrap();
+        let text = res.stringify();
+        assert!(
+            text.contains("New file: Line 2: `icon` is left out."),
+            "{text}"
+        );
+        let notes = ["New file: Line 2: `icon` is left out.".to_string()];
+        assert_eq!(
+            notes_markdown(&notes),
+            "\n**Not shown:**\n\n- New file: Line 2: \\`icon\\` is left out.\n"
+        );
+        assert_eq!(notes_markdown(&[]), "");
     }
 
     #[test]
