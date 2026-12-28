@@ -1673,7 +1673,12 @@ fn quoted_entity_names_stay_as_they_are_written() {
 #[test]
 fn an_edge_id_goes_with_its_edge() {
     let src = "flowchart LR\n  A[One] e1@--> B\n  B e2@==> C & D\n  e1@{ animate: true }\n";
-    check(src, |s| delete(s, "A"), &["-  A[One] e1@--> B"]);
+    // Without its edge, Mermaid draws `e1@{ ... }` as a shape.
+    check(
+        src,
+        |s| delete(s, "A"),
+        &["-  A[One] e1@--> B", "-  e1@{ animate: true }"],
+    );
     check(
         src,
         |s| reverse(link(s, "A", "B")),

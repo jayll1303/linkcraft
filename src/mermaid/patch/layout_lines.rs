@@ -35,8 +35,7 @@ pub(super) fn is_layout(line: &str) -> bool {
 }
 
 pub(super) fn has_positions(text: &str) -> bool {
-    text.lines()
-        .any(|l| matches!(entry(l), Some(Entry::Pos(_))))
+    (Lines::new(text).lines.iter()).any(|l| matches!(entry(&l.text), Some(Entry::Pos(_))))
 }
 
 /// Same rectangle once written with one decimal.

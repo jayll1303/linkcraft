@@ -602,6 +602,7 @@ pub fn layout_file(
 ) -> Result<String, String> {
     let mut doc = Document::open(input)?;
     let pages = &mut doc.pages;
+    let count = pages.len();
     let page_idx = match page {
         None => 0,
         Some(p) => {
@@ -621,12 +622,19 @@ pub fn layout_file(
     };
     layout::apply(&mut pages[page_idx], direction);
     doc.save(output, page_idx)?;
-    Ok(format!(
-        "Applied {} auto-layout to '{}' and saved to {}",
+    let name = &doc.pages[page_idx].name;
+    let mut done = format!(
+        "Applied {} auto-layout to '{name}' and saved to {}",
         direction.as_str(),
-        doc.pages[page_idx].name,
         output.display()
-    ))
+    );
+    if is_mermaid(output) && count > 1 {
+        done += &format!(
+            "\nWarning: a Mermaid file holds one page. Only '{name}' of {count} pages was written; \
+             use --page to choose another, or a .drawio file for all of them."
+        );
+    }
+    Ok(done)
 }
 
 fn validation_to_json(report: &layout::ValidationReport) -> Json {
@@ -838,8 +846,8 @@ fn tools_schema() -> Json {
     Json::Arr(vec![
         tool(
             "inspect_diagram",
-            "Read a .drawio or .vsdx diagram file and return its pages, shapes, containers, and connectors as JSON.",
-            obj([("path", str_prop("Path to .drawio, .xml, or .vsdx file"))]),
+            "Read a .drawio, .vsdx, .vdx or Mermaid (.mmd) diagram file and return its pages, shapes, containers, and connectors as JSON.",
+            obj([("path", str_prop("Path to .drawio, .xml, .vsdx, .vdx or .mmd file"))]),
             &["path"],
         ),
         tool(
@@ -975,6 +983,25 @@ fn tools_schema() -> Json {
             &["path"],
         ),
     ])
+}
+
+/// Why a node in a Mermaid file does not have the shape or service it was given.
+fn not_kept(node: &Node, saved: &Saved, kind: bool, icon: bool) -> Option<String> {
+    let now = saved.written(node)?;
+    let is = kind_to_key(now.kind);
+    if icon && now.icon != node.icon {
+        return Some(format!(
+            "This Mermaid diagram cannot keep the icon; the node is saved as '{is}'. \
+             Use a .drawio file to keep it"
+        ));
+    }
+    (kind && !icon && now.kind != node.kind).then(|| {
+        format!(
+            "This Mermaid diagram has no shape '{}'; the node is saved as '{is}'. \
+             Use a .drawio file to keep it",
+            kind_to_key(node.kind)
+        )
+    })
 }
 
 fn ids_to_json(ids: &[Id], saved: &Saved) -> Json {
@@ -1115,7 +1142,13 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 sheet.set_parent(id, pid);
             }
             let saved = doc.save(Path::new(path), pi)?;
-            Ok(obj([("updated", Json::Num(saved.id(id) as f64))]))
+            let mut out = vec![("updated", Json::Num(saved.id(id) as f64))];
+            if let Some(node) = doc.pages[pi].node(id) {
+                let asked = |name: &str| args.get(name).and_then(Json::as_str).is_some();
+                let lost = not_kept(node, &saved, asked("kind"), asked("icon"));
+                out.extend(lost.map(|w| ("warning", Json::Str(w))));
+            }
+            Ok(obj(out))
         }
         "group_nodes" => {
             let path = args

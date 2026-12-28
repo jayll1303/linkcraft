@@ -187,7 +187,7 @@ fn mermaid_document(
     prior: Option<&Sheet>,
 ) -> Result<(drawio::Loaded, Option<String>), String> {
     let doc = drawio::Loaded {
-        pages: vec![mermaid::decode_with_prior(&text, prior)?],
+        pages: vec![mermaid::decode_file(&text, prior)?],
         imported: true,
         skipped: 0,
         unread: vec![],

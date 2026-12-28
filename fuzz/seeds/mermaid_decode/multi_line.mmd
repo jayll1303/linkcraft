@@ -1,0 +1,12 @@
+%%{init: {
+  "theme": "dark"
+}}%%
+flowchart LR
+    accDescr {
+        A --> hidden
+    }
+    A["First line
+    second 50%% line"] e1@--> B[100%% done] %% why
+    e1@{ animate: true }
+    B -->|"yes
+    or no"| C>flag 5%%]

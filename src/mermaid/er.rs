@@ -8,7 +8,9 @@
 
 use super::{
     assign_keys, class_box, clean_label, content_lines, decode_label, next_id, parse_direction,
+    simplify_keys,
     source_map::{reference_kind, split_name, SourceMap, StmtKind},
+    text_lines::is_description,
 };
 use crate::{
     layout::Direction,
@@ -35,9 +37,11 @@ fn is_name_char(c: char) -> bool {
     }
 }
 
-/// `NAME` or `"NAME"` without its quotes.
+/// `NAME` or `"NAME"` without its quotes, or the backticks a class name can have.
 pub(super) fn unquoted(name: &str) -> &str {
-    let inner = name.strip_prefix('"').and_then(|r| r.strip_suffix('"'));
+    let inner = ['"', '`']
+        .iter()
+        .find_map(|q| name.strip_prefix(*q)?.strip_suffix(*q));
     inner.unwrap_or(name)
 }
 
@@ -81,12 +85,22 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
         if ["style ", "classdef ", "class "]
             .iter()
             .any(|p| lower.starts_with(p))
+            || is_description(line)
         {
             let kind = reference_kind(map, line).unwrap_or(StmtKind::Other);
             map.push(line, None, kind);
             continue;
         }
         if let Some(rel) = parse_relationship(line) {
+            // A line that is only half understood names no entity, so that taking
+            // the entity away does not leave a line that draws it again.
+            if [rel.from, rel.to]
+                .iter()
+                .any(|name| parse_entity(name).is_none())
+            {
+                map.push(line, None, StmtKind::Other);
+                continue;
+            }
             let a = entities.upsert(&mut sheet, rel.from);
             let b = entities.upsert(&mut sheet, rel.to);
             if let (Some(a), Some(b)) = (a, b) {
@@ -183,26 +197,7 @@ impl Entities {
     /// needs them gets a key without spaces that no other entity has.
     fn name_nodes(&self, sheet: &mut Sheet) {
         let keeps = |n: &Node| self.plain.contains(&n.id) || is_valid_key(&n.key);
-        let mut taken: HashSet<String> = (sheet.nodes.iter())
-            .filter(|n| keeps(n))
-            .map(|n| n.key.clone())
-            .collect();
-        for n in sheet.nodes.iter_mut().filter(|n| !keeps(n)) {
-            let words: Vec<&str> = (n.key.split(|c: char| !is_name_char(c)))
-                .filter(|w| !w.is_empty())
-                .collect();
-            let mut base = words.join("_").replace("--", "-");
-            if !is_valid_key(&base) {
-                base = format!("entity_{base}").trim_end_matches(['_', '-']).into();
-            }
-            let mut key = base.clone();
-            let mut i = 2;
-            while !taken.insert(key.clone()) {
-                key = format!("{base}_{i}");
-                i += 1;
-            }
-            n.key = key;
-        }
+        simplify_keys(sheet, &keeps, is_valid_key, "entity");
     }
 }
 

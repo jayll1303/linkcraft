@@ -114,17 +114,28 @@ fn a_hidden_connector_goes_with_the_shape_it_hangs_on() {
 }
 
 #[test]
-fn a_file_that_would_not_open_again_is_not_overwritten() {
+fn a_page_of_hidden_shapes_opens_and_keeps_them() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("f.drawio");
     std::fs::write(&path, FILE).unwrap();
     let sheet = drawio::load(&path).unwrap().pages.remove(0);
     let ids: Vec<String> = sheet.nodes.iter().map(|n| n.id.to_string()).collect();
-    let reply = call(
-        "delete_items",
-        &path,
-        &format!(r#","ids":[{}]"#, ids.join(",")),
-    );
-    assert!(reply.contains("\"isError\":true"), "{reply}");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), FILE);
+    let args = format!(r#","ids":[{}]"#, ids.join(","));
+    let reply = call("delete_items", &path, &args);
+    assert!(!reply.contains("\"isError\":true"), "{reply}");
+    // Only hidden shapes are left, and an agent can go on from there.
+    for _ in 0..2 {
+        let xml = std::fs::read_to_string(&path).unwrap();
+        assert!(xml.contains("Hidden step") && !xml.contains("\"Start\""));
+        assert!(drawio::load(&path).unwrap().pages[0].nodes.is_empty());
+        layout_file(&path, &path, Direction::TopDown, None).unwrap();
+    }
+    let reply = call("add_nodes", &path, r#","nodes":[{"text":"New"}]"#);
+    assert!(!reply.contains("\"isError\":true"), "{reply}");
+    let xml = std::fs::read_to_string(&path).unwrap();
+    assert!(xml.contains("\"New\"") && xml.contains("Hidden step"));
+    // The same next to an ordinary page.
+    let hidden = r#"<diagram name="H"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0" visible="0"/><mxCell id="a" vertex="1" parent="1"><mxGeometry width="9" height="9"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    let two = drawio::decode(&FILE.replace("</mxfile>", hidden)).unwrap();
+    assert_eq!((two.pages.len(), two.pages[1].nodes.len()), (2, 0));
 }

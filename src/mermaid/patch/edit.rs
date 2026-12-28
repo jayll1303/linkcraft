@@ -28,6 +28,7 @@ pub(super) fn minimal(base: &View, want: &Want) -> Option<String> {
     (text, cut) = remove(&want.read(&text), want)?;
     let view = want.read(&text);
     text = splice(&text, relabel(&view, want, want.assign(&view, &cut))?);
+    text = unfold(&want.read(&text), want);
     text = members(&want.read(&text), want)?;
     text = finish(text, base, want)?;
     // Moving statements can let another declaration of the same node win.
@@ -604,10 +605,15 @@ fn remove(view: &View, want: &Want) -> Option<(String, HashSet<Id>)> {
             StmtKind::Direction if stmt.parent.is_some_and(gone) => {
                 plan.replace.insert(i, vec![]);
             }
+            StmtKind::EdgeRefs { links, .. } => {
+                if !links.is_empty() && !links.iter().any(|id| wanted.contains_key(id)) {
+                    plan.replace.insert(i, vec![]);
+                }
+            }
             StmtKind::Refs(names) => {
                 let alive: Vec<&str> = (names.iter())
                     .map(|n| view.at(n))
-                    .filter(|n| view.ids.get(*n).is_none_or(|id| !gone(*id)))
+                    .filter(|n| view.named(n).is_none_or(|id| !gone(id)))
                     .collect();
                 if alive.is_empty() {
                     plan.replace.insert(i, vec![]);
@@ -1060,6 +1066,54 @@ fn head(want: &Want, w: &WantNode) -> String {
     }
 }
 
+/// Give the body of a class that is on one line (`class A { +run() }`) lines of its
+/// own when other members have to go in.
+fn unfold(view: &View, want: &Want) -> String {
+    let Some(canon) = &view.canon else {
+        return view.text.clone();
+    };
+    let index = Index::new(view);
+    let eol = if view.text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut edits = Edits::new();
+    for n in &canon.nodes {
+        let count = |text: &str| text.lines().count();
+        let other = |w: &WantNode| count(&w.node.text) != count(&n.text);
+        if !want.node(view.label(n.id)).is_some_and(other) {
+            continue;
+        }
+        let stmts = view.stmts();
+        for (i, pair) in stmts.windows(2).enumerate() {
+            let line = index.line_of[i];
+            let inside = match &pair[0].kind {
+                StmtKind::Graph {
+                    groups,
+                    block: true,
+                    ..
+                } => groups[0][0].node == n.id,
+                StmtKind::Member { node, .. } => *node == n.id,
+                _ => false,
+            };
+            if !inside || index.line_of[i + 1] != line {
+                continue;
+            }
+            let indent = index.indent(line);
+            let unit = match pair[1].kind {
+                StmtKind::Member { .. } => &index.unit,
+                _ => "",
+            };
+            edits.push((
+                pair[0].range.end..pair[1].range.start,
+                format!("{eol}{indent}{unit}"),
+            ));
+        }
+    }
+    splice(&view.text, edits)
+}
+
 /// Bring class members and entity attributes in line, one text line each, and
 /// declare nodes whose label has no place yet.
 fn members(view: &View, want: &Want) -> Option<String> {
@@ -1111,7 +1165,7 @@ fn members(view: &View, want: &Want) -> Option<String> {
             view,
             index: &index,
             flavor: want.flavor,
-            key: &w.key,
+            key: want.written(&w.key),
         };
         ctx.sync(&mut plan, &notes, &old_notes, &new_notes, body.first());
         ctx.sync(&mut plan, &body, &old, &new, notes.last());
@@ -1472,7 +1526,7 @@ fn move_nodes(view: &View, want: &Want) -> String {
         if let Some(Some(to)) = moving.get(&n.id) {
             let named = seen_in.get(&n.id).is_some_and(|p| p.contains(&Some(*to)));
             if !arrived.contains(&n.id) && !named {
-                let name = Piece::new(want.bare(&n_key(view, n.id)));
+                let name = Piece::new(want.bare(want.written(&n_key(view, n.id))));
                 index.put(&mut plan, Place::In(*to), vec![name]);
             }
         }

@@ -11,3 +11,4 @@ pub mod sandbox;
 pub mod sequence;
 pub mod templates;
 pub mod vsdx;
+mod xml;

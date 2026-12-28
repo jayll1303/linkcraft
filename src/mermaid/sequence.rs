@@ -11,7 +11,7 @@
 use super::{
     fmt_num,
     source_map::{SourceMap, Step, StmtKind},
-    SavedLayout, LAYOUT_NOTE,
+    text_lines, SavedLayout, LAYOUT_NOTE,
 };
 use crate::{
     model::{Head, Id, Kind, Link, Node, Sheet},
@@ -153,32 +153,22 @@ fn one_line(text: &str) -> String {
 /// `(line number, statement)` for every statement, without front matter and comments.
 fn statements(source: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
-    let text = source.trim_start_matches('\u{feff}');
-    let mut lines = text.lines().enumerate().peekable();
-    if lines.peek().is_some_and(|(_, l)| l.trim() == "---") {
-        lines.next();
-        for (_, l) in lines.by_ref() {
-            if l.trim() == "---" {
-                break;
-            }
-        }
-    }
-    for (i, line) in lines {
-        let mut line = line.split("%%").next().unwrap_or("");
+    for l in text_lines::read(source) {
+        let mut line = &source[l.code];
         let mut at = 0;
         // Split at `;`, but not at the one that ends an entity.
         while let Some(c) = line[at..].chars().next() {
             if let Some((_, len)) = entity(&line[at..]) {
                 at += len;
             } else if c == ';' {
-                out.push((i + 1, line[..at].trim()));
+                out.push((l.number, line[..at].trim()));
                 line = &line[at + 1..];
                 at = 0;
             } else {
                 at += c.len_utf8();
             }
         }
-        out.push((i + 1, line.trim()));
+        out.push((l.number, line.trim()));
     }
     out.retain(|(_, s)| !s.is_empty());
     out

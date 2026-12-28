@@ -16,6 +16,7 @@ mod patch;
 mod sequence;
 pub mod source_map;
 mod style;
+mod text_lines;
 
 pub use patch::{write_new, Patched, Scope, Source};
 pub use source_map::Mark;
@@ -42,16 +43,38 @@ pub fn decode(source: &str) -> Result<Sheet, String> {
 /// position from `prior` unless the text carries its own `%% @pos` line.
 /// Used by live sync and repeated AI imports so edits never reset the layout.
 pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, String> {
+    parse(source).map(|p| arrange(p, prior))
+}
+
+/// Like [`decode_with_prior`] for the text of a file, which can also be a diagram
+/// that has no shapes (any more) but still says what type it is.
+pub fn decode_file(source: &str, prior: Option<&Sheet>) -> Result<Sheet, String> {
+    match parse(source) {
+        Err(e) if e == nothing_drawn(scan(source).flavor) && has_type(source) => {
+            Ok(arrange(scan(source), None))
+        }
+        parsed => parsed.map(|p| arrange(p, prior)),
+    }
+}
+
+/// Does the text name its diagram type, by its header or a `%% @type` line?
+fn has_type(source: &str) -> bool {
+    let header = content_lines(source).next().and_then(header_flavor);
+    header.or(text_lines::typed(source)).is_some()
+}
+
+/// Give the shapes their places.
+fn arrange(parsed: Parsed, prior: Option<&Sheet>) -> Sheet {
     let Parsed {
         mut sheet,
         dir,
         mut saved,
         rows,
         ..
-    } = parse(source)?;
+    } = parsed;
     if let Some(rows) = rows {
         // Order is position in a sequence diagram, so it restores its own layout.
-        return Ok(sequence::arrange(sheet, &rows, saved, prior));
+        return sequence::arrange(sheet, &rows, saved, prior);
     }
     if let Some(prior) = prior {
         saved.merge_prior(prior);
@@ -59,7 +82,7 @@ pub fn decode_with_prior(source: &str, prior: Option<&Sheet>) -> Result<Sheet, S
     if !restore_layout(&mut sheet, &saved, dir) {
         layout::apply(&mut sheet, dir);
     }
-    Ok(sheet)
+    sheet
 }
 
 /// Read the shapes of a text together with the source ranges they came from.
@@ -91,24 +114,29 @@ fn parse(source: &str) -> Result<Parsed, String> {
     if !empty {
         return Ok(parsed);
     }
-    Err(match parsed.flavor {
+    Err(nothing_drawn(parsed.flavor).into())
+}
+
+fn nothing_drawn(flavor: Flavor) -> &'static str {
+    match flavor {
         Flavor::Flowchart => "No Mermaid flowchart nodes found. Example:\nflowchart LR\n  A([Start]) --> B[Process] --> C{Approved?}",
         Flavor::Er => "No Mermaid erDiagram entities found. Example:\nerDiagram\n  CUSTOMER ||--o{ ORDER : places",
         Flavor::Class => "No Mermaid classDiagram classes found. Example:\nclassDiagram\n  Animal <|-- Duck",
         Flavor::Sequence => "No Mermaid sequenceDiagram participants found. Example:\nsequenceDiagram\n  Alice->>Bob: Hello",
     }
-    .into())
 }
 
 /// [`parse`] without the check that the text draws anything.
 fn scan(source: &str) -> Parsed {
     let mut saved = SavedLayout::default();
-    for line in source.lines() {
-        if let Some(directive) = line.trim().strip_prefix("%%") {
+    for line in text_lines::read(source) {
+        let text = source[line.range].trim();
+        if let Some(directive) = text.strip_prefix("%%").filter(|_| line.code.is_empty()) {
             saved.parse_line(directive.trim());
         }
     }
-    let flavor = header_flavor(source)
+    let flavor = (content_lines(source).next())
+        .and_then(header_flavor)
         .or(saved.flavor)
         .unwrap_or(Flavor::Flowchart);
     let mut map = SourceMap::new(source);
@@ -189,26 +217,16 @@ impl Flavor {
     }
 }
 
-/// Lines that carry diagram content: YAML front matter, blank lines and
-/// whole-line `%%` comments are dropped, trailing `%%` comments are cut.
+/// Lines that carry diagram content, without front matter and comments.
 fn content_lines(source: &str) -> impl Iterator<Item = &str> {
-    let mut lines = source.trim_start_matches('\u{feff}').lines().peekable();
-    if lines.peek().is_some_and(|l| l.trim() == "---") {
-        lines.next();
-        for l in lines.by_ref() {
-            if l.trim() == "---" {
-                break;
-            }
-        }
-    }
-    lines.filter_map(|raw| {
-        let line = raw.split("%%").next().unwrap_or("").trim();
-        (!line.is_empty()).then_some(line)
-    })
+    (text_lines::read(source).into_iter())
+        .map(|l| &source[l.code])
+        .filter(|code| !code.is_empty())
 }
 
-fn header_flavor(source: &str) -> Option<Flavor> {
-    let first = content_lines(source).next()?.to_ascii_lowercase();
+/// The diagram type that the first line of a text names.
+fn header_flavor(line: &str) -> Option<Flavor> {
+    let first = line.to_ascii_lowercase();
     if first.starts_with("erdiagram") {
         Some(Flavor::Er)
     } else if first.starts_with("classdiagram") {
@@ -238,6 +256,7 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
     let mut key_to_id: HashMap<String, Id> = HashMap::new();
     let mut container_stack: Vec<Id> = Vec::new();
     let mut saw_header = false;
+    let mut edges: HashMap<&str, Vec<Id>> = HashMap::new();
 
     for line in content_lines(source).flat_map(flow_syntax::statements) {
         let parent = container_stack.last().copied();
@@ -260,6 +279,7 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
         if ["classdef ", "class ", "style ", "linkstyle ", "click "]
             .iter()
             .any(|p| lower.starts_with(p))
+            || text_lines::is_description(line)
         {
             let kind = source_map::reference_kind(map, line).unwrap_or(StmtKind::Other);
             map.push(line, parent, kind);
@@ -298,6 +318,17 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
             let kind = container_stack
                 .pop()
                 .map_or(StmtKind::Other, StmtKind::Close);
+            map.push(line, parent, kind);
+            continue;
+        }
+
+        // `e1@{ animate: true }` is about an edge above.
+        let name = line.split_once("@{").map_or("", |(name, _)| name.trim());
+        if let Some(links) = edges.get(name) {
+            let kind = StmtKind::EdgeRefs {
+                name: map.span(name),
+                links: links.clone(),
+            };
             map.push(line, parent, kind);
             continue;
         }
@@ -344,6 +375,11 @@ fn parse_flowchart(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
                         to: b.node,
                     });
                 }
+            }
+            let last = chain.groups[i].last().map_or("", |n| n.expr);
+            let name = flow_syntax::split_edge_id(last).1.trim();
+            if let Some(name) = name.strip_suffix('@') {
+                edges.insert(name, links.iter().filter_map(|l| l.id).collect());
             }
             hops.push(map.hop(edge.token, edge.op, edge.label, links));
         }
@@ -564,21 +600,15 @@ fn place_new_node(sheet: &Sheet, id: Id, fixed: &HashSet<Id>, dir: Direction) ->
 /// Grow (or create) container rectangles so they enclose their children,
 /// deepest containers first. Saved container sizes are kept when they fit.
 fn fit_containers(sheet: &mut Sheet, restored: &HashSet<Id>) {
-    let mut containers: Vec<(usize, Id)> = sheet
-        .nodes
-        .iter()
-        .filter(|n| sheet.nodes.iter().any(|c| c.parent == Some(n.id)))
+    let parent_of: HashMap<Id, Id> = (sheet.nodes.iter())
+        .filter_map(|n| Some((n.id, n.parent?)))
+        .collect();
+    let parents: HashSet<Id> = parent_of.values().copied().collect();
+    let mut containers: Vec<(usize, Id)> = (sheet.nodes.iter())
+        .filter(|n| parents.contains(&n.id))
         .map(|n| {
-            let mut depth = 0;
-            let mut cur = n.id;
-            while let Some(p) = sheet.node(cur).and_then(|c| c.parent) {
-                depth += 1;
-                cur = p;
-                if depth > 64 {
-                    break;
-                }
-            }
-            (depth, n.id)
+            let above = std::iter::successors(Some(n.id), |id| parent_of.get(id).copied());
+            (above.take(sheet.nodes.len()).count(), n.id)
         })
         .collect();
     containers.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -908,6 +938,44 @@ fn assign_keys(sheet: &Sheet, valid: fn(&str) -> bool) -> HashMap<Id, String> {
     out
 }
 
+/// Keys stand in `%% @pos` and `style` lines, which take no quotes: a quoted name
+/// that needs them, so that `keeps` is false, gets a key without spaces that no
+/// other node has.
+fn simplify_keys(
+    sheet: &mut Sheet,
+    keeps: &dyn Fn(&Node) -> bool,
+    valid: fn(&str) -> bool,
+    prefix: &str,
+) {
+    let mut taken: HashSet<String> = (sheet.nodes.iter())
+        .filter(|n| keeps(n))
+        .map(|n| n.key.clone())
+        .collect();
+    let is_char = |c: char| c == '_' || c == '-' || c.is_ascii_alphanumeric() || !c.is_ascii();
+    let is_part = |c: char| is_char(c) && !c.is_whitespace() && !c.is_control();
+    for n in sheet.nodes.iter_mut() {
+        if keeps(n) {
+            continue;
+        }
+        let words: Vec<&str> = (n.key.split(|c: char| !is_part(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let mut base = words.join("_").replace("--", "-");
+        if !valid(&base) {
+            base = format!("{prefix}_{base}")
+                .trim_end_matches(['_', '-'])
+                .into();
+        }
+        let mut key = base.clone();
+        let mut i = 2;
+        while !taken.insert(key.clone()) {
+            key = format!("{base}_{i}");
+            i += 1;
+        }
+        n.key = key;
+    }
+}
+
 /// A readable unused key: a slug of the label, else `N<index>`.
 fn fresh_key(n: &Node, idx: usize, valid: fn(&str) -> bool, taken: &mut HashSet<String>) -> String {
     let slug: String = n
@@ -1004,8 +1072,11 @@ fn clean_label(s: &str) -> String {
 }
 
 fn decode_label(s: &str) -> String {
-    s.trim()
-        .trim_matches('"')
+    let text = s.trim().trim_matches('"');
+    // A label over several lines keeps them, without their indentation.
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    lines
+        .join("\n")
         .replace("<br/>", "\n")
         .replace("<br>", "\n")
         .replace("#37;", "%")
@@ -1075,8 +1146,11 @@ fn adopt(sheet: &mut Sheet, id: Id, parent: Option<Id>) {
     let Some(p) = parent.filter(|p| *p != id) else {
         return;
     };
-    let mut above = std::iter::successors(Some(p), |p| sheet.node(*p)?.parent);
-    if sheet.node(id).is_some_and(|n| n.parent.is_none()) && above.all(|a| a != id) {
+    if parsed_node(sheet, id).is_none_or(|n| n.parent.is_some()) {
+        return;
+    }
+    let mut above = std::iter::successors(Some(p), |p| parsed_node(sheet, *p)?.parent);
+    if above.all(|a| a != id) {
         if let Some(n) = parsed_node(sheet, id) {
             n.parent = Some(p);
         }

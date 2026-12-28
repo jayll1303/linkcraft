@@ -1,0 +1,8 @@
+classDiagram
+    accDescr { Animals }
+    class Duck { +swim() }
+    class `Wild Duck!` { <<bird>> }
+    `Wild Duck!` --|> Duck : 50%% of them
+    `Wild Duck!` : +int age
+    note for `Wild Duck!` "flies
+    away"

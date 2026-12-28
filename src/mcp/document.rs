@@ -5,7 +5,7 @@
 use crate::{
     drawio,
     mermaid::{self, Patched, Source},
-    model::{Id, Sheet},
+    model::{Id, Node, Sheet},
     vsdx,
 };
 use std::{
@@ -23,14 +23,23 @@ pub(super) struct Document {
 }
 
 /// What a save did to shape and connector ids.
-pub(super) struct Saved(Option<HashMap<Id, Id>>);
+pub(super) struct Saved {
+    ids: Option<HashMap<Id, Id>>,
+    /// The page as a Mermaid file gives it back.
+    read: Option<Sheet>,
+}
 
 impl Saved {
     /// The id to use from now on. Ids in a Mermaid file follow the order of its
     /// text, so they can change when it is saved.
     pub fn id(&self, id: Id) -> Id {
-        let ids = self.0.as_ref();
+        let ids = self.ids.as_ref();
         ids.and_then(|m| m.get(&id).copied()).unwrap_or(id)
+    }
+
+    /// `node` as it is in a Mermaid file, which has fewer shapes than the canvas.
+    pub fn written(&self, node: &Node) -> Option<&Node> {
+        self.read.as_ref()?.node(self.id(node.id))
     }
 }
 
@@ -57,7 +66,7 @@ impl Document {
 
     /// `sheet` was read from `text`, and may have been arranged since.
     pub fn from_mermaid(text: &str, sheet: Sheet) -> Result<Self, String> {
-        let read = mermaid::decode(text)?;
+        let read = mermaid::decode_file(text, None)?;
         Ok(Self {
             source: Some(Source::new(text, &read)),
             ..Self::new(sheet)
@@ -70,7 +79,7 @@ impl Document {
             "vdx" => vsdx::load_vdx(path)?,
             "mmd" | "mermaid" => {
                 let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                let sheet = mermaid::decode(&text)?;
+                let sheet = mermaid::decode_file(&text, None)?;
                 return Self::from_mermaid(&text, sheet);
             }
             _ => drawio::load(path)?,
@@ -108,7 +117,7 @@ impl Document {
     /// Write every page, with what the file it came from hides.
     pub fn write_drawio(&self, path: &Path) -> Result<(), String> {
         let xml = drawio::encode_with(&self.pages, &self.unread);
-        // A page with nothing but hidden shapes could not be opened any more.
+        // Never leave a file behind that LinkCraft itself refuses.
         drawio::decode(&xml).map_err(|e| {
             format!("{e} The change was not saved, because the file could not be opened again")
         })?;
@@ -119,7 +128,10 @@ impl Document {
     pub fn save(&self, path: &Path, page: usize) -> Result<Saved, String> {
         if !is_mermaid(path) {
             self.write_drawio(path)?;
-            return Ok(Saved(None));
+            return Ok(Saved {
+                ids: None,
+                read: None,
+            });
         }
         let sheet = &self.pages[page];
         let new = self.to_mermaid(sheet);
@@ -144,6 +156,9 @@ impl Document {
             ));
         }
         drawio::write(path, new.text.as_bytes())?;
-        Ok(Saved(Some(new.ids)))
+        Ok(Saved {
+            ids: Some(new.ids),
+            read: Some(read),
+        })
     }
 }

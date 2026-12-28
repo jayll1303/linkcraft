@@ -1,7 +1,7 @@
-use crate::{drawio::Loaded, model::*};
+use crate::{drawio::Loaded, model::*, xml};
 use eframe::egui::{pos2, vec2, Rect};
 use flate2::read::DeflateDecoder;
-use roxmltree::{Document, Node as Xml};
+use roxmltree::Node as Xml;
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
@@ -201,7 +201,7 @@ fn infer_kind(name: &str) -> Kind {
 }
 
 fn parse_page(xml: &str, name: &str, doc: &mut Loaded) -> Result<(), String> {
-    let parsed = Document::parse(xml).map_err(|e| format!("Invalid Visio page XML: {e}"))?;
+    let parsed = xml::parse(xml).map_err(|e| format!("Invalid Visio page XML: {e}"))?;
     parse_page_element(parsed.root_element(), name, doc)
 }
 
@@ -334,7 +334,7 @@ pub fn decode(bytes: &[u8]) -> Result<Loaded, String> {
         let mut rels: HashMap<String, String> = HashMap::new();
         if let Some(rels_xml) = entries.get("visio/pages/_rels/pages.xml.rels") {
             if let Ok(text) = std::str::from_utf8(rels_xml) {
-                if let Ok(doc) = Document::parse(text) {
+                if let Ok(doc) = xml::parse(text) {
                     for r in doc
                         .root_element()
                         .children()
@@ -354,7 +354,7 @@ pub fn decode(bytes: &[u8]) -> Result<Loaded, String> {
             }
         }
         if let Ok(text) = std::str::from_utf8(pages_xml) {
-            if let Ok(doc) = Document::parse(text) {
+            if let Ok(doc) = xml::parse(text) {
                 for (i, p) in doc
                     .root_element()
                     .children()
@@ -438,7 +438,7 @@ pub fn decode_vdx(xml: &str) -> Result<Loaded, String> {
         return Err("This .vdx file exceeds the 32 MiB limit.".into());
     }
     let clean = xml.trim_start_matches('\u{feff}').trim();
-    let parsed = Document::parse(clean).map_err(|e| format!("Invalid Visio .vdx XML: {e}"))?;
+    let parsed = xml::parse(clean).map_err(|e| format!("Invalid Visio .vdx XML: {e}"))?;
     let root = parsed.root_element();
     if !root.has_tag_name("VisioDocument") {
         return Err("Expected <VisioDocument> root element in .vdx file.".into());

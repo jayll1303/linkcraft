@@ -8,7 +8,9 @@
 
 use super::{
     assign_keys, class_box, clean_label, content_lines, decode_label, next_id, parse_direction,
+    simplify_keys,
     source_map::{reference_kind, SourceMap, StmtKind},
+    text_lines::is_description,
 };
 use crate::{
     layout::Direction,
@@ -46,6 +48,8 @@ pub(super) fn is_valid_key(k: &str) -> bool {
 #[derive(Default)]
 struct Classes {
     by_key: HashMap<String, Id>,
+    /// Classes with a name in backticks, which can hold anything.
+    quoted: HashSet<Id>,
     annotations: HashMap<Id, Vec<String>>,
     members: HashMap<Id, Vec<String>>,
 }
@@ -53,7 +57,11 @@ struct Classes {
 impl Classes {
     fn upsert(&mut self, sheet: &mut Sheet, expr: &str, parent: Option<Id>) -> Option<Id> {
         let (key, title) = parse_class_name(expr)?;
+        let quoted = expr.trim_start().starts_with('`');
         if let Some(&id) = self.by_key.get(&key) {
+            if quoted {
+                self.quoted.insert(id);
+            }
             if let Some(n) = sheet.nodes.iter_mut().find(|n| n.id == id) {
                 if let Some(t) = title {
                     n.text = t;
@@ -71,12 +79,30 @@ impl Classes {
         n.parent = parent;
         sheet.nodes.push(n);
         self.by_key.insert(key, id);
+        if quoted {
+            self.quoted.insert(id);
+        }
         Some(id)
     }
 }
 
-/// `(key, explicit title)` from `Name`, `Name~T~`, `Name["Title"]` or `Name:::css`.
+/// `(key, explicit title)` from `Name`, `Name~T~`, `Name["Title"]` or `Name:::css`,
+/// where the name can also be written `` `Any name` ``.
 fn parse_class_name(expr: &str) -> Option<(String, Option<String>)> {
+    if let Some((name, rest)) = expr
+        .trim()
+        .strip_prefix('`')
+        .and_then(|r| r.split_once('`'))
+    {
+        let rest = rest.split(":::").next().unwrap_or("").trim();
+        let title = match rest.strip_prefix('[') {
+            Some(title) => Some(decode_label(title.strip_suffix(']')?)),
+            None if rest.is_empty() => None,
+            None if rest.starts_with('~') => Some(format!("{name}{rest}")),
+            None => return None,
+        };
+        return (!name.trim().is_empty()).then(|| (name.to_string(), title));
+    }
     let expr = expr.split(":::").next().unwrap_or(expr).trim();
     if let Some((key, rest)) = expr.split_once('[') {
         let title = decode_label(rest.trim().strip_suffix(']')?);
@@ -96,6 +122,63 @@ fn valid_name(s: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
+/// The lines of a class diagram, with a body on one line (`class A { +run() }`)
+/// taken apart into its opening, its member and its end.
+fn statements(source: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut in_body = false;
+    for line in content_lines(source) {
+        let mut rest = line.trim_end_matches(';').trim();
+        while !rest.is_empty() {
+            let end = rest.find('}').map(|i| i + 1);
+            let is_class = rest
+                .get(..6)
+                .is_some_and(|w| w.eq_ignore_ascii_case("class "));
+            let mut cut = rest.len();
+            if in_body {
+                if let Some(end) = end {
+                    in_body = false;
+                    out.push(rest[..end - 1].trim());
+                    out.push(&rest[end - 1..end]);
+                    cut = end;
+                } else {
+                    out.push(rest);
+                }
+            } else if let Some(open) = body_start(rest).filter(|_| is_class) {
+                match end
+                    .filter(|end| rest[open + 1..].trim_start().starts_with('}') && *end > open)
+                {
+                    Some(end) => cut = end,
+                    None => {
+                        cut = open + 1;
+                        in_body = true;
+                    }
+                }
+                out.push(&rest[..cut]);
+            } else {
+                out.push(rest);
+            }
+            rest = rest[cut..].trim_start();
+        }
+    }
+    out.retain(|s| !s.is_empty());
+    out
+}
+
+/// The `{` that opens a class body, outside names and labels.
+fn body_start(line: &str) -> Option<usize> {
+    let mut quote = None;
+    line.char_indices().find_map(|(i, c)| {
+        match quote {
+            Some(q) if q == c => quote = None,
+            None if c == '"' || c == '`' => quote = Some(c),
+            None if c == '{' => return Some(i),
+            _ => {}
+        }
+        None
+    })
+}
+
 pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
     let mut sheet = Sheet::blank("Mermaid Diagram");
     let mut dir = Direction::TopDown;
@@ -103,13 +186,9 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
     let mut open: Option<Id> = None;
     let mut namespaces: Vec<Id> = Vec::new();
 
-    for line in content_lines(source) {
-        let line = line.trim_end_matches(';').trim();
+    for line in statements(source) {
         let lower = line.to_ascii_lowercase();
         let parent = namespaces.last().copied();
-        if line.is_empty() {
-            continue;
-        }
         if lower.starts_with("classdiagram") {
             map.push(line, parent, StmtKind::Header);
             continue;
@@ -151,6 +230,7 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
         .iter()
         .any(|p| lower.starts_with(p))
             || lower == "note"
+            || is_description(line)
         {
             let kind = reference_kind(map, line).unwrap_or(StmtKind::Other);
             map.push(line, parent, kind);
@@ -215,6 +295,15 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
             continue;
         }
         if let Some(rel) = parse_relation(line) {
+            // A line that is only half understood names no class, so that taking
+            // the class away does not leave a line that draws it again.
+            if [rel.from, rel.to]
+                .iter()
+                .any(|name| parse_class_name(name).is_none())
+            {
+                map.push(line, parent, StmtKind::Other);
+                continue;
+            }
             let a = classes.upsert(&mut sheet, rel.from, parent);
             let b = classes.upsert(&mut sheet, rel.to, parent);
             if let (Some(a), Some(b)) = (a, b) {
@@ -243,7 +332,7 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
             }
             continue;
         }
-        if let Some((name, member)) = line.split_once(':') {
+        if let (name, Some(member)) = split_outside_quotes(line, ':') {
             // `Animal : +int age`
             if let Some(id) = classes.upsert(&mut sheet, name.trim(), parent) {
                 let member = member.trim();
@@ -265,6 +354,8 @@ pub(super) fn parse(source: &str, map: &mut SourceMap) -> (Sheet, Direction) {
         }
     }
 
+    let keeps = |n: &Node| !classes.quoted.contains(&n.id) || is_valid_key(&n.key);
+    simplify_keys(&mut sheet, &keeps, is_valid_key, "class");
     for n in sheet.nodes.iter_mut().filter(|n| n.kind == Kind::Class) {
         if let Some(notes) = classes.annotations.remove(&n.id) {
             n.text = format!("{}\n{}", notes.join("\n"), n.text);
@@ -305,7 +396,7 @@ fn parse_relation(line: &str) -> Option<Relation<'_>> {
     let mut at = None;
     for i in 0..bytes.len().saturating_sub(1) {
         match bytes[i] {
-            b'"' => quoted = !quoted,
+            b'"' | b'`' => quoted = !quoted,
             b'-' | b'.' if !quoted && bytes[i + 1] == bytes[i] => {
                 at = Some(i);
                 break;
@@ -356,7 +447,8 @@ fn parse_relation(line: &str) -> Option<Relation<'_>> {
     let (from, from_end) = trailing_quote(before.trim());
     let (to_end, to) = leading_quote(after.trim());
     let (from, to) = (from.trim(), to.trim());
-    if from.is_empty() || to.is_empty() || from.contains(' ') || to.contains(' ') {
+    let one_name = |s: &str| !s.is_empty() && (s.starts_with('`') || !s.contains(' '));
+    if !one_name(from) || !one_name(to) {
         return None;
     }
     Some(Relation {
@@ -375,7 +467,7 @@ fn parse_relation(line: &str) -> Option<Relation<'_>> {
 fn split_outside_quotes(line: &str, sep: char) -> (&str, Option<&str>) {
     let mut quoted = false;
     for (i, c) in line.char_indices() {
-        if c == '"' {
+        if c == '"' || c == '`' {
             quoted = !quoted;
         } else if c == sep && !quoted {
             return (line[..i].trim(), Some(line[i + 1..].trim()));
@@ -519,7 +611,8 @@ fn write_class(n: &Node, key: &str, indent: &str, order: &mut Vec<Id>, out: &mut
     }
 }
 
-/// Declaration of a class, one string per line.
+/// Declaration of a class, one string per line. `key` is written as it is, with its
+/// backticks if it has them.
 pub(super) fn class_lines(n: &Node, key: &str) -> Vec<String> {
     let mut lines = n.text.lines().map(str::trim).peekable();
     let mut notes = Vec::new();
@@ -531,7 +624,9 @@ pub(super) fn class_lines(n: &Node, key: &str) -> Vec<String> {
     let generic = title.strip_prefix(key).is_some_and(|g| {
         g.len() > 2 && g.starts_with('~') && g.ends_with('~') && !g.contains([' ', '"'])
     });
-    let head = if title == key || generic {
+    let head = if title == key.trim_matches('`') {
+        format!("class {key}")
+    } else if generic {
         format!("class {title}")
     } else {
         format!("class {key}[\"{}\"]", clean_label(title))
