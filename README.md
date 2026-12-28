@@ -38,7 +38,8 @@ LinkCraft is a fast, zero-bloat native desktop and browser diagram editor (~12K 
 - **Cloud Services**: Search 1,184 AWS, Azure and Google Cloud services in the Shapes pane, or name one in the MCP `icon` field. LinkCraft draws a tile with the service's initials; draw.io shows the official icon for the same file. The vendors' icons are not bundled because their terms do not allow it ([details](docs/icon-licences.md)).
 - **Real-World draw.io Files**: Files made in draw.io keep their look: text alignment, spacing and label position, swim lanes, fixed connector ends and connectors attached to nothing, elbow and right-angled routes, hidden fills and borders, opacity, corner radius, turned shapes, tables and labels filled from shape data. Checked against draw.io's own pictures of the files in `tests/drawio-files/`.
 - **Multi-Format Export (Zero OS-Font Dependency)**: Export to SVG, 2x PNG, PDF 1.4, or Mermaid (`.mmd`) with automatic embedded font fallback for headless environments.
-- **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 13 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`, `diff_diagrams`) plus `linkcraft inspect`, `linkcraft export`, `linkcraft layout`, and `linkcraft diff`.
+- **AI-Native CLI & MCP Server (`linkcraft mcp`)**: Zero-dependency JSON-RPC 2.0 MCP server with 14 tools (`inspect_diagram`, `create_diagram`, `add_nodes`, `add_links`, `update_node`, `group_nodes`, `delete_items`, `export_diagram`, `from_mermaid`, `to_mermaid`, `auto_layout`, `validate_diagram`, `diff_diagrams`, `diagram_repository`) plus `linkcraft inspect`, `linkcraft export`, `linkcraft layout`, `linkcraft diff`, and `linkcraft repo`.
+- **Repository Diagrams**: `linkcraft repo` and the MCP tool `diagram_repository` draw the packages of a repository, or the modules of one Rust package, and what depends on what. Run it again after the code changed: new parts are added, parts that are gone are named and removed, and your own shapes, positions, texts and colours stay ([details](docs/repository-diagram.md)).
 - **Headless E2E UI Tests**: Deterministic input-driven editor tests running off-screen.
 - **Fuzzed, Property-Tested Parsers**: Mermaid, D2, PlantUML, `.drawio`, `.vsdx`/`.vdx` and MCP JSON-RPC parsers are fuzzed weekly with `cargo fuzz` (`fuzz/`), and `proptest` round-trip properties check that encode/decode and auto-layout keep nodes, links, nesting and positions intact.
 
@@ -78,7 +79,7 @@ command = "linkcraft"
 args = ["mcp", "--root", "/path/to/project"]
 ```
 
-Claude Desktop users can instead double-click the `linkcraft-<os>-<arch>.mcpb` bundle attached to each release. Then ask, for example: *"Draw this repo's architecture with `from_mermaid` into `docs/architecture.drawio`, then run `validate_diagram` and fix any overlaps."* More clients, the sandbox rules and registry details: [docs/mcp-install.md](docs/mcp-install.md).
+Claude Desktop users can instead double-click the `linkcraft-<os>-<arch>.mcpb` bundle attached to each release. Then ask, for example: *"Draw this repo's architecture with `diagram_repository` into `docs/architecture.drawio`."* More clients, the sandbox rules and registry details: [docs/mcp-install.md](docs/mcp-install.md).
 
 <p align="center">
   <img src="docs/screenshots/ai-demo.gif" alt="MCP tool calls draw, extend, group and validate a checkout diagram while the open LinkCraft editor live-reloads each change" width="900">
@@ -138,7 +139,11 @@ linkcraft layout messy.drawio clean.drawio --direction lr
 # Compare two versions of a diagram (exit code 0 even when they differ)
 linkcraft diff old.drawio new.drawio --svg diff.svg --markdown
 
-# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (13 tools);
+# Draw the architecture of a repository, or update its diagram
+# (without --write only the change is shown)
+linkcraft repo . --output docs/architecture.drawio --write
+
+# Start the MCP JSON-RPC 2.0 server over stdio for AI agents (14 tools);
 # --root (repeatable) confines every tool path to the given folder(s)
 linkcraft mcp --root .
 ```
@@ -181,7 +186,9 @@ LINKCRAFT_RENDERER=wgpu cargo run --features wgpu
 | `src/export.rs` | SVG, 2x PNG, and PDF 1.4 export with embedded font fallback |
 | `src/diff.rs` | Diagram diff (`linkcraft diff`, `diff_diagrams`) and its SVG overlay |
 | `src/text_import.rs`, `src/d2.rs`, `src/plantuml.rs` | One-way import of D2 and PlantUML text |
-| `src/mcp.rs` | Zero-dependency CLI and 13-tool MCP JSON-RPC 2.0 server |
+| `src/mcp.rs` | Zero-dependency CLI and 14-tool MCP JSON-RPC 2.0 server |
+| `src/repo.rs`, `src/repo/` | Reads the manifests of a repository and brings its diagram up to date (`linkcraft repo`, `diagram_repository`) |
+| `src/repo_marks.rs` | The record of what was generated, kept in the diagram file |
 | `src/sandbox.rs` | `linkcraft mcp --root` folder sandbox (canonical paths, symlink-aware) |
 | `mcpb/manifest.json`, `server.json` | MCP Bundle manifest and MCP Registry entry |
 | `src/ui.rs` | Document state, undo/redo, clipboard interop, shortcuts, and file I/O |

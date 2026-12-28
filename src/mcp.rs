@@ -894,6 +894,12 @@ fn tools_schema() -> Json {
             ("description", Json::Str(desc.into())),
         ])
     };
+    let bool_prop = |desc: &'static str| {
+        obj([
+            ("type", Json::Str("boolean".into())),
+            ("description", Json::Str(desc.into())),
+        ])
+    };
     let arr_prop = |desc: &'static str| {
         obj([
             ("type", Json::Str("array".into())),
@@ -1030,6 +1036,23 @@ fn tools_schema() -> Json {
                 ("page", str_prop("Optional page name or 0-based index (default 0)")),
             ]),
             &["old_path", "new_path"],
+        ),
+        tool(
+            "diagram_repository",
+            "Draw the architecture of a code repository into a .drawio or .mmd file, or bring that file up to date after the code changed. Boxes and arrows come from the package manifests, not from guessing. Without `write` nothing is saved: the answer lists by name what would be added, removed and changed, with a preview_id. Show this to the user, above all `removed`, then call again with the same arguments plus write: true and that preview_id. Only generated boxes and arrows are ever removed; hand-made ones, positions, texts and colours stay.",
+            obj([
+                ("repo", str_prop("Folder of the repository")),
+                ("path", str_prop("The .drawio or .mmd file to create or update, such as docs/architecture.drawio")),
+                ("detail", str_prop("What a new diagram has a box for: packages, folders, or modules (those of one Rust package). Default: packages, or folders when there are more than 40. An existing diagram keeps its own")),
+                ("only", arr_prop("Folders to draw, from the root of the repository; the rest is left alone. [\".\"] is everything. Default: what the diagram remembers")),
+                ("exclude", arr_prop("Folders to leave out")),
+                ("rename", arr_prop("\"old=new\" texts, each a folder or name of a package that was moved and renamed at once, to keep its box. `hints` in the answer suggests them")),
+                ("adopt", bool_prop("Take up a diagram that lost its marks, by the names of its boxes")),
+                ("allow_loss", bool_prop("Write a file last saved by draw.io although its rich text, pictures and custom shape data get lost. Ask the user first")),
+                ("write", bool_prop("Save the change. Needs preview_id")),
+                ("preview_id", str_prop("From the preview of exactly this change. When the code or the file changed since, nothing is saved and a new preview is returned")),
+            ]),
+            &["repo", "path"],
         ),
         tool(
             "validate_diagram",
@@ -1420,6 +1443,8 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             add_notes(&mut out, &notes);
             Ok(out)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        "diagram_repository" => repository::call(args, sb),
         _ => Err(format!("Unknown tool '{name}'")),
     }
 }

@@ -1,14 +1,19 @@
 //! Draw a repository into a diagram file, or bring that file up to date.
 
-use super::document::{is_mermaid, Document};
+use super::{
+    document::{is_mermaid, Document},
+    obj, Json,
+};
 use crate::{
     drawio,
     model::Sheet,
     repo::{
+        self,
         merge::{self, Change, Context, Report},
-        Options, Repository,
+        Detail, Options, Part, Repository,
     },
     repo_marks::Record,
+    sandbox::Sandbox,
 };
 use std::{
     fs,
@@ -227,4 +232,85 @@ impl Plan {
         };
         out
     }
+}
+
+/// The MCP tool `diagram_repository`.
+pub(super) fn call(args: &Json, sandbox: &Sandbox) -> Result<Json, String> {
+    let text = |key: &str| match args.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(s)) => Ok(Some(&s[..])),
+        Some(_) => Err(format!("'{key}' must be a text")),
+    };
+    let flag = |key: &str| match args.get(key) {
+        None | Some(Json::Null) => Ok(false),
+        Some(Json::Bool(b)) => Ok(*b),
+        Some(_) => Err(format!("'{key}' must be true or false")),
+    };
+    let texts = |key: &str| -> Result<Vec<&str>, String> {
+        let wrong = || format!("'{key}' must be a list of texts");
+        match args.get(key) {
+            None | Some(Json::Null) => Ok(vec![]),
+            Some(list) => (list.as_arr().ok_or_else(wrong)?.iter())
+                .map(|t| t.as_str().ok_or_else(wrong))
+                .collect(),
+        }
+    };
+    let folders = |key: &str| -> Result<Vec<String>, String> {
+        texts(key)?.into_iter().map(repo::folder).collect()
+    };
+    let part = Part {
+        only: folders("only")?,
+        exclude: folders("exclude")?,
+    };
+    let renames = texts("rename")?.into_iter().map(repo::rename);
+    let plan = Plan::new(Request {
+        root: sandbox.resolve(text("repo")?.ok_or("Missing 'repo'")?)?,
+        output: sandbox.resolve(text("path")?.ok_or("Missing 'path'")?)?,
+        options: Options {
+            detail: text("detail")?.map(Detail::parse).transpose()?,
+            part: (!part.is_all()).then(|| part.checked()).transpose()?,
+        },
+        renames: renames.collect::<Result<_, _>>()?,
+        adopt: flag("adopt")?,
+        allow_loss: flag("allow_loss")?,
+    })?;
+    let id = plan.id();
+    let wanted = flag("write")?;
+    let agreed = text("preview_id")? == Some(&id[..]);
+    let written = wanted && agreed && plan.changes;
+    if written {
+        plan.write()?;
+    }
+    let message = match (plan.changes, written, wanted) {
+        (false, ..) => "The diagram is up to date.",
+        (_, true, _) => "Saved.",
+        (_, _, true) => {
+            "Nothing was written: preview_id is missing or belongs to another state of the code \
+             or the file. This is the preview of now."
+        }
+        _ => "Nothing was written. To save this, call again with write: true and this preview_id.",
+    };
+    let list = |items: &[String]| Json::Arr(items.iter().cloned().map(Json::Str).collect());
+    let report = &plan.report;
+    let mut out = vec![
+        ("message", Json::Str(message.into())),
+        ("written", Json::Bool(written)),
+        ("new_file", Json::Bool(plan.is_new)),
+        ("removed", list(&report.removed)),
+        ("added", list(&report.added)),
+        ("changed", list(&report.changed)),
+        ("hand_made_kept_in_place", list(&report.detached)),
+        ("hints", list(&report.hints)),
+        ("notes", list(&report.notes)),
+    ];
+    if let Some(why) = &plan.blocked {
+        out.push((
+            "blocked",
+            Json::Str(why.replace("--allow-loss", "allow_loss")),
+        ));
+    }
+    if plan.changes && !written {
+        out.push(("preview_id", Json::Str(id)));
+    }
+    Ok(obj(out))
 }

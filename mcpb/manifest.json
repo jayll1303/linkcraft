@@ -39,6 +39,7 @@
   },
   "tools": [
     {"name": "from_mermaid", "description": "Turn Mermaid flowchart text into a laid-out .drawio file"},
+    {"name": "diagram_repository", "description": "Draw the architecture of a repository from its package manifests and keep it up to date"},
     {"name": "validate_diagram", "description": "Report overlapping shapes, isolated nodes and empty labels"},
     {"name": "diff_diagrams", "description": "Compare two versions of a diagram: added, removed and changed shapes and connectors"},
     {"name": "auto_layout", "description": "Apply hierarchical top-down or left-right layout"},

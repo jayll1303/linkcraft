@@ -14,6 +14,7 @@ mod services;
 mod tree;
 
 pub use crate::mcp::repository::{Plan, Request};
+pub(crate) use cli::rename;
 pub use cli::run;
 pub use graph::{Detail, Graph, Key, KeyKind, View, MAX_BOXES};
 pub use merge::Report;
