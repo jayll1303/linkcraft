@@ -192,7 +192,13 @@ fn a_part_of_the_repository() {
             only: list(only),
             exclude: list(exclude),
         };
-        scan(dir.path(), &Options { part, detail: None })
+        scan(
+            dir.path(),
+            &Options {
+                part: Some(part),
+                detail: None,
+            },
+        )
     };
     assert!(part(&[], &[]).is_err());
     assert_eq!(boxes(&part(&[], &["bad", "b"]).unwrap()), ["cargo:a/x#x"]);

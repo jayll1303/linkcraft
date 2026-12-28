@@ -28,6 +28,17 @@ pub struct Part {
 }
 
 impl Part {
+    /// The part with the folders a user gave. `--only .` is everything.
+    pub(crate) fn checked(mut self) -> Result<Self, String> {
+        if self.exclude.iter().any(String::is_empty) {
+            return Err("The whole repository cannot be left out".into());
+        }
+        if self.only.iter().any(String::is_empty) {
+            self.only.clear();
+        }
+        Ok(self)
+    }
+
     pub fn is_all(&self) -> bool {
         self.only.is_empty() && self.exclude.is_empty()
     }
@@ -222,6 +233,34 @@ impl Tree {
             }
         }
         last.map_or(folder, |m| if folder { m.is_dir() } else { m.is_file() })
+    }
+
+    /// Does `folder` still have files that are not leftovers of tools? A folder that
+    /// cannot be looked at counts as one that has.
+    pub fn has_files(&self, folder: &str) -> bool {
+        let mut todo = vec![self.root.join(folder)];
+        while let Some(at) = todo.pop() {
+            let entries = match fs::read_dir(&at) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return true,
+            };
+            for entry in entries {
+                let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|k| (e, k))) else {
+                    return true;
+                };
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.') || SKIPPED.contains(&&name[..]) {
+                    continue;
+                }
+                if !kind.is_dir() {
+                    return true;
+                }
+                todo.push(entry.path());
+            }
+        }
+        false
     }
 
     /// The text of a file of the repository.

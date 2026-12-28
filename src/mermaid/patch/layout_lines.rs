@@ -31,7 +31,10 @@ fn entry(line: &str) -> Option<Entry> {
 }
 
 pub(super) fn is_layout(line: &str) -> bool {
-    entry(line).is_some() || line.contains("@type ") || line.trim() == LAYOUT_NOTE
+    entry(line).is_some()
+        || super::repo_lines::is_repo(line)
+        || line.contains("@type ")
+        || line.trim() == LAYOUT_NOTE
 }
 
 pub(super) fn has_positions(text: &str) -> bool {

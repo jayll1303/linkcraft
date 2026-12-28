@@ -15,6 +15,7 @@ mod edit;
 mod layout_lines;
 mod lines;
 mod loss;
+pub(super) mod repo_lines;
 mod sequence;
 mod want;
 
@@ -137,7 +138,8 @@ impl Source {
     /// Start from a diagram that has no Mermaid text yet.
     pub fn encode(sheet: &Sheet) -> Self {
         let flavor = flavor_of(sheet);
-        let (text, keys) = encode_keyed(sheet, flavor);
+        let (_, keys) = encode_keyed(sheet, flavor);
+        let text = write(String::new(), sheet, flavor).text;
         let steps = match flavor {
             Flavor::Sequence => sequence::ids_in(&text, sheet).unwrap_or_default(),
             _ => HashMap::new(),
@@ -171,22 +173,29 @@ impl Source {
     /// Like [`Source::patch`], but nobody chose a place for the new shapes in
     /// `unplaced`, so none is written.
     pub fn patch_unplaced(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
-        let mut new = self.patch_any(sheet, unplaced);
+        let mut new = self.patch_shapes(sheet, unplaced);
         let written = matches!(new.scope, Scope::Minimal | Scope::Rewritten);
         if written && sheet.nodes.is_empty() && !has_type(&new.text) {
             // Nothing is left to tell what the text is.
             new.text = with_header(&new.text, self.flavor(), &self.text);
         }
+        if new.scope != Scope::Kept {
+            let text = std::mem::take(&mut new.text);
+            new.text = repo_lines::sync(text, sheet, &new.ids);
+            if new.scope == Scope::Unchanged && new.text != *self.text {
+                new.scope = Scope::Minimal;
+            }
+        }
         new
     }
 
-    fn patch_any(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
+    fn patch_shapes(&self, sheet: &Sheet, unplaced: &HashSet<Id>) -> Patched {
         if let Some(text) = self.text.strip_prefix(BOM) {
             let bare = Self {
                 text: text.into(),
                 ..self.clone()
             };
-            let mut out = bare.patch_any(sheet, unplaced);
+            let mut out = bare.patch_shapes(sheet, unplaced);
             out.text.insert(0, BOM);
             return out;
         }
@@ -383,13 +392,14 @@ pub fn write_new(sheet: &Sheet) -> Patched {
     write(String::new(), sheet, flavor_of(sheet))
 }
 
-fn write(mut text: String, sheet: &Sheet, flavor: Flavor) -> Patched {
+pub(super) fn write(mut text: String, sheet: &Sheet, flavor: Flavor) -> Patched {
     let (body, keys) = encode_keyed(sheet, flavor);
     text.push_str(&body);
     let ids = match flavor {
         Flavor::Sequence => sequence::ids_in(&text, sheet).unwrap_or_default(),
         _ => View::of(&text).ids_of(sheet, &keys),
     };
+    let text = repo_lines::sync(text, sheet, &ids);
     Patched::new(text, Scope::Rewritten, ids)
 }
 

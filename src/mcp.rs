@@ -1,4 +1,6 @@
 mod document;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod repository;
 
 use crate::{cloud, diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, sequence};
 use document::{is_mermaid, Document, Saved};
@@ -1590,8 +1592,9 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                    linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n  \
                    linkcraft diff <old> <new> [--page <p>] [--svg <out.svg>] [--png <out.png>] [--json] [--markdown]\n  \
                                                                      Report added/removed/changed nodes and links\n  \
-                   linkcraft repo <folder> [--detail packages|folders] [--only <folder>]... [--exclude <folder>]...\n  \
-                                                                     Show the architecture diagram of a repository\n",
+                   linkcraft repo <folder> [--output <file.drawio|mmd>] [--write]\n  \
+                                                                     Draw the architecture of a repository, or update its\n  \
+                                                                     diagram; shows what would change without --write\n",
                 env!("CARGO_PKG_VERSION")
             );
             Some(0)

@@ -567,6 +567,7 @@ impl Editor {
                 .filter(|v| v.joins(&ids))
                 .cloned()
                 .collect(),
+            repo: None,
         };
         self.clipboard_page = Some(self.book.active);
         self.paste_offset = 0.;
@@ -751,6 +752,7 @@ impl Editor {
             name: self.sheet().name.clone(),
             nodes,
             links,
+            repo: None,
         }
     }
     fn copy_svg(&mut self, ctx: &Context) {

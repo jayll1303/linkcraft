@@ -11,6 +11,7 @@ pub mod model;
 pub mod plantuml;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod repo;
+pub mod repo_marks;
 pub mod sandbox;
 pub mod sequence;
 pub mod templates;
