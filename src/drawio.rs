@@ -7,11 +7,12 @@ use crate::{
     cloud,
     connector::{elbow_waypoints, fixed_point, orthogonal_waypoints, Joint},
     model::*,
+    xml,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use eframe::egui::{pos2, vec2, Pos2, Rect, Vec2};
 use flate2::read::DeflateDecoder;
-use roxmltree::{Document, Node as Xml};
+use roxmltree::Node as Xml;
 use std::{collections::HashMap, fmt::Write, io::Read, path::Path};
 
 const LIMIT: usize = 16 * 1024 * 1024;
@@ -1257,7 +1258,21 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
         }
         sheet.links.push(link);
     }
-    if sheet.nodes.is_empty() && sheet.links.is_empty() && !ids.is_empty() {
+    // A page of hidden shapes is an empty one; they stay in the file.
+    let hidden: std::collections::HashSet<&str> = (cells.iter())
+        .filter(|(c, _)| invisible(*c))
+        .filter_map(|(c, _)| key_of(*c))
+        .collect();
+    let has_unsupported = cells.iter().any(|(c, _)| {
+        let is_edge = c.attribute("vertex") != Some("1");
+        // draw.io hides a connector with the shape it is attached to.
+        let on_hidden = ["source", "target"]
+            .iter()
+            .any(|end| is_edge && c.attribute(*end).is_some_and(|k| hidden.contains(k)));
+        let key = key_of(*c).unwrap_or("");
+        !hidden.contains(key) && !on_hidden && !flat.contains(key)
+    });
+    if sheet.nodes.is_empty() && sheet.links.is_empty() && has_unsupported {
         return Err("No supported shapes on this page. The original file was left intact.".into());
     }
     let connected: std::collections::HashSet<Id> = sheet.links.iter().map(|l| l.id).collect();
@@ -1294,7 +1309,7 @@ pub fn decode(xml: &str) -> Result<Loaded, String> {
     if xml.len() > LIMIT {
         return Err("This file is larger than 16 MiB.".into());
     }
-    let doc = Document::parse(xml).map_err(|e| e.to_string())?;
+    let doc = xml::parse(xml)?;
     let root = doc.root_element();
     let mut out = Loaded {
         pages: vec![],
@@ -1329,7 +1344,7 @@ pub fn decode(xml: &str) -> Result<Loaded, String> {
                 let raw = percent_encoding::percent_decode(&buf)
                     .decode_utf8()
                     .map_err(|e| e.to_string())?;
-                let sub = Document::parse(&raw).map_err(|e| e.to_string())?;
+                let sub = xml::parse(&raw)?;
                 if !sub.root_element().has_tag_name("mxGraphModel") {
                     return Err("Invalid diagram page.".into());
                 }
