@@ -8,7 +8,7 @@ use crate::{
     layout::Direction,
     mermaid::class_box,
     model::{Head, Kind, Link, Sheet},
-    text_import::{color, finish, fit, shape, Import, Notes, MAX_ITEMS},
+    text_import::{color, finish, fit, shape, Import, Notes, MAX_ITEMS, MAX_TEXT},
 };
 use eframe::egui::{vec2, Rect};
 use std::collections::HashMap;
@@ -153,11 +153,22 @@ impl Attrs {
     }
 }
 
+impl Attrs {
+    /// Bytes of the labels.
+    fn text(&self) -> usize {
+        let labels = self.arrows.iter().map(|a| &a.label).chain([&self.label]);
+        labels.flatten().map(String::len).sum()
+    }
+}
+
 #[derive(Default)]
 struct Shape {
     name: String,
+    line: usize,
     parent: usize,
     depth: usize,
+    /// Length of the names from the outermost container on.
+    path: usize,
     /// By name in lower case.
     inside: HashMap<String, usize>,
     /// In the order of the text.
@@ -182,8 +193,17 @@ struct Doc {
     classes: HashMap<String, Attrs>,
     dir: Option<Direction>,
     notes: Notes,
+    /// Bytes of names and labels so far.
+    text: usize,
 }
 
+/// A class can repeat a label, and a path the names of the containers.
+fn fits(line: usize, text: usize) -> Res<()> {
+    match text > MAX_TEXT {
+        true => Err(at(line, "the names and labels are too long")),
+        false => Ok(()),
+    }
+}
 fn number(line: usize, what: &str, text: &str) -> Res<f32> {
     match text.trim().parse::<f32>() {
         Ok(n) if n.is_finite() && n >= 0. => Ok(n),
@@ -287,11 +307,15 @@ impl Doc {
             return Err(at(line, what));
         }
         self.room(line)?;
+        let path = self.shapes[parent].path + name.len() + 1;
+        self.count_text(line, path)?;
         let id = self.shapes.len();
         self.shapes.push(Shape {
             name: name.to_string(),
+            line,
             parent,
             depth,
+            path,
             ..Default::default()
         });
         self.shapes[parent].inside.insert(key, id);
@@ -304,6 +328,11 @@ impl Doc {
             return Err(at(line, what));
         }
         Ok(())
+    }
+
+    fn count_text(&mut self, line: usize, bytes: usize) -> Res<()> {
+        self.text += bytes;
+        fits(line, self.text)
     }
 
     /// Follow `path` from `scope`, adding shapes on the way. What comes back with
@@ -631,6 +660,10 @@ impl Doc {
             let s = &self.shapes[id];
             let parent = s.parent;
             if is_table[parent] {
+                if is_table[self.shapes[parent].parent] {
+                    let what = "what is inside of a column or field is left out";
+                    self.notes.add(s.line, what);
+                }
                 nodes[id] = nodes[parent];
                 is_table[id] = true;
                 continue;
@@ -640,6 +673,8 @@ impl Doc {
                 _ => format!("{}.{}", keys[parent], s.name),
             };
             let attrs = self.resolved(&s.attrs);
+            self.text += attrs.text();
+            fits(s.line, self.text)?;
             let said = attrs.shape.as_deref();
             let mut kind = match said {
                 Some(shape) => kind_of(shape).unwrap_or(Kind::Process),
@@ -701,6 +736,8 @@ impl Doc {
                 continue;
             }
             let attrs = self.resolved(&w.attrs);
+            self.text += attrs.text();
+            fits(w.line, self.text)?;
             let mut l = Link::new((self.shapes.len() + 1 + i) as u64, from, to);
             l.text = attrs.label.unwrap_or_default();
             l.color = attrs.stroke.unwrap_or(l.color);

@@ -66,6 +66,7 @@ that has an arrow; a label always shows.
 - Gradients and colour names that are not known
 - `circle` and `box` arrowheads (drawn as a plain arrow)
 - `vars.d2-config`
+- What is inside of a column of a `sql_table` or a field of a `class`
 - A connection from a shape to itself
 
 ## Refused
@@ -78,4 +79,5 @@ that has an arrow; a label always shows.
 - `shape: sequence_diagram`, `shape: hierarchy` and any shape not listed above
 - Lists of names: `[a; b]: ...`, `[a; b] -> c`
 - A property this page does not name
-- More than 3,000 shapes and connections, or containers nested more than 64 deep
+- More than 3,000 shapes and connections, or containers nested more than 64 deep,
+  or names and labels that add up to more than 4 MB

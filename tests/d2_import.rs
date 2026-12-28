@@ -203,6 +203,10 @@ fn what_is_left_out_is_told() {
             "a: {\n grid-rows: 2\n b\n}",
             "Line 2: `grid-rows` is left out.",
         ),
+        (
+            "t: {\n shape: sql_table\n addr: json {\n  street: string\n }\n}",
+            "Line 4: what is inside of a column or field is left out.",
+        ),
         ("grid-columns: 2\na", "`grid-columns` is left out."),
         (
             "a: {direction: up; b}",
@@ -322,6 +326,17 @@ fn large_and_deep_files_are_refused_quickly() {
         let _ = d2::decode(&flood.repeat(200_000));
         let _ = d2::decode(&format!("a: {}", flood.repeat(200_000)));
         let _ = d2::decode(&format!("(a -> {}", flood.repeat(200_000)));
+    }
+    // A name that every shape inside of it repeats, and a label that a class repeats.
+    let long = "x".repeat(100_000);
+    let inside: String = (0..1_000).map(|i| format!("n{i}\n")).collect();
+    let shared: String = (0..1_000).map(|i| format!("n{i}.class: c\n")).collect();
+    for text in [
+        format!("{long}: {{\n{inside}}}"),
+        format!("classes: {{ c: {{ label: {long} }} }}\n{shared}"),
+    ] {
+        let e = d2::decode(&text).err().unwrap();
+        assert!(e.contains("names and labels are too long"), "{e}");
     }
     let label = format!("a: {}", "word ".repeat(200_000));
     assert!(d2::decode(&label).is_ok());

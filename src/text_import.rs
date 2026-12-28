@@ -17,6 +17,9 @@ use std::collections::BTreeMap;
 pub const EXTENSIONS: [&str; 6] = ["d2", "puml", "plantuml", "pu", "iuml", "wsd"];
 /// Shapes and connections one file can have.
 pub(crate) const MAX_ITEMS: usize = 3000;
+/// Bytes of names and labels one file can turn into. The path to a shape repeats the
+/// names of its containers, so a short file could ask for a lot of memory.
+pub(crate) const MAX_TEXT: usize = 4 << 20;
 
 pub struct Import {
     pub sheet: Sheet,
