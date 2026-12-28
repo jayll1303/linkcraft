@@ -88,6 +88,12 @@ impl Document {
         self.source.as_ref().is_none_or(Source::has_positions)
     }
 
+    /// Is something that page `page` does not show inside or attached to `id`?
+    pub fn hides_at(&self, page: usize, id: Id) -> bool {
+        let unread = self.unread.get(page);
+        unread.is_some_and(|all| all.iter().any(|u| u.is_at(id)))
+    }
+
     /// Diagram type of the Mermaid text it was read from.
     pub fn flavor(&self) -> Option<mermaid::Flavor> {
         self.source.as_ref().map(Source::flavor)

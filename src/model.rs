@@ -424,6 +424,9 @@ pub struct Node {
     /// Stable textual identifier (e.g. the Mermaid node key) used to match nodes
     /// across text round-trips. Empty when the node has no external name.
     pub key: String,
+    /// What of a repository this shape stands for, when it was drawn from one; see
+    /// [`crate::repo_marks`]. Empty for everything drawn by hand.
+    pub mark: String,
 }
 impl Node {
     pub fn new(id: Id, kind: Kind, pos: Pos2, color: usize) -> Self {
@@ -444,6 +447,7 @@ impl Node {
             look: Look::default(),
             icon: String::new(),
             key: String::new(),
+            mark: String::new(),
         }
     }
     /// Whether the label is written under the shape.
@@ -1001,6 +1005,8 @@ pub struct Link {
     pub ends: [End; 2],
     pub font: LinkFont,
     pub label_at: LabelAt,
+    /// Drawn from a repository, not by hand; see [`crate::repo_marks`].
+    pub mark: bool,
 }
 impl Link {
     pub fn new(id: Id, from: Id, to: Id) -> Self {
@@ -1021,6 +1027,7 @@ impl Link {
             ends: [End::Auto; 2],
             font: LinkFont::default(),
             label_at: LabelAt::default(),
+            mark: false,
         }
     }
     /// Centre of the label on this link's path.
@@ -1423,6 +1430,8 @@ pub struct Sheet {
     pub name: String,
     pub nodes: Vec<Node>,
     pub links: Vec<Link>,
+    /// What was drawn from a repository, if anything was.
+    pub repo: Option<Box<crate::repo_marks::Record>>,
 }
 impl Sheet {
     pub fn blank(name: &str) -> Self {
@@ -1430,6 +1439,7 @@ impl Sheet {
             name: name.into(),
             nodes: vec![],
             links: vec![],
+            repo: None,
         }
     }
     pub fn next(&self) -> Id {

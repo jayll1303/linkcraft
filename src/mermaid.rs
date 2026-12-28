@@ -129,6 +129,7 @@ fn scan(source: &str) -> Parsed {
         }
     }
     style::apply(source, &map, &mut sheet);
+    patch::repo_lines::read(source, &mut sheet);
     Parsed {
         flavor,
         sheet,
@@ -691,7 +692,7 @@ pub fn flavor_of(sheet: &Sheet) -> Flavor {
 
 /// [`encode`] with a chosen diagram type.
 pub fn encode_as(sheet: &Sheet, flavor: Flavor) -> String {
-    encode_keyed(sheet, flavor).0
+    patch::write(String::new(), sheet, flavor).text
 }
 
 /// [`encode_as`], plus the key each node got.

@@ -7,6 +7,7 @@ use crate::{
     cloud,
     connector::{elbow_waypoints, fixed_point, orthogonal_waypoints, Joint},
     model::*,
+    repo_marks::{self, Record},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use eframe::egui::{pos2, vec2, Pos2, Rect, Vec2};
@@ -238,6 +239,9 @@ fn shape_style(n: &Node) -> String {
 /// Style keys for the pinned ends and the label font of a connector.
 fn link_style(e: &Link) -> String {
     let mut s = String::new();
+    if e.mark {
+        s.push_str("lcRepo=1;");
+    }
     for (end, name) in e.ends.iter().zip(["exit", "entry"]) {
         if let End::Port { at, offset, snap } = end {
             write!(
@@ -259,6 +263,14 @@ fn link_style(e: &Link) -> String {
     }
     s
 }
+/// What a page remembers about its repository, as the style of its first layer.
+/// draw.io keeps styles of layers and the names in them that it does not know.
+fn repo_record(page: &Sheet) -> String {
+    let record = page.repo.as_ref();
+    record.map_or(String::new(), |r| {
+        format!(r#" style="lcRepoSeen={};""#, escape(&r.to_line()))
+    })
+}
 pub fn encode(pages: &[Sheet]) -> String {
     encode_with(pages, &[])
 }
@@ -266,7 +278,7 @@ pub fn encode(pages: &[Sheet]) -> String {
 pub fn encode_with(pages: &[Sheet], unread: &[Vec<Unread>]) -> String {
     let mut s = String::from("<mxfile host=\"LinkCraft\" compressed=\"false\">\n");
     for (ix, page) in pages.iter().enumerate() {
-        writeln!(s,r#"<diagram name="{}" id="page{}"><mxGraphModel grid="1" gridSize="10"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,escape(&page.name),ix+1).unwrap();
+        writeln!(s,r#"<diagram name="{}" id="page{}"><mxGraphModel grid="1" gridSize="10"><root><mxCell id="0"/><mxCell id="1" parent="0"{}/>"#,escape(&page.name),ix+1,repo_record(page)).unwrap();
         let rest = unread::still_attached(unread.get(ix).map_or(&[], Vec::as_slice), page);
         for u in rest.iter().filter(|u| u.layer) {
             writeln!(s, "{}", u.xml).unwrap();
@@ -323,6 +335,11 @@ pub fn encode_with(pages: &[Sheet], unread: &[Vec<Unread>]) -> String {
                 String::new()
             } else {
                 format!("lcKey={};", encode_key(&n.key))
+            };
+            let key = if n.mark.is_empty() {
+                key
+            } else {
+                format!("{key}lcRepo={};", repo_marks::escape(&n.mark))
             };
             writeln!(s,r##"<mxCell id="{}" parent="{}" vertex="1" value="{}" style="{};{}{}{tab}{}whiteSpace={};html=0;{};strokeWidth={};fontFamily=Segoe UI;fontColor=#{:06x};fontSize={};fontStyle={};"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,n.id,parent_id,escape(&n.text),shape_style(n),key,below,look_style(n),if n.look.nowrap{"nowrap"}else{"wrap"},paint,n.width,n.ink,n.size,n.bold as u8+2*n.look.italic as u8,gx,gy,r.width(),r.height()).unwrap();
         }
@@ -986,6 +1003,9 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
             look: val(s, "lcLook").and_then(look_from).unwrap_or_default(),
             icon,
             key: val(s, "lcKey").map(decode_key).unwrap_or_default(),
+            mark: val(s, "lcRepo")
+                .map(repo_marks::unescape)
+                .unwrap_or_default(),
             text: String::new(),
         };
         if !own {
@@ -1248,6 +1268,7 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
             ends: [start, end],
             font,
             label_at,
+            mark: val(s, "lcRepo") == Some("1"),
         };
         if !own && val(s, "strokeColor") == Some("none") {
             // An invisible connector still carries its label.
@@ -1260,6 +1281,11 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
     if sheet.nodes.is_empty() && sheet.links.is_empty() && !ids.is_empty() {
         return Err("No supported shapes on this page. The original file was left intact.".into());
     }
+    sheet.repo = (model.descendants())
+        .filter(|c| c.has_tag_name("mxCell"))
+        .filter(|c| c.attribute("vertex") != Some("1") && c.attribute("edge") != Some("1"))
+        .find_map(|c| val(c.attribute("style")?, "lcRepoSeen"))
+        .map(|line| Box::new(Record::from_line(line)));
     let connected: std::collections::HashSet<Id> = sheet.links.iter().map(|l| l.id).collect();
     let drawn = |key: &str| -> Option<Id> {
         let id = *ids.get(key)?;
@@ -1289,6 +1315,11 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
     doc.unread.push(unread);
     doc.pages.push(sheet);
     Ok(())
+}
+/// Was this file last saved by draw.io or another program?
+pub fn saved_elsewhere(xml: &str) -> bool {
+    let doc = Document::parse(xml);
+    doc.is_ok_and(|d| d.root_element().attribute("host") != Some("LinkCraft"))
 }
 pub fn decode(xml: &str) -> Result<Loaded, String> {
     if xml.len() > LIMIT {

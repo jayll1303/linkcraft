@@ -291,6 +291,7 @@ fn parse_page_element(root: Xml<'_, '_>, name: &str, doc: &mut Loaded) -> Result
                 look: Look::default(),
                 icon: String::new(),
                 key: String::new(),
+                mark: String::new(),
             });
         }
     }

@@ -50,6 +50,17 @@ impl KeyKind {
     fn as_str(self) -> &'static str {
         KINDS.iter().find(|(k, _)| *k == self).map_or("", |k| k.1)
     }
+    /// Something the code of the repository has, not a way to show it.
+    pub fn is_code(self) -> bool {
+        matches!(self, Self::Cargo | Self::Area)
+    }
+    pub fn what(self) -> &'static str {
+        if self.is_group() {
+            "group"
+        } else {
+            "box"
+        }
+    }
     pub fn is_group(self) -> bool {
         self == Self::Folder
     }
@@ -77,6 +88,41 @@ impl Key {
             kind,
             place: clean(place),
             name: clean(name),
+        }
+    }
+
+    /// The opposite of `to_string`.
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let read = || {
+            let (kind, rest) = s.split_once(':')?;
+            let (place, name) = rest.rsplit_once('#')?;
+            let kind = KINDS.iter().find(|(_, k)| *k == kind)?.0;
+            let place = if place == "." { "" } else { place };
+            Some(Self::new(kind, place, name))
+        };
+        read().ok_or_else(|| format!("'{s}' is not the name of a box"))
+    }
+
+    /// The name with the folder it is in, for people.
+    pub fn full(&self) -> String {
+        if self.kind.is_external() || self.place.is_empty() || self.place == self.name {
+            self.label()
+        } else {
+            format!("{} ({})", self.name, self.place)
+        }
+    }
+
+    /// What `--rename` takes for it.
+    pub fn handle(&self) -> String {
+        let s = if self.place.is_empty() {
+            &self.name
+        } else {
+            &self.place
+        };
+        if s.contains(' ') {
+            format!("\"{s}\"")
+        } else {
+            s.clone()
         }
     }
 
@@ -114,6 +160,12 @@ pub enum Detail {
 }
 
 impl Detail {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Packages => "packages",
+            Self::Folders => "folders",
+        }
+    }
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
             "packages" => Ok(Self::Packages),
@@ -123,7 +175,25 @@ impl Detail {
     }
 }
 
+impl fmt::Display for View {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Packages => write!(f, "packages"),
+            Self::Folders(base) => write!(f, "folders:{base}"),
+        }
+    }
+}
+
 impl View {
+    /// The opposite of `to_string`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.split_once(':') {
+            None if s == "packages" => Some(Self::Packages),
+            Some(("folders", base)) => Some(Self::Folders(base.into())),
+            _ => None,
+        }
+    }
+
     pub fn detail(&self) -> Detail {
         match self {
             Self::Packages => Detail::Packages,
