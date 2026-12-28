@@ -1496,7 +1496,9 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                    linkcraft export <in> <out> [--page <p>]          Export to .svg, .png, .pdf, .mmd, or .drawio\n  \
                    linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n  \
                    linkcraft diff <old> <new> [--page <p>] [--svg <out.svg>] [--png <out.png>] [--json] [--markdown]\n  \
-                                                                     Report added/removed/changed nodes and links\n",
+                                                                     Report added/removed/changed nodes and links\n  \
+                   linkcraft repo <folder> [--detail packages|folders] [--only <folder>]... [--exclude <folder>]...\n  \
+                                                                     Show the architecture diagram of a repository\n",
                 env!("CARGO_PKG_VERSION")
             );
             Some(0)
@@ -1587,6 +1589,8 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             }
         }
         "diff" => Some(run_diff(&args[1..])),
+        #[cfg(not(target_arch = "wasm32"))]
+        "repo" => Some(crate::repo::run(&args[1..])),
         _ => None,
     }
 }
