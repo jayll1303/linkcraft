@@ -177,14 +177,8 @@ impl Editor {
     }
     /// Ask for the version to compare with, or stop comparing.
     pub(super) fn toggle_compare(&mut self, ctx: &Context) {
-        if self.compare.take().is_some() {
-            return;
+        if self.compare.take().is_none() {
+            self.pick_file(ctx, true)
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = Self::pick_diagram() {
-            self.compare_file(ctx, &path)
-        }
-        #[cfg(target_arch = "wasm32")]
-        platform::trigger_web_file_open(self.compare_inbox.clone(), ctx.clone());
     }
 }

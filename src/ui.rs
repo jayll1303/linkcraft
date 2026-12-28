@@ -827,26 +827,35 @@ impl Editor {
             },
         );
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn pick_diagram() -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .add_filter(
-                "Diagrams (draw.io, Visio, Mermaid)",
-                &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid"],
-            )
-            .pick_file()
-    }
     fn browse(&mut self, ctx: &Context) {
+        self.pick_file(ctx, false)
+    }
+    /// Ask for a file, to open it or to compare the diagram with it.
+    fn pick_file(&mut self, ctx: &Context, compare: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = ctx;
-            if let Some(p) = Self::pick_diagram() {
-                self.open(p);
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter(
+                    "Diagrams (draw.io, Visio, Mermaid)",
+                    &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid"],
+                )
+                .pick_file()
+            {
+                if compare {
+                    self.compare_file(ctx, &p)
+                } else {
+                    self.open(p);
+                }
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            platform::trigger_web_file_open(self.web_inbox.clone(), ctx.clone());
+            let inbox = if compare {
+                &self.compare_inbox
+            } else {
+                &self.web_inbox
+            };
+            platform::trigger_web_file_open(inbox.clone(), ctx.clone());
         }
     }
     /// `text` is the Mermaid text `doc` was read from, if it was.
