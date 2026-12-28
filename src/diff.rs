@@ -1,10 +1,11 @@
 //! Structural diff between two versions of a diagram page, for reviewing
 //! diagram changes in pull requests (`linkcraft diff`, `diff_diagrams`).
 //!
-//! Nodes are matched by `Node.key` first, then by `.drawio` cell id (only for
-//! nodes without a key, since Mermaid ids are not stable), then by identical
-//! label when that label is unique on both sides. Label matches are flagged as
-//! low confidence. Links are matched by their matched endpoints plus their
+//! Nodes drawn from a repository are matched by their mark, which says what they
+//! stand for. The others are matched by `Node.key` first, then by `.drawio` cell id
+//! (only for nodes without a key, since Mermaid ids are not stable, or for shapes
+//! of a repository diagram that share a key), then by identical label when that
+//! label is unique on both sides. Label matches are flagged as low confidence. Links are matched by their matched endpoints plus their
 //! position among the links joining the same pair.
 
 use crate::{
@@ -23,6 +24,8 @@ const MOVE_EPS: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchedBy {
+    /// What a box stands for in a repository.
+    Mark,
     Key,
     Id,
     Label,
@@ -31,6 +34,7 @@ pub enum MatchedBy {
 impl MatchedBy {
     pub fn as_str(self) -> &'static str {
         match self {
+            MatchedBy::Mark => "mark",
             MatchedBy::Key => "key",
             MatchedBy::Id => "id",
             MatchedBy::Label => "label",
@@ -182,10 +186,30 @@ fn match_nodes(old: &Sheet, new: &Sheet) -> Vec<(Id, Id, MatchedBy)> {
     let mut used_old: HashSet<Id> = HashSet::new();
     let mut used_new: HashSet<Id> = HashSet::new();
 
+    // 0. What boxes of a repository stand for. Copies of a box have its mark too; the
+    // first one is meant.
+    let old_marks = first_by_mark(&old.nodes);
+    let new_marks = first_by_mark(&new.nodes);
+    for n in &old.nodes {
+        if old_marks.get(&n.mark[..]) != Some(&n.id) {
+            continue;
+        }
+        if let Some(&m) = new_marks.get(&n.mark[..]) {
+            pairs.push((n.id, m, MatchedBy::Mark));
+            used_old.insert(n.id);
+            used_new.insert(m);
+        }
+    }
     // 1. Stable keys, when unique on both sides.
     let keyed = |n: &Node| (!n.key.is_empty()).then(|| n.key.clone());
-    let old_keys = unique_by(&old.nodes, keyed);
-    let new_keys = unique_by(&new.nodes, keyed);
+    let old_keys = unique_by(
+        old.nodes.iter().filter(|n| !used_old.contains(&n.id)),
+        keyed,
+    );
+    let new_keys = unique_by(
+        new.nodes.iter().filter(|n| !used_new.contains(&n.id)),
+        keyed,
+    );
     for n in &old.nodes {
         if old_keys.get(&n.key) != Some(&n.id) {
             continue;
@@ -206,6 +230,19 @@ fn match_nodes(old: &Sheet, new: &Sheet) -> Vec<(Id, Id, MatchedBy)> {
                 pairs.push((n.id, m.id, MatchedBy::Id));
                 used_old.insert(n.id);
                 used_new.insert(m.id);
+            }
+        }
+    }
+    // Shapes of a repository diagram can share their key, such as a copy of a box. The
+    // cell tells them apart.
+    if !old_marks.is_empty() && !new_marks.is_empty() {
+        for n in old.nodes.iter().filter(|n| !n.key.is_empty()) {
+            let same = new.node(n.id).filter(|m| m.key == n.key);
+            if let Some(m) = same.filter(|m| !used_new.contains(&m.id)) {
+                if used_old.insert(n.id) {
+                    pairs.push((n.id, m.id, MatchedBy::Id));
+                    used_new.insert(m.id);
+                }
             }
         }
     }
@@ -234,6 +271,16 @@ fn match_nodes(old: &Sheet, new: &Sheet) -> Vec<(Id, Id, MatchedBy)> {
         }
     }
     pairs
+}
+
+/// The first node with each repository mark.
+fn first_by_mark(nodes: &[Node]) -> HashMap<&str, Id> {
+    let mut out: HashMap<&str, Id> = HashMap::new();
+    for n in nodes.iter().filter(|n| !n.mark.is_empty()) {
+        let id = out.entry(&n.mark).or_insert(n.id);
+        *id = (*id).min(n.id);
+    }
+    out
 }
 
 /// Map each value that occurs exactly once to its node id.

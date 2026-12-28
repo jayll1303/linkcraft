@@ -43,8 +43,9 @@ pub(crate) struct Context<'a> {
     pub renames: &'a [(String, String)],
     /// Are cells attached to this shape that the page does not show?
     pub holds_hidden: &'a dyn Fn(Id) -> bool,
-    /// Does the folder of a package still have files in it?
-    pub has_files: &'a dyn Fn(&Key) -> bool,
+    /// Does the folder of a package still have files in it? An error if that must not
+    /// be looked up.
+    pub has_files: &'a dyn Fn(&Key) -> Result<bool, String>,
     /// Can a connector end at nothing? Mermaid needs a node there.
     pub loose_ends: bool,
 }
@@ -312,7 +313,7 @@ impl<'a> Merge<'a> {
                 self.gone.insert(key);
                 continue;
             };
-            if key.kind.is_code() && (self.ctx.has_files)(&key) {
+            if key.kind.is_code() && (self.ctx.has_files)(&key)? {
                 return Err(format!(
                     "{} is in the diagram, but it cannot be read from the repository although \
                      '{}' still has files in it. Restore what is missing; if it is meant to be \
@@ -570,6 +571,7 @@ impl<'a> Merge<'a> {
     fn add(&mut self) {
         let mut todo: Vec<Id> = vec![];
         let mut regrouped: Vec<(Id, Option<Key>)> = vec![];
+        let mut names: HashSet<String> = self.sheet.nodes.iter().map(|n| n.key.clone()).collect();
         let mut keys: Vec<&Key> = self.graph.items.keys().collect();
         // Outer groups first, then inner ones, then boxes.
         keys.sort_by_key(|k| (!k.kind.is_group(), k.place.matches('/').count(), *k));
@@ -598,6 +600,7 @@ impl<'a> Merge<'a> {
             }
             let id = self.next_id();
             let mut n = new_node(id, key);
+            n.key = free_name(&n.key, &mut names);
             n.parent = group.as_ref().and_then(|g| self.nodes.get(g).copied());
             self.sheet.nodes.push(n);
             self.nodes.insert(key.clone(), id);
@@ -631,6 +634,35 @@ impl<'a> Merge<'a> {
         }
         self.regroup(regrouped, &mut todo);
         place::all(&mut self.sheet, &todo, &self.added);
+        self.name_kept_bends(&todo);
+    }
+
+    /// The bends of an arrow may no longer fit when a box it joins has moved. They
+    /// were made by hand, so they stay, and a person has to look at them.
+    fn name_kept_bends(&mut self, placed: &[Id]) {
+        let is_moved = |id: &Id| {
+            let was = self.old.node(*id).map(|n| n.rect.min);
+            was.is_some() && was != self.sheet.node(*id).map(|n| n.rect.min)
+        };
+        let moved: HashSet<Id> = (self.sheet.descendants(placed).into_iter())
+            .filter(is_moved)
+            .collect();
+        let keys: HashMap<Id, &Key> = self.nodes.iter().map(|(k, id)| (*id, k)).collect();
+        let name = |id: Id| match (keys.get(&id), self.sheet.node(id)) {
+            (Some(k), _) => k.full(),
+            (None, Some(n)) => format!("\"{}\"", n.text.replace('\n', " ")),
+            (None, None) => "nothing".into(),
+        };
+        for l in self.sheet.links.iter().filter(|l| !l.waypoints.is_empty()) {
+            if moved.contains(&l.from) || moved.contains(&l.to) {
+                self.report.notes.push(format!(
+                    "The bends of the arrow {} -> {} were kept although a box it joins has moved. \
+                     Check how it runs.",
+                    name(l.from),
+                    name(l.to)
+                ));
+            }
+        }
     }
 
     fn regroup(&mut self, moved: Vec<(Id, Option<Key>)>, todo: &mut Vec<Id>) {
@@ -764,6 +796,16 @@ fn slug(text: &str) -> String {
     let words = text.split(|c: char| !c.is_ascii_alphanumeric());
     let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
     words.join("_")
+}
+
+/// `wanted`, or the first of `wanted_2`, `wanted_3`, ... that is not in `taken`.
+fn free_name(wanted: &str, taken: &mut HashSet<String>) -> String {
+    let base = if wanted.is_empty() { "box" } else { wanted };
+    let more = (2..).map(|i| format!("{base}_{i}"));
+    let mut all = std::iter::once(base.to_string()).chain(more);
+    let name = all.find(|n| !taken.contains(n)).unwrap_or_default();
+    taken.insert(name.clone());
+    name
 }
 
 /// The view a record names.

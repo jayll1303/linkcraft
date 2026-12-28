@@ -110,6 +110,7 @@ impl Plan {
                         output.display()
                     ));
                 };
+                repo::check_folders(&record)?;
                 old = again;
                 adopted = true;
                 record

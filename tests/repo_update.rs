@@ -1083,3 +1083,214 @@ fn the_preview_names_what_the_update_does_and_hand_written_text_stays() {
 fn who_saved_a_file_is_not_asked_of_endless_xml() {
     assert!(!drawio::saved_elsewhere(&"<a>".repeat(200_000)));
 }
+
+const KEPT: &str = "The bends of the arrow";
+
+#[test]
+fn bends_stay_when_a_box_moves_to_another_group() {
+    for format in FORMATS {
+        let case = Case::drawn(
+            format,
+            &[
+                ("app", "app", &["crates/core", "tool"]),
+                ("crates/core", "core", &[]),
+                ("tool", "tool", &[]),
+            ],
+        );
+        let bends = vec![pos2(500., 100.), pos2(500., 300.)];
+        case.edit(|s| {
+            let [app, core, tool] = ["app", "core", "tool"].map(|t| find(s, t).id);
+            for l in &mut s.links {
+                l.waypoints = bends.clone();
+            }
+            // In the way of a new group around the box.
+            let near = find(s, "core").rect.right_top() + vec2(10., 10.);
+            let note = draw(s, "note", Rect::from_min_size(near, vec2(80., 40.)), None);
+            let by_hand = join(s, note, core, "by hand");
+            let link = s.links.iter_mut().find(|l| l.id == by_hand).unwrap();
+            link.waypoints = bends.clone();
+            assert!(app != core && core != tool);
+        });
+        let before = case.sheet();
+        case.package("crates/extra", "extra", &[]);
+        let plan = case.plan();
+        let kept: Vec<&String> = (plan.report.notes.iter())
+            .filter(|n| n.starts_with(KEPT))
+            .collect();
+        // Not the arrow to the tool: neither of its boxes moves.
+        assert_eq!(kept.len(), 2, "{format} {:?}", plan.report);
+        assert!(kept[0].contains("app -> core (crates/core) were kept"));
+        assert!(kept[1].contains("\"note\" -> core (crates/core) were kept"));
+        assert!(plan.describe(false).contains(kept[0]));
+        plan.write().unwrap();
+
+        let after = case.sheet();
+        assert_ne!(find(&before, "core").rect, find(&after, "core").rect);
+        assert!(find(&after, "core").parent.is_some());
+        let same = |s: &Sheet| {
+            let bent = s.links.iter().filter(|l| l.waypoints == bends);
+            assert_eq!(bent.count(), 3, "{format}");
+        };
+        same(&after);
+        // Saved again by the editor, and brought up to date again.
+        case.edit(|s| find_mut(s, "note").text = "a note".into());
+        same(&case.sheet());
+        assert!(!case.update().changes);
+        case.package("crates/more", "more", &["crates/core"]);
+        let plan = case.update();
+        assert!(!plan.report.notes.iter().any(|n| n.starts_with(KEPT)));
+        same(&case.sheet());
+    }
+}
+
+#[test]
+fn a_loose_arrow_keeps_its_bends_when_every_box_is_new() {
+    let case = Case::drawn("drawio", &[("a", "a", &[])]);
+    let bends = vec![pos2(700., 40.), pos2(700., 90.)];
+    case.edit(|s| {
+        let id = s.next();
+        let mut l = Link::new(id, 0, 0);
+        l.ends = [pos2(600., 40.), pos2(800., 90.)].map(End::Free);
+        l.waypoints = bends.clone();
+        s.links.push(l);
+    });
+    case.delete("a");
+    case.package("b/c", "c", &[]);
+    case.package("b/d", "d", &["b/c"]);
+    // Not the same package under another name.
+    case.package("b/e", "e", &[]);
+    case.update();
+    let s = case.sheet();
+    assert_eq!(texts(&s), ["b", "c", "d", "e"]);
+    let loose = s.links.iter().find(|l| !l.mark).unwrap();
+    assert_eq!(loose.waypoints, bends);
+}
+
+#[test]
+fn everything_a_person_did_stays() {
+    // Always the same numbers, so that a failure can be looked at again.
+    let mut seed = 4242u32;
+    let mut r = move |n: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as usize % n
+    };
+    let mut kept = 0;
+    for step in 0..80 {
+        let format = FORMATS[step % 2];
+        let case = Case::new(format, &[]);
+        let n = 4 + r(5);
+        let folder = |i: usize| format!("{}p{i}", ["libs/", "apps/", "", "libs/deep/"][i % 4]);
+        let lay = |count: usize| {
+            for i in 0..count {
+                let on: Vec<String> = (0..i)
+                    .filter(|j| (i * 3 + j) % 2 == 0)
+                    .map(folder)
+                    .collect();
+                let on: Vec<&str> = on.iter().map(|s| &s[..]).collect();
+                case.package(&folder(i), &format!("p{i}"), &on);
+            }
+        };
+        lay(n - 1);
+        case.update();
+        let other = Sheet::demo();
+        case.edit(|s| {
+            for _ in 0..6 {
+                change_something(s, step, &mut r);
+            }
+        });
+        if format == "drawio" {
+            let mut doc = drawio::load(&case.file).unwrap();
+            doc.pages.push(other);
+            fs::write(&case.file, drawio::encode_with(&doc.pages, &doc.unread)).unwrap();
+        }
+        let pages = || match format {
+            "drawio" => drawio::load(&case.file).unwrap().pages,
+            _ => vec![case.sheet()],
+        };
+        let (bytes, before) = (case.bytes(), pages());
+        assert!(!case.update().changes, "{step}: the code is the same");
+        assert_eq!(case.bytes(), bytes);
+
+        lay(n);
+        let plan = case.update();
+        let after = pages();
+        assert_eq!(before[1..], after[1..], "{step}: another page");
+        let (b, a) = (&before[0], &after[0]);
+        let is_same = |x: &Node, y: &Node| match x.mark.is_empty() {
+            true => y.mark.is_empty() && x.text == y.text && x.key == y.key,
+            false => x.mark == y.mark,
+        };
+        let regrouped = plan.report.changed.iter().any(|c| c.contains("moves"));
+        let mut moved: Vec<Id> = vec![];
+        for x in &b.nodes {
+            let y = a.nodes.iter().find(|y| is_same(x, y));
+            let y = y.unwrap_or_else(|| panic!("{step}: {x:?} is gone"));
+            let mut now = y.clone();
+            (now.id, now.parent) = (x.id, x.parent);
+            if x.kind == Kind::Container || regrouped {
+                now.rect = x.rect;
+            }
+            assert_eq!(&now, x, "{step}");
+            if x.kind != Kind::Container && x.rect != y.rect {
+                moved.push(x.id);
+            }
+        }
+        let name = |s: &Sheet, id: Id| s.node(id).map(|n| (n.mark.clone(), n.text.clone()));
+        for x in &b.links {
+            let is_there = a.links.iter().any(|y| {
+                let mut now = y.clone();
+                (now.id, now.from, now.to) = (x.id, x.from, x.to);
+                now == *x && name(b, x.from) == name(a, y.from) && name(b, x.to) == name(a, y.to)
+            });
+            assert!(is_there, "{step} {format}: {x:?} is not the same");
+        }
+        let bent = b.links.iter().filter(|l| !l.waypoints.is_empty());
+        let to_check = bent.filter(|l| moved.contains(&l.from) || moved.contains(&l.to));
+        let named = plan.report.notes.iter().filter(|n| n.starts_with(KEPT));
+        let (to_check, named) = (to_check.count(), named.count());
+        assert!(named >= to_check, "{step}: {:?}", plan.report);
+        kept += to_check;
+        assert!(!case.plan().changes, "{step}: a second update");
+    }
+    assert!(kept > 0, "no bent arrow had a box that moved");
+}
+
+/// One thing a person can do to a diagram.
+fn change_something(s: &mut Sheet, step: usize, r: &mut impl FnMut(usize) -> usize) {
+    let k = r(s.nodes.len());
+    let l = r(s.links.len().max(1));
+    let node = &mut s.nodes[k];
+    match r(12) {
+        0 => node.text = format!("renamed {step} & <x>"),
+        1 => node.fill = 0x123456,
+        2 => node.rect = node.rect.translate(vec2(r(300) as f32, r(300) as f32)),
+        3 => node.rect.max += vec2(30., 20.),
+        4 => node.size = 20.,
+        5 if node.kind != Kind::Container => node.kind = Kind::Cloud,
+        6 => {
+            let parent = (node.kind == Kind::Container).then_some(node.id);
+            let text = format!("hand {}", s.next());
+            let at = rect(r(900) as f32, r(900) as f32, 90., 50.);
+            draw(s, &text, at, parent);
+        }
+        11 => {
+            let (a, b) = (s.nodes[k].id, s.nodes[r(s.nodes.len())].id);
+            if a != b && !s.is_ancestor(a, b) && !s.is_ancestor(b, a) {
+                let text = format!("by hand {}", s.next());
+                join(s, a, b, &text);
+            }
+        }
+        what => {
+            let Some(link) = s.links.get_mut(l) else {
+                return;
+            };
+            match what {
+                7 => link.waypoints = vec![pos2(700., 40.), pos2(700., 90.)],
+                8 => link.text = format!("label {step}"),
+                9 => (link.color, link.width) = (0xff0000, 4.),
+                10 => link.dashed = true,
+                _ => {}
+            }
+        }
+    }
+}

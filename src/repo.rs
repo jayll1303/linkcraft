@@ -45,6 +45,9 @@ impl Repository {
     /// Read the packages of the repository at `root` and how they depend on each
     /// other, for a diagram that remembers `record`.
     pub fn read(root: &Path, options: &Options, record: Option<&Record>) -> Result<Self, String> {
+        if let Some(record) = record {
+            check_folders(record)?;
+        }
         let saved = record.map(merge::view_of).transpose()?;
         if let (Some(view), Some(detail)) = (&saved, options.detail) {
             if view.detail() != detail {
@@ -137,10 +140,43 @@ impl Repository {
     }
 
     /// Is there still something where `key` was, that was not understood?
-    pub fn has_files(&self, key: &Key) -> bool {
+    pub fn has_files(&self, key: &Key) -> Result<bool, String> {
+        if self.tree.is_linked(&key.place) {
+            return Err(not_plain(&key.place));
+        }
         let read = (key.kind, key.place.clone());
-        !self.not_drawn.contains(&read) && self.tree.has_files(&key.place)
+        Ok(!self.not_drawn.contains(&read) && self.tree.has_files(&key.place))
     }
+}
+
+/// Refuse a record that names a folder outside the repository. Anybody can write a
+/// diagram file, so this comes before anything is looked up on the disk.
+pub(crate) fn check_folders(record: &Record) -> Result<(), String> {
+    let view = match View::parse(&record.view) {
+        Some(View::Folders(folder) | View::Modules { folder, .. }) => Some(folder),
+        _ => None,
+    };
+    let groups = record.boxes.values().flatten();
+    let ends = record.arrows.iter().flat_map(|(a, b)| [a, b]);
+    // A name that is no key stops the update later and is never looked up.
+    let keys = (record.boxes.keys().chain(groups).chain(ends))
+        .filter_map(|k| Key::parse(k).ok())
+        .filter(|k| !k.kind.is_external())
+        .map(|k| k.place);
+    let part = record.only.iter().chain(&record.exclude).cloned();
+    match (view.into_iter().chain(part).chain(keys)).find(|f| !tree::is_plain(f)) {
+        Some(folder) => Err(not_plain(&folder)),
+        None => Ok(()),
+    }
+}
+
+fn not_plain(folder: &str) -> String {
+    let shown = folder.chars().filter(|c| !c.is_control()).take(200);
+    format!(
+        "The diagram names the folder '{}', which is not a plain folder inside the repository or \
+         is reached through a link. It was not read. Nothing was written.",
+        shown.collect::<String>()
+    )
 }
 
 /// What a new diagram of the repository at `root` contains.

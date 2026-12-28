@@ -1,7 +1,10 @@
 //! Agents draw a repository with the tool `diagram_repository`.
 
 use linkcraft::{
+    drawio,
     mcp::{handle_rpc_in, parse_json, Json},
+    repo::{Plan, Request},
+    repo_marks::Record,
     sandbox::Sandbox,
 };
 use std::{fs, path::Path};
@@ -165,5 +168,203 @@ fn a_file_that_can_only_be_read_is_not_replaced() {
         let e = call(dir.path(), &args).unwrap_err();
         assert!(e.contains("must be a .drawio or .mmd"), "{e}");
         assert_eq!(fs::read_to_string(&file).unwrap(), "a -> b");
+    }
+}
+
+/// A repository `work/repo` with one package, and packages beside `work`.
+fn with_neighbours() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("work/repo");
+    package(&root, "app", "");
+    package(
+        dir.path(),
+        "outside",
+        "private = { path = \"../private\" }\nrusqlite = \"1\"\n",
+    );
+    package(dir.path(), "private", "");
+    fs::write(
+        dir.path().join("outside/package.json"),
+        "{\"name\":\"outside\",\"scripts\":{},\"dependencies\":{\"pg\":\"1\"}}",
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("outside/src")).unwrap();
+    fs::write(dir.path().join("outside/src/hidden.rs"), "").unwrap();
+    dir
+}
+
+/// A diagram file with this record, whose one box has the first `mark` of it.
+fn with_record(root: &Path, file: &str, lines: &[String]) {
+    let mark = lines.iter().find_map(|l| l.strip_prefix("box "));
+    let mark = mark.map_or("cargo:app#app", |m| m.split(' ').next().unwrap());
+    let text = if file.ends_with("mmd") {
+        let lines: String = lines.iter().map(|l| format!("%% @repo {l}\n")).collect();
+        format!("flowchart TD\n    x[\"x\"]\n{lines}")
+    } else {
+        // As LinkCraft writes it, with another record in place of its own.
+        let plan = Plan::new(Request {
+            root: root.join("repo"),
+            output: root.join(file),
+            ..Request::default()
+        });
+        plan.unwrap().write().unwrap();
+        let mut doc = drawio::load(&root.join(file)).unwrap();
+        doc.pages[0].nodes[0].mark = mark.into();
+        let mut record = Record::default();
+        for line in lines {
+            let mut words = line.split(' ').map(|w| w.replace("%20", " "));
+            let word = words.next().unwrap();
+            let mut next = || words.next().unwrap();
+            match &word[..] {
+                "view" => record.view = next(),
+                "only" => record.only.push(next()),
+                "exclude" => record.exclude.push(next()),
+                "box" => {
+                    let key = next();
+                    record.boxes.insert(key, words.next());
+                }
+                _ => {
+                    record.arrows.insert((next(), next()));
+                }
+            }
+        }
+        doc.pages[0].repo = Some(Box::new(record));
+        drawio::encode(&doc.pages)
+    };
+    fs::write(root.join(file), text).unwrap();
+}
+
+#[test]
+fn a_diagram_cannot_name_folders_outside_the_repository() {
+    let dir = with_neighbours();
+    let work = dir.path().join("work");
+    let there = dir.path().join("outside").display().to_string();
+    let slashes = there.replace('\\', "/");
+    let mut folders = vec![
+        "../../outside".to_string(),
+        "../../nothing-here".into(),
+        "app/../../../outside".into(),
+        "/outside".into(),
+        "//host/share".into(),
+        "\\\\host\\share".into(),
+        "..\\..\\outside".into(),
+        "C:/Windows".into(),
+        "app/C:/Windows".into(),
+        ".. /outside".into(),
+    ];
+    folders.extend([there, slashes]);
+    for file in ["d.mmd", "d.drawio"] {
+        for folder in &folders {
+            let f = folder.replace(' ', "%20");
+            let packages = "view packages".to_string();
+            let records = [
+                vec![packages.clone(), format!("box cargo:{f}#x")],
+                vec![packages.clone(), format!("box npm:{f}#x")],
+                vec![packages.clone(), format!("box rust:{f}#x")],
+                vec![packages.clone(), format!("box area:{f}#x")],
+                vec![packages.clone(), format!("box cargo:app#app folder:{f}#x")],
+                vec![packages.clone(), format!("arrow cargo:app#app cargo:{f}#x")],
+                vec![packages.clone(), format!("only {f}")],
+                vec![packages.clone(), format!("exclude {f}")],
+                vec![format!("view folders:{f}")],
+                vec![format!("view modules:{f}#x"), "box rust:app/src/a#a".into()],
+            ];
+            for mut lines in records {
+                let _ = fs::remove_file(work.join(file));
+                with_record(&work, file, &lines);
+                if file == "d.mmd" {
+                    // The text also says which of its boxes the entry is about.
+                    for l in &mut lines {
+                        *l = l.replacen("box ", "box x ", 1);
+                    }
+                    with_record(&work, file, &lines);
+                }
+                let before = fs::read(work.join(file)).unwrap();
+                let by_tool = call(&work, &format!(r#""repo":"repo","path":"{file}""#));
+                let by_command = Plan::new(Request {
+                    root: work.join("repo"),
+                    output: work.join(file),
+                    ..Request::default()
+                });
+                // The same words whether or not anything is there.
+                for e in [by_tool.unwrap_err(), by_command.err().unwrap()] {
+                    let wanted = format!(
+                        "The diagram names the folder '{folder}', which is not a plain folder \
+                         inside the repository or is reached through a link. It was not read. \
+                         Nothing was written."
+                    );
+                    assert_eq!(e, wanted, "{file} {lines:?}");
+                }
+                assert_eq!(fs::read(work.join(file)).unwrap(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn marks_that_are_taken_up_again_stay_in_the_repository_too() {
+    let dir = with_neighbours();
+    let work = dir.path().join("work");
+    with_record(&work, "d.drawio", &["box cargo:../../outside#x".into()]);
+    let mut doc = drawio::load(&work.join("d.drawio")).unwrap();
+    doc.pages[0].repo = None;
+    fs::write(work.join("d.drawio"), drawio::encode(&doc.pages)).unwrap();
+    let e = call(&work, r#""repo":"repo","path":"d.drawio","adopt":true"#).unwrap_err();
+    assert!(
+        e.contains("not a plain folder inside the repository"),
+        "{e}"
+    );
+}
+
+/// Let `link` lead to the folder `to`.
+fn lead(link: &Path, to: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    // A junction needs no rights that a user does not have.
+    #[cfg(windows)]
+    {
+        let mut c = std::process::Command::new("cmd");
+        let link = link.display().to_string().replace('/', "\\");
+        let made = c.args(["/C", "mklink", "/J"]).arg(link).arg(to).output();
+        assert!(made.unwrap().status.success());
+    }
+}
+
+#[test]
+fn a_link_in_the_place_of_a_folder_is_not_followed() {
+    for file in ["d.mmd", "d.drawio"] {
+        for (folder, to) in [
+            ("libs", "outside"),
+            ("libs/core", "outside"),
+            ("libs", "gone"),
+        ] {
+            let dir = with_neighbours();
+            let work = dir.path().join("work");
+            let repo = work.join("repo");
+            package(&repo, "libs/core", "");
+            fs::create_dir(dir.path().join("gone")).unwrap();
+            let plan = Plan::new(Request {
+                root: repo.clone(),
+                output: work.join(file),
+                ..Request::default()
+            });
+            plan.unwrap().write().unwrap();
+            let before = fs::read(work.join(file)).unwrap();
+            fs::remove_dir_all(repo.join("libs")).unwrap();
+            if folder != "libs" {
+                fs::create_dir(repo.join("libs")).unwrap();
+            }
+            lead(&repo.join(folder), &dir.path().join(to));
+            if to == "gone" {
+                fs::remove_dir(dir.path().join(to)).unwrap();
+            } else {
+                package(dir.path(), "outside/core", "");
+            }
+            let e = call(&work, &format!(r#""repo":"repo","path":"{file}""#)).unwrap_err();
+            assert!(
+                e.contains("'libs/core'") && e.contains("through a link"),
+                "{e}"
+            );
+            assert_eq!(fs::read(work.join(file)).unwrap(), before);
+        }
     }
 }

@@ -17,7 +17,16 @@ const PAD: (Vec2, Vec2) = (vec2(28., 52.), vec2(28., 26.));
 /// Give the shapes in `todo` a place. The others of `added` have one.
 pub(super) fn all(sheet: &mut Sheet, todo: &[Id], added: &HashSet<Id>) {
     if sheet.nodes.iter().all(|n| added.contains(&n.id)) {
-        return layout::apply_with_room(sheet);
+        // The layout forgets bends, also those of an arrow somebody drew that ends
+        // at nothing.
+        let drawn = sheet.links.clone();
+        layout::apply_with_room(sheet);
+        for old in drawn.into_iter().filter(|l| !l.waypoints.is_empty()) {
+            if let Some(l) = sheet.links.iter_mut().find(|l| l.id == old.id) {
+                *l = old;
+            }
+        }
+        return;
     }
     let mut open: HashSet<Id> = todo.iter().copied().collect();
     let fresh: HashSet<Id> = open.intersection(added).copied().collect();
@@ -42,12 +51,6 @@ pub(super) fn all(sheet: &mut Sheet, todo: &[Id], added: &HashSet<Id>) {
             open.remove(id);
         }
         grow_around(sheet, root);
-        for l in sheet.links.iter_mut().filter(|l| l.mark) {
-            // Bends of an arrow say nothing about its new place.
-            if ids.iter().any(|id| [l.from, l.to].contains(id)) {
-                l.waypoints.clear();
-            }
-        }
     }
 }
 

@@ -95,6 +95,23 @@ pub(super) fn join(folder: &str, path: &str) -> Option<String> {
     Some(out.join("/"))
 }
 
+/// Is `folder` written the way this module writes the folders of a repository, so
+/// that it cannot lead out of it on any system?
+pub(super) fn is_plain(folder: &str) -> bool {
+    let is_drive = |p: &str| {
+        let mut c = p.chars();
+        c.next().is_some_and(|c| c.is_ascii_alphabetic()) && c.next() == Some(':')
+    };
+    folder.is_empty()
+        || folder.split('/').all(|p| {
+            // Windows can take spaces after dots away, and a colon for a stream.
+            !matches!(p.trim(), "" | "." | "..")
+                && !p.contains(['\\', '\0'])
+                && !is_drive(p)
+                && !(cfg!(windows) && p.contains(':'))
+        })
+}
+
 pub(super) fn parent(folder: &str) -> &str {
     folder.rsplit_once('/').map_or("", |(up, _)| up)
 }
@@ -282,6 +299,20 @@ impl Tree {
         last.map_or(folder, |m| if folder { m.is_dir() } else { m.is_file() })
     }
 
+    /// Is `path`, or a folder on the way to it, a link? Nothing behind it is looked at.
+    pub fn is_linked(&self, path: &str) -> bool {
+        let mut at = self.root.clone();
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            at.push(part);
+            match fs::symlink_metadata(&at) {
+                Ok(m) if m.file_type().is_symlink() => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
     /// Every Rust file below `folder`, and how many links were passed over.
     pub fn sources(&self, folder: &str) -> Result<(Vec<String>, usize), String> {
         let (mut files, mut links) = (vec![], 0);
@@ -322,15 +353,11 @@ impl Tree {
     }
 
     /// Does `folder` still have files that are not leftovers of tools, or is there a
-    /// Rust file with its name? What cannot be looked at counts as a file.
+    /// Rust file with its name? What cannot be looked at counts as a file. The caller
+    /// has made sure that no link leads to `folder`.
     pub fn has_files(&self, folder: &str) -> bool {
         let beside = fs::symlink_metadata(self.root.join(format!("{folder}.rs")));
         if !folder.is_empty() && beside.is_ok_and(|m| !m.is_dir()) {
-            return true;
-        }
-        // A link is not followed, so what it leads to is not known.
-        let itself = fs::symlink_metadata(self.root.join(folder));
-        if itself.is_ok_and(|m| m.file_type().is_symlink()) {
             return true;
         }
         let mut todo = vec![self.root.join(folder)];
@@ -390,6 +417,32 @@ mod tests {
         assert_eq!(join("a", "../.."), None);
         assert_eq!(join("", "/etc"), None);
         assert_eq!(join("", "C:\\x"), None);
+        for plain in ["", "a", "a/b c", "C#", "..a", "a..", ".hidden"] {
+            assert!(is_plain(plain), "{plain}");
+        }
+        for other in [
+            "..",
+            "../a",
+            "a/../../b",
+            "a/..",
+            ".. /a",
+            ".",
+            "./a",
+            "/a",
+            "//host/share",
+            "a//b",
+            "a/",
+            "C:",
+            "C:/a",
+            "c:a",
+            "a/C:/b",
+            "\\a",
+            "\\\\host\\share",
+            "a\\..\\b",
+            "\\\\?\\C:\\a",
+        ] {
+            assert!(!is_plain(other), "{other}");
+        }
         assert!(is_in("a/b", "a") && is_in("a", "a") && !is_in("ab", "a"));
     }
 }

@@ -84,3 +84,29 @@ fn an_open_diagram_shows_an_update_and_what_it_changed() {
         assert_eq!((gone, marks.ghost_links.len()), (vec!["old"], 1));
     }
 }
+
+#[test]
+fn boxes_with_equal_names_are_no_difference() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["a", "b", "c"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        let text = "[package]\nname = \"same\"\n";
+        std::fs::write(root.join(folder).join("Cargo.toml"), text).unwrap();
+    }
+    update(root, "a.drawio");
+    let path = root.join("a.drawio");
+    // As in files written before every box had its own key.
+    let mut pages = drawio::load(&path).unwrap().pages;
+    for n in &mut pages[0].nodes {
+        n.key = "same".into();
+    }
+    std::fs::write(&path, drawio::encode(&pages)).unwrap();
+    let mut w = Window::new(1310., 752.);
+    w.e.open(path.clone());
+    w.frame(vec![]);
+    let ctx = w.ctx.clone();
+    w.e.compare_file(&ctx, &path);
+    let marks = w.e.compare.as_ref().unwrap().marks().unwrap();
+    assert!(marks.node_marks.is_empty() && marks.ghost_nodes.is_empty());
+}

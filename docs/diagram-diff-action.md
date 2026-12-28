@@ -27,7 +27,9 @@ linkcraft diff old.drawio new.drawio --svg diff.svg --png diff.png --markdown
 - The exit code is 0 whenever both files could be read, even if they differ:
   this is a report, not a gate.
 
-Nodes are matched by their stable key first (Mermaid node ids, stored in
+Boxes that were [drawn from a repository](repository-diagram.md) are matched by
+the package, folder or module they stand for, also when several have the same name.
+Other nodes are matched by their stable key first (Mermaid node ids, stored in
 `.drawio` as `lcKey`), then by `.drawio` cell id for nodes without a key, then
 by identical label when that label is unique on both sides. Label-only matches
 are listed under `low_confidence_matches` in the JSON, since they can pair the

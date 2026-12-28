@@ -41,6 +41,10 @@ diagram remembers the detail and the part. `--only .` goes back to everything.
 
 - New packages and arrows are added near what they belong to. A box that
   was there only moves when its package belongs to another group now.
+- Bends you made in an arrow stay, also when one of its boxes moves to another
+  group. They may no longer fit then, so the preview names each such arrow for you
+  to check. To let LinkCraft choose the way again, right-click the arrow and choose
+  *Reset Waypoints*.
 - What is gone from the code is removed from the diagram. The preview lists every
   such box and arrow by name, and `--write` says what it removed.
 - Only what LinkCraft generated can be removed. Shapes, arrows and notes you drew
@@ -74,7 +78,8 @@ output file ([sandbox rules](mcp-install.md#folder-sandbox---root)).
 Only package manifests and, for `modules`, the Rust files of that package. No
 code of the repository and no build tool is run, and no network is used. Links,
 hidden folders, `target`, `node_modules`, `vendor`, `dist` and what `.gitignore`
-names are passed over. Addresses of Git repositories are written without user
+names are passed over. A diagram file that names a folder outside the repository,
+or one that is now reached through a link, is refused. Addresses of Git repositories are written without user
 names, passwords or tokens.
 
 Limits: 1 MB for a file, 2,000 packages, 5,000 Rust files, 200,000 files and
