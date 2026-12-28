@@ -79,7 +79,7 @@ MCP: diagram_repository { repo, path, detail?, only?, exclude?, rename?, ..., wr
 - **Skipped:** symlinks, hidden folders, `target`, `node_modules`, `vendor`, `dist`, and common `.gitignore` patterns through a small matcher. Patterns it does not understand are reported.
 - **Limits:** 1 MB per file, 2,000 manifests, 5,000 source files, 32 folder levels. Beyond a limit it stops with a message and writes nothing.
 - **Never runs anything:** no Cargo, npm, Git, build scripts or network.
-- **Secrets:** only names, folders and dependency sources are read from manifests; `.env` files are never opened. Git addresses are cut to `owner/repo`, because they can contain tokens. Parse errors give file and line number, not the line itself.
+- **Secrets:** only names, folders and dependency sources are read from manifests; `.env` files are never opened. Git addresses are cut to `owner/repo`, because they can contain tokens. Parse errors give the file, and for TOML the line number, not the line itself.
 
 ## 5. Work
 

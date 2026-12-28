@@ -105,6 +105,7 @@ impl Document {
     }
 
     /// Is something that page `page` does not show inside or attached to `id`?
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn hides_at(&self, page: usize, id: Id) -> bool {
         let unread = self.unread.get(page);
         unread.is_some_and(|all| all.iter().any(|u| u.is_at(id)))

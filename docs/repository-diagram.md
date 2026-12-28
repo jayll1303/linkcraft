@@ -11,10 +11,13 @@ found.
 
 ## What is drawn
 
-- **Boxes:** the Rust packages of the repository, read from `Cargo.toml`.
+- **Boxes:** the packages of the repository: Rust packages from `Cargo.toml`, and
+  JavaScript and TypeScript packages from `package.json`. A `package.json` that
+  only holds a workspace together gets no box.
 - **Groups:** folders with two or more packages.
 - **Arrows:** a package depends on another one. Dev and build dependencies are
-  not drawn.
+  not drawn. JavaScript packages find each other by name when they are in the same
+  npm, Yarn or pnpm workspace.
 - **Outside the repository:** databases and queues that a known client library
   belongs to, and packages from another Git repository. Other libraries are only
   counted.

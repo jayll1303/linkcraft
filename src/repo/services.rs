@@ -24,6 +24,42 @@ const RUST: [(&str, &str); 20] = [
     ("aws-sdk-dynamodb", "DynamoDB"),
 ];
 
+/// The same for JavaScript.
+const JAVASCRIPT: [(&str, &str); 22] = [
+    ("pg", "PostgreSQL"),
+    ("postgres", "PostgreSQL"),
+    ("pg-promise", "PostgreSQL"),
+    ("mysql", "MySQL"),
+    ("mysql2", "MySQL"),
+    ("mariadb", "MariaDB"),
+    ("mssql", "SQL Server"),
+    ("better-sqlite3", "SQLite"),
+    ("sqlite3", "SQLite"),
+    ("redis", "Redis"),
+    ("ioredis", "Redis"),
+    ("@redis/client", "Redis"),
+    ("mongodb", "MongoDB"),
+    ("mongoose", "MongoDB"),
+    ("cassandra-driver", "Cassandra"),
+    ("@elastic/elasticsearch", "Elasticsearch"),
+    ("@clickhouse/client", "ClickHouse"),
+    ("@aws-sdk/client-dynamodb", "DynamoDB"),
+    ("kafkajs", "Kafka"),
+    ("amqplib", "RabbitMQ"),
+    ("nats", "NATS"),
+    ("mqtt", "MQTT"),
+];
+
+fn find(all: &[(&str, &'static str)], package: &str) -> Option<&'static str> {
+    let hit = all.iter().find(|(name, _)| *name == package);
+    hit.map(|(_, service)| *service)
+}
+
+/// The database or queue that a JavaScript dependency connects to.
+pub(super) fn javascript(package: &str) -> Option<&'static str> {
+    find(&JAVASCRIPT, package)
+}
+
 /// Databases and queues that a Rust dependency connects to.
 pub(super) fn rust(package: &str, features: &[String]) -> Vec<&'static str> {
     // These speak to several databases and say in their features to which.
@@ -40,8 +76,7 @@ pub(super) fn rust(package: &str, features: &[String]) -> Vec<&'static str> {
         out.dedup();
         return out;
     }
-    let hit = RUST.iter().find(|(name, _)| *name == package);
-    hit.map(|(_, service)| *service).into_iter().collect()
+    find(&RUST, package).into_iter().collect()
 }
 
 /// `owner/name` of a Git address, without anything that could be a password.

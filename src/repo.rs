@@ -9,6 +9,7 @@ mod glob;
 mod graph;
 pub(crate) mod merge;
 mod modules;
+mod npm;
 mod place;
 mod services;
 mod tree;
@@ -36,8 +37,8 @@ pub struct Options {
 pub(crate) struct Repository {
     pub graph: Graph,
     tree: Tree,
-    /// Modules that are there and are left out on purpose.
-    not_drawn: BTreeSet<String>,
+    /// Kind and folder of what is there and is left out on purpose.
+    not_drawn: BTreeSet<(KeyKind, String)>,
 }
 
 impl Repository {
@@ -60,31 +61,37 @@ impl Repository {
                 exclude: r.exclude.clone(),
             })
         });
-        let mut tree = Tree::read(root, part.clone(), &[cargo::FILE])?;
-        let known: Vec<String> = (record.iter())
-            .flat_map(|r| r.boxes.keys())
-            .filter_map(|k| Key::parse(k).ok())
-            .filter(|k| k.kind == KeyKind::Cargo)
-            .map(|k| k.place)
-            .collect();
+        let wanted = saved.as_ref().map(View::detail).or(options.detail);
+        let of_modules = wanted == Some(Detail::Modules);
+        let files = [cargo::FILE, npm::FILE];
+        let files = &files[..if of_modules { 1 } else { 2 }];
+        let mut tree = Tree::read(root, part.clone(), files)?;
+        let known = |kind: KeyKind| -> Vec<String> {
+            let all = record.iter().flat_map(|r| r.boxes.keys());
+            let keys = all.filter_map(|k| Key::parse(k).ok());
+            keys.filter(|k| k.kind == kind).map(|k| k.place).collect()
+        };
         let mut found = graph::Found::default();
-        cargo::read(&tree, &known, &mut found)?;
+        cargo::read(&tree, &known(KeyKind::Cargo), &mut found)?;
+        if !of_modules {
+            npm::read(&tree, &known(KeyKind::Npm), &mut found)?;
+        }
         if found.packages.is_empty() && record.is_none() {
             return Err(
-                "No package was found. A diagram is drawn from Cargo.toml files. \
-                        Nothing was written."
+                "No package was found. A diagram is drawn from Cargo.toml and \
+                        package.json files. Nothing was written."
                     .into(),
             );
         }
-        let wanted = saved.as_ref().map(View::detail).or(options.detail);
-        if wanted == Some(Detail::Modules) {
+        if of_modules {
             return Self::modules(tree, &found, saved, part);
         }
         found.notes.append(&mut tree.notes);
+        let not_drawn = std::mem::take(&mut found.not_drawn);
         Ok(Self {
             graph: found.graph(options.detail, saved, part),
             tree,
-            not_drawn: BTreeSet::new(),
+            not_drawn,
         })
     }
 
@@ -123,12 +130,16 @@ impl Repository {
                 notes,
             },
             tree,
-            not_drawn: read.tests,
+            not_drawn: (read.tests.into_iter())
+                .map(|t| (KeyKind::Module, t))
+                .collect(),
         })
     }
 
-    pub fn has_files(&self, folder: &str) -> bool {
-        !self.not_drawn.contains(folder) && self.tree.has_files(folder)
+    /// Is there still something where `key` was, that was not understood?
+    pub fn has_files(&self, key: &Key) -> bool {
+        let read = (key.kind, key.place.clone());
+        !self.not_drawn.contains(&read) && self.tree.has_files(&key.place)
     }
 }
 

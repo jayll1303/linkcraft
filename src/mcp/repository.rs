@@ -10,7 +10,7 @@ use crate::{
     repo::{
         self,
         merge::{self, Change, Context, Report},
-        Detail, Options, Part, Repository,
+        Detail, Key, Options, Part, Repository,
     },
     repo_marks::Record,
     sandbox::Sandbox,
@@ -116,7 +116,7 @@ impl Plan {
             }
         };
         let hides = |id| document.hides_at(page, id);
-        let has_files = |folder: &str| repository.has_files(folder);
+        let has_files = |key: &Key| repository.has_files(key);
         let context = Context {
             renames: &request.renames,
             holds_hidden: &hides,
