@@ -232,25 +232,19 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             bounds = bounds.union(r);
         }
     }
-    for l in page
-        .links
-        .iter()
-        .filter(|l| l.ends != [End::Auto; 2] || !l.waypoints.is_empty())
-    {
-        for p in l.path(page) {
-            bounds.extend_with(p);
-        }
+    let paths = crate::routing::routes(page);
+    for p in paths.iter().flatten() {
+        bounds.extend_with(*p);
     }
     let mut labels = vec![];
-    for e in &page.links {
+    for (e, path) in page.links.iter().zip(&paths) {
         if e.text.is_empty() {
             continue;
         }
-        let path = e.path(page);
         if path.len() < 2 {
             continue;
         }
-        let middle = e.label_point(&path);
+        let middle = e.label_point(path);
         let lines: Vec<_> = e.text.lines().map(|s| s.to_string()).collect();
         let width =
             lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * e.font.size * 0.572
@@ -408,8 +402,7 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             draw_node(&mut s, n, None);
         }
     }
-    for e in &page.links {
-        let pts = e.path(page);
+    for (e, pts) in page.links.iter().zip(paths) {
         if pts.len() < 2 {
             continue;
         }

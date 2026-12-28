@@ -350,13 +350,12 @@ pub fn decor(old: &Sheet, d: &SheetDiff) -> Decor {
             decor.ghost_nodes.push(n.clone());
         }
     }
-    for &id in &d.removed_links {
-        if let Some(l) = old.link(id) {
-            let path = l.path(old);
-            if path.len() >= 2 {
-                decor.ghost_links.push(path);
-            }
-        }
+    if !d.removed_links.is_empty() {
+        let paths = crate::routing::routes(old).into_iter();
+        let gone = (old.links.iter().zip(paths)).filter(|(l, _)| d.removed_links.contains(&l.id));
+        decor
+            .ghost_links
+            .extend(gone.map(|(_, p)| p).filter(|p| p.len() >= 2));
     }
     decor.ghost_color = REMOVED;
     decor.legend = vec![

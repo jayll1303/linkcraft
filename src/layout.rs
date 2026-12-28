@@ -40,6 +40,33 @@ const CONTAINER_PAD_BOTTOM: f32 = 26.0;
 /// each container is resized to cleanly enclose its children before top-level
 /// nodes and containers are positioned.
 pub fn apply(sheet: &mut Sheet, dir: Direction) {
+    arrange(sheet, dir, None);
+}
+
+/// The same from top to bottom for a diagram that nobody has arranged yet, with room
+/// for its connectors: groups run the same way as the page, gaps grow with the number
+/// of connectors in them, and shapes are near what they are connected to.
+pub fn apply_with_room(sheet: &mut Sheet) {
+    // Wider gaps only when the connectors are too close together otherwise.
+    let mut best: Option<(usize, Sheet)> = None;
+    for room in [1., 1.5, 2., 3.] {
+        let mut wider = sheet.clone();
+        arrange(&mut wider, Direction::TopDown, Some(room));
+        let tight = crate::routing::tight_pairs(&wider);
+        if best.as_ref().is_none_or(|(least, _)| tight < *least) {
+            best = Some((tight, wider));
+        }
+        if tight == 0 {
+            break;
+        }
+    }
+    if let Some((_, arranged)) = best {
+        *sheet = arranged;
+    }
+}
+
+/// `room`: how wide the gaps are for connectors, or `None` for even gaps.
+fn arrange(sheet: &mut Sheet, dir: Direction, room: Option<f32>) {
     if sheet.nodes.is_empty() {
         return;
     }
@@ -113,6 +140,10 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
         .map(|(i, n)| (n.id, i))
         .collect();
 
+    // Lines run between a group's shapes and its edge too.
+    let [pad_x, pad_top, pad_bottom] =
+        [CONTAINER_PAD_X, CONTAINER_PAD_TOP, CONTAINER_PAD_BOTTOM].map(|p| p * room.unwrap_or(1.));
+
     // 1. Lay out children inside each container bottom-up, resizing each container around its children.
     for cid in container_ids {
         let kids = children_by_parent.get(&cid).cloned().unwrap_or_default();
@@ -132,7 +163,12 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
             Direction::TopDown => Direction::LeftRight,
         };
         let sizes = collect_sizes(sheet, &kids);
-        let placed = layout_subset(&kids, &internal_edges, &sizes, inner_dir, 48.0, 44.0);
+        let placed = if let Some(room) = room {
+            let wires = wires(sheet, &kids, &parent_of);
+            rows(&kids, &wires, &sizes, 48.0 * room, 44.0 * room)
+        } else {
+            layout_subset(&kids, &internal_edges, &sizes, inner_dir, 48.0, 44.0)
+        };
 
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
@@ -151,16 +187,13 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
         }
         let inner_w = (max_x - min_x).max(160.0);
         let inner_h = (max_y - min_y).max(80.0);
-        let cw = inner_w + CONTAINER_PAD_X * 2.0;
-        let ch = inner_h + CONTAINER_PAD_TOP + CONTAINER_PAD_BOTTOM;
+        let cw = inner_w + pad_x * 2.0;
+        let ch = inner_h + pad_top + pad_bottom;
 
         if let Some(container) = sheet.nodes.iter_mut().find(|n| n.id == cid) {
             let origin = container.rect.min;
             container.rect = Rect::from_min_size(origin, vec2(cw, ch));
-            let delta = vec2(
-                origin.x + CONTAINER_PAD_X - min_x,
-                origin.y + CONTAINER_PAD_TOP - min_y,
-            );
+            let delta = vec2(origin.x + pad_x - min_x, origin.y + pad_top - min_y);
             translate_descendants(sheet, &slot, &children_by_parent, cid, delta);
         }
     }
@@ -189,7 +222,12 @@ pub fn apply(sheet: &mut Sheet, dir: Direction) {
     }
 
     let sizes = collect_sizes(sheet, &top_level);
-    let placed = layout_subset(&top_level, &top_edges, &sizes, dir, GAP_X, GAP_Y);
+    let placed = if let Some(room) = room {
+        let wires = wires(sheet, &top_level, &parent_of);
+        rows(&top_level, &wires, &sizes, GAP_X * room, GAP_Y * room)
+    } else {
+        layout_subset(&top_level, &top_edges, &sizes, dir, GAP_X, GAP_Y)
+    };
 
     // Move each top-level node and translate its entire descendant subtree by the same delta.
     for (&id, &new_rect) in &placed {
@@ -242,26 +280,15 @@ fn collect_sizes(sheet: &Sheet, ids: &[Id]) -> HashMap<Id, (f32, f32)> {
     out
 }
 
-/// Layered Sugiyama-style layout on a subset of nodes:
-/// 1. Cycle-safe topological layering (Kahn's algorithm with back-edge breaking).
-/// 2. One-pass barycenter ordering within layers to reduce edge crossings.
-/// 3. Non-overlapping coordinate assignment snapped to a 10px grid.
-fn layout_subset(
-    ids: &[Id],
-    edges: &[(Id, Id)],
-    sizes: &HashMap<Id, (f32, f32)>,
-    dir: Direction,
-    gap_x: f32,
-    gap_y: f32,
-) -> HashMap<Id, Rect> {
+/// Rows (or columns) of shapes, so that connectors lead from one to a later one, with
+/// back edges of cycles left out (Kahn's algorithm, longest paths).
+fn layers_of(ids: &[Id], edges: &[(Id, Id)]) -> Vec<Vec<Id>> {
     let mut adj: HashMap<Id, Vec<Id>> = ids.iter().map(|&id| (id, Vec::new())).collect();
-    let mut rev: HashMap<Id, Vec<Id>> = ids.iter().map(|&id| (id, Vec::new())).collect();
     let mut indeg: HashMap<Id, usize> = ids.iter().map(|&id| (id, 0)).collect();
 
     for &(u, v) in edges {
         if u != v && adj.contains_key(&u) && adj.contains_key(&v) {
             adj.get_mut(&u).unwrap().push(v);
-            rev.get_mut(&v).unwrap().push(u);
             *indeg.get_mut(&v).unwrap() += 1;
         }
     }
@@ -310,6 +337,28 @@ fn layout_subset(
     let mut layers: Vec<Vec<Id>> = vec![Vec::new(); max_layer + 1];
     for &id in ids {
         layers[layer[&id]].push(id);
+    }
+    layers
+}
+
+/// Layered Sugiyama-style layout on a subset of nodes:
+/// 1. Cycle-safe layers.
+/// 2. One-pass barycenter ordering within layers to reduce edge crossings.
+/// 3. Non-overlapping coordinate assignment snapped to a 10px grid.
+fn layout_subset(
+    ids: &[Id],
+    edges: &[(Id, Id)],
+    sizes: &HashMap<Id, (f32, f32)>,
+    dir: Direction,
+    gap_x: f32,
+    gap_y: f32,
+) -> HashMap<Id, Rect> {
+    let mut layers = layers_of(ids, edges);
+    let mut rev: HashMap<Id, Vec<Id>> = ids.iter().map(|&id| (id, Vec::new())).collect();
+    for &(u, v) in edges {
+        if u != v && rev.contains_key(&u) && rev.contains_key(&v) {
+            rev.get_mut(&v).unwrap().push(u);
+        }
     }
 
     // Barycenter crossing reduction (2 sweeps).
@@ -395,6 +444,207 @@ fn layout_subset(
     }
 
     placed
+}
+
+/// A connector between two of the shapes that are arranged. Its real ends can be
+/// inside of them, that far from their middle.
+struct Wire {
+    from: usize,
+    to: usize,
+    off: [f32; 2],
+}
+
+/// The connectors between different ones of `ids`, or between what is inside of them.
+fn wires(sheet: &Sheet, ids: &[Id], parent_of: &HashMap<Id, Option<Id>>) -> Vec<Wire> {
+    let index: HashMap<Id, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let middle = |id: Id| sheet.node(id).map_or(0., |n| n.rect.center().x);
+    let end = |id: Id| {
+        let mut at = id;
+        while !index.contains_key(&at) {
+            at = parent_of.get(&at).copied().flatten()?;
+        }
+        Some((index[&at], middle(id) - middle(at)))
+    };
+    let mut out = vec![];
+    for l in &sheet.links {
+        if let (Some((from, a)), Some((to, b))) = (end(l.from), end(l.to)) {
+            if from != to {
+                out.push(Wire {
+                    from,
+                    to,
+                    off: [a, b],
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Rows from top to bottom with room for `wires`.
+fn rows(
+    ids: &[Id],
+    wires: &[Wire],
+    sizes: &HashMap<Id, (f32, f32)>,
+    gap_x: f32,
+    gap_y: f32,
+) -> HashMap<Id, Rect> {
+    let edges: Vec<(Id, Id)> = wires.iter().map(|w| (ids[w.from], ids[w.to])).collect();
+    let index: HashMap<Id, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let mut row = vec![0; ids.len()];
+    for (r, layer) in layers_of(ids, &edges).iter().enumerate() {
+        for id in layer {
+            row[index[id]] = r;
+        }
+    }
+    // Close to what it leads to, when nothing leads to it.
+    for i in 0..ids.len() {
+        let next = wires
+            .iter()
+            .filter(|w| w.from == i)
+            .map(|w| row[w.to])
+            .min();
+        if let Some(next) = next.filter(|n| *n > 0 && wires.iter().all(|w| w.to != i)) {
+            row[i] = next - 1;
+        }
+    }
+    let count = row.iter().max().map_or(0, |m| m + 1);
+    let mut rows: Vec<Vec<usize>> = vec![vec![]; count];
+    for (i, r) in row.iter().enumerate() {
+        rows[*r].push(i);
+    }
+    let size = |i: usize| sizes[&ids[i]];
+    // Order: from the middle of what each is connected to, in turns from above and from
+    // below. The best of all rounds is taken.
+    let mut best: Option<(usize, Vec<Vec<usize>>, Vec<f32>)> = None;
+    let mut x = vec![0.; ids.len()];
+    for r in &rows {
+        pack(r, &mut x, None, &size, gap_x);
+    }
+    for round in 0..16 {
+        let cost = crossings(wires, &row, &x);
+        if best.as_ref().is_none_or(|(c, ..)| cost < *c) {
+            best = Some((cost, rows.clone(), x.clone()));
+        }
+        let down = round % 2 == 0;
+        let order: Vec<usize> = if down {
+            (0..count).collect()
+        } else {
+            (0..count).rev().collect()
+        };
+        for r in order {
+            let wish = wishes(&rows[r], wires, &x, |o| (row[o] < r) == down && row[o] != r);
+            let mut sorted: Vec<(f32, usize)> =
+                wish.into_iter().zip(rows[r].iter().copied()).collect();
+            sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rows[r] = sorted.iter().map(|(_, i)| *i).collect();
+            let wish: Vec<f32> = sorted.iter().map(|(w, _)| *w).collect();
+            pack(&rows[r], &mut x, Some(&wish), &size, gap_x);
+        }
+    }
+    if let Some((_, order, at)) = best {
+        (rows, x) = (order, at);
+    }
+    // Straight connectors: closer to both sides without changing the order.
+    for round in 0..8 {
+        for k in 0..count {
+            let r = if round % 2 == 0 { k } else { count - 1 - k };
+            let wish = wishes(&rows[r], wires, &x, |o| row[o] != r);
+            pack(&rows[r], &mut x, Some(&wish), &size, gap_x);
+        }
+    }
+    let left = (0..ids.len())
+        .map(|i| x[i] - size(i).0 / 2.)
+        .fold(f32::INFINITY, f32::min);
+    let mut placed = HashMap::new();
+    let mut y = ORIGIN_Y;
+    for (r, items) in rows.iter().enumerate() {
+        let tall = items.iter().map(|i| size(*i).1).fold(0., f32::max);
+        for &i in items {
+            let (w, h) = size(i);
+            let at = pos2(
+                snap10(ORIGIN_X + x[i] - w / 2. - left),
+                snap10(y + (tall - h) / 2.),
+            );
+            placed.insert(ids[i], Rect::from_min_size(at, vec2(w, h)));
+        }
+        let through = |w: &&Wire| {
+            let (a, b) = (row[w.from].min(row[w.to]), row[w.from].max(row[w.to]));
+            a <= r && r < b
+        };
+        let lanes = wires.iter().filter(through).count() as f32;
+        y += tall + gap_y.max((gap_y + lanes * 8.).min(gap_y * 4.));
+    }
+    placed
+}
+
+/// Where each of `items` would be right under or over what it is connected to.
+fn wishes(items: &[usize], wires: &[Wire], x: &[f32], counts: impl Fn(usize) -> bool) -> Vec<f32> {
+    let of = |i: &usize| {
+        let mut all: Vec<f32> = vec![];
+        for w in wires {
+            if w.from == *i && counts(w.to) {
+                all.push(x[w.to] + w.off[1] - w.off[0]);
+            } else if w.to == *i && counts(w.from) {
+                all.push(x[w.from] + w.off[0] - w.off[1]);
+            }
+        }
+        match all.len() {
+            0 => x[*i],
+            n => all.iter().sum::<f32>() / n as f32,
+        }
+    };
+    items.iter().map(of).collect()
+}
+
+/// Place a row in its order, everything as close to its wish as the others allow.
+fn pack(
+    items: &[usize],
+    x: &mut [f32],
+    wish: Option<&[f32]>,
+    size: &impl Fn(usize) -> (f32, f32),
+    gap: f32,
+) {
+    let n = items.len();
+    let wish: Vec<f32> = wish.map_or(vec![0.; n], <[f32]>::to_vec);
+    let apart = |k: usize| (size(items[k - 1]).0 + size(items[k]).0) / 2. + gap;
+    let (mut right, mut left) = (wish.clone(), wish);
+    for k in 1..n {
+        right[k] = right[k].max(right[k - 1] + apart(k));
+    }
+    for k in (1..n).rev() {
+        left[k - 1] = left[k - 1].min(left[k] - apart(k));
+    }
+    for k in 0..n {
+        x[items[k]] = (right[k] + left[k]) / 2.;
+    }
+}
+
+/// How often straight connectors would cross.
+fn crossings(wires: &[Wire], row: &[usize], x: &[f32]) -> usize {
+    let line = |w: &Wire| {
+        let a = (row[w.from] as f32, x[w.from] + w.off[0]);
+        let b = (row[w.to] as f32, x[w.to] + w.off[1]);
+        if a.0 <= b.0 {
+            (a, b)
+        } else {
+            (b, a)
+        }
+    };
+    let lines: Vec<_> = wires.iter().map(line).collect();
+    let at = |((r0, x0), (r1, x1)): &((f32, f32), (f32, f32)), r: f32| {
+        x0 + (x1 - x0) * (r - r0) / (r1 - r0).max(0.5)
+    };
+    let mut out = 0;
+    for (i, a) in lines.iter().enumerate() {
+        for b in &lines[i + 1..] {
+            let (from, to) = (a.0 .0.max(b.0 .0), a.1 .0.min(b.1 .0));
+            if from < to {
+                let (u, v) = (at(a, from) - at(b, from), at(a, to) - at(b, to));
+                out += (u * v < -1.) as usize;
+            }
+        }
+    }
+    out
 }
 
 fn snap10(v: f32) -> f32 {

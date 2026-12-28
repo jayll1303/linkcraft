@@ -1335,7 +1335,7 @@ fn page<'a>(model: Xml<'a, 'a>, name: &str, doc: &mut Loaded) -> Result<(), Stri
 }
 /// Was this file last saved by draw.io or another program?
 pub fn saved_elsewhere(xml: &str) -> bool {
-    let doc = Document::parse(xml);
+    let doc = xml::parse(xml);
     doc.is_ok_and(|d| d.root_element().attribute("host") != Some("LinkCraft"))
 }
 pub fn decode(xml: &str) -> Result<Loaded, String> {
