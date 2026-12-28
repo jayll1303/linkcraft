@@ -381,13 +381,18 @@ pub fn svg_decorated(page: &Sheet, decor: &Decor) -> Result<String, String> {
             }
         }
         if let Some(cl) = class_layout(n) {
-            draw_class(s, n, &cl);
-            return;
+            let painted = Node {
+                stroke,
+                ink,
+                ..n.clone()
+            };
+            draw_class(s, &painted, &cl);
+        } else {
+            if let Some((letters, c, size)) = cloud::badge(n).filter(|_| ghost.is_none()) {
+                text(s, n.rect.center(), &[letters], size, true, c);
+            }
+            node_label(s, n, ink);
         }
-        if let Some((letters, c, size)) = cloud::badge(n).filter(|_| ghost.is_none()) {
-            text(s, n.rect.center(), &[letters], size, true, c);
-        }
-        node_label(s, n, ink);
         if let Some(&(tag, c)) = decor.node_marks.get(&n.id).filter(|_| ghost.is_none()) {
             let r = n.rect.expand(5.);
             writeln!(

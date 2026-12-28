@@ -295,9 +295,9 @@ fn link_fields(a: &Link, b: &Link) -> Vec<&'static str> {
     f
 }
 
-/// Draw the new sheet with added items outlined green, changed ones amber, and
-/// removed ones as dashed red ghosts at their old position, plus a legend.
-pub fn render_svg(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Result<String, String> {
+/// The marks that show `d` on the new sheet: added items green, changed ones amber,
+/// and removed ones as dashed red ghosts at their old position, plus a legend.
+pub fn decor(old: &Sheet, d: &SheetDiff) -> Decor {
     let mut decor = Decor::default();
     for &id in &d.added_nodes {
         decor.node_marks.insert(id, ("added", ADDED));
@@ -345,7 +345,12 @@ pub fn render_svg(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Result<String, Str
             ),
         ),
     ];
-    export::svg_decorated(new, &decor)
+    decor
+}
+
+/// Draw the new sheet with the marks of [`decor`].
+pub fn render_svg(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Result<String, String> {
+    export::svg_decorated(new, &decor(old, d))
 }
 
 fn name_of(s: &Sheet, id: Id) -> String {
