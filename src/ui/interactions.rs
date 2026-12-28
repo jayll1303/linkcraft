@@ -1,6 +1,7 @@
 use super::*;
 
 mod agent_demo;
+mod compare_versions;
 mod mermaid_selection;
 mod mermaid_text;
 

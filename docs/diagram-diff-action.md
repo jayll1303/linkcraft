@@ -33,6 +33,12 @@ by identical label when that label is unique on both sides. Label-only matches
 are listed under `low_confidence_matches` in the JSON, since they can pair the
 wrong shapes in files without keys (Visio files, older `.drawio` files).
 
+In the editor, `View > Compare` shows the same comparison on the canvas: open the
+new version, choose Compare and pick the old one. Each page is compared with the
+page at the same position in the other file. Choose Compare again to stop. A
+Mermaid file reloaded from disk keeps the positions on screen, so shapes the
+command reports as moved by the automatic layout can stay unmarked there.
+
 AI agents can call the same comparison through the MCP tool `diff_diagrams`
 (`old_path`, `new_path`, `page`).
 

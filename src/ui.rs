@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 mod cache;
 mod canvas;
+mod compare;
 mod context_menu;
 mod mermaid_select;
 mod mermaid_sync;
@@ -166,6 +167,7 @@ struct Editor {
     follow_page: bool,
     elbow: bool,
     context_menu: Option<ContextMenu>,
+    compare: Option<compare::Compare>,
     #[cfg(not(target_arch = "wasm32"))]
     live_reload: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -178,6 +180,8 @@ struct Editor {
     external_change: bool,
     #[cfg(target_arch = "wasm32")]
     web_inbox: platform::WebFileInbox,
+    #[cfg(target_arch = "wasm32")]
+    compare_inbox: platform::WebFileInbox,
 }
 fn message(title: &str, body: impl AsRef<str>) {
     platform::alert(title, body.as_ref());
@@ -251,6 +255,7 @@ impl Editor {
             follow_page: true,
             elbow: true,
             context_menu: None,
+            compare: None,
             #[cfg(not(target_arch = "wasm32"))]
             live_reload: true,
             #[cfg(not(target_arch = "wasm32"))]
@@ -263,6 +268,8 @@ impl Editor {
             external_change: false,
             #[cfg(target_arch = "wasm32")]
             web_inbox: platform::WebFileInbox::default(),
+            #[cfg(target_arch = "wasm32")]
+            compare_inbox: platform::WebFileInbox::default(),
         }
     }
     fn sheet(&self) -> &Sheet {
@@ -780,6 +787,7 @@ impl Editor {
             self.watch_last_check = 0.;
             self.external_change = false;
         }
+        self.compare = None;
         self.file = file;
         self.name = name.into();
         self.book = Book::new(pages.clone());
@@ -819,17 +827,20 @@ impl Editor {
             },
         );
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pick_diagram() -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter(
+                "Diagrams (draw.io, Visio, Mermaid)",
+                &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid"],
+            )
+            .pick_file()
+    }
     fn browse(&mut self, ctx: &Context) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = ctx;
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter(
-                    "Diagrams (draw.io, Visio, Mermaid)",
-                    &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid"],
-                )
-                .pick_file()
-            {
+            if let Some(p) = Self::pick_diagram() {
                 self.open(p);
             }
         }
@@ -973,15 +984,18 @@ impl Editor {
             self.external_change = true;
         }
     }
+    /// [`Self::load_path`] for a file that is already in memory.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    fn open_bytes(&mut self, filename: &str, bytes: &[u8]) {
-        let path = Path::new(filename);
-        let ext = path
+    fn load_bytes(
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(drawio::Loaded, Option<String>), String> {
+        let ext = Path::new(filename)
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        let doc = match ext.as_str() {
+        match ext.as_str() {
             "vsdx" => vsdx::decode(bytes).map(|d| (d, None)),
             "vdx" => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 in .vdx: {e}"))
@@ -994,15 +1008,18 @@ impl Editor {
                 .map_err(|e| format!("Invalid UTF-8 XML: {e}"))
                 .and_then(drawio::decode)
                 .map(|d| (d, None)),
-        };
-        let (doc, text) = match doc {
+        }
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn open_bytes(&mut self, filename: &str, bytes: &[u8]) {
+        let (doc, text) = match Self::load_bytes(filename, bytes) {
             Ok(v) => v,
             Err(e) => {
                 message("Couldn't open diagram", e);
                 return;
             }
         };
-        let name = stem(path);
+        let name = stem(Path::new(filename));
         let name = if name.is_empty() {
             "Imported diagram".to_string()
         } else {
@@ -1313,6 +1330,12 @@ impl eframe::App for Editor {
         {
             if let Some(pending) = self.web_inbox.take_next() {
                 self.open_bytes(&pending.name, &pending.bytes);
+            }
+            if let Some(file) = self.compare_inbox.take_next() {
+                match Self::load_bytes(&file.name, &file.bytes) {
+                    Ok((doc, _)) => self.compare_with(ctx, file.name, doc.pages),
+                    Err(e) => message("Couldn't compare", e),
+                }
             }
             if let Some((name, bytes)) = ctx.input(|i| {
                 i.raw.dropped_files.first().and_then(|f| {

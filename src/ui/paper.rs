@@ -7,6 +7,7 @@ impl Editor {
     fn page_rect(&self) -> Rect {
         let base = Rect::from_min_size(pos2(-100., -20.), vec2(900., 530.));
         let bounds = self.sheet().bounds();
+        let bounds = (self.compare.as_ref()).map_or(bounds, |c| bounds.union(c.bounds()));
         if !bounds.is_finite() {
             return base;
         }

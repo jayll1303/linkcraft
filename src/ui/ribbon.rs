@@ -1094,10 +1094,10 @@ impl Editor {
                 Checkbox::new(v, label),
             );
         }
-        let b = bar.group(ui, 208., "Task Panes");
+        let b = bar.group(ui, 186., "Task Panes");
         if command(
             ui,
-            area(b, 0., 0., 68., 56.),
+            area(b, 0., 0., 61., 56.),
             Icon::Grid,
             "Shapes",
             "Shapes pane",
@@ -1110,7 +1110,7 @@ impl Editor {
         }
         if command(
             ui,
-            area(b, 70., 0., 68., 56.),
+            area(b, 62., 0., 61., 56.),
             Icon::Layers,
             "Format",
             "Format pane   F3",
@@ -1123,7 +1123,7 @@ impl Editor {
         }
         if command(
             ui,
-            area(b, 140., 0., 68., 56.),
+            area(b, 124., 0., 61., 56.),
             Icon::Fit,
             "Minimap",
             "Toggle canvas overview minimap",
@@ -1134,7 +1134,7 @@ impl Editor {
         {
             self.minimap = !self.minimap
         }
-        let b = bar.group(ui, 296., "Zoom");
+        let b = bar.group(ui, 248., "Zoom");
         for (i, (k, name, amount)) in [
             (Icon::ZoomOut, "Zoom out", 1. / 1.2),
             (Icon::ZoomIn, "Zoom in", 1.2),
@@ -1146,7 +1146,7 @@ impl Editor {
         {
             if command(
                 ui,
-                area(b, i as f32 * 74., 0., 73., 56.),
+                area(b, i as f32 * 62., 0., 61., 56.),
                 *k,
                 name,
                 name,
@@ -1162,12 +1162,26 @@ impl Editor {
                 }
             }
         }
+        let b = bar.group(ui, 68., "Changes");
+        if command(
+            ui,
+            area(b, 0., 0., 68., 56.),
+            Icon::Layers,
+            "Compare",
+            "Colour what changed since another version of this diagram",
+            self.compare.is_some(),
+            true,
+        )
+        .clicked()
+        {
+            self.toggle_compare(ui.ctx())
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let b = bar.group(ui, 88., "Live Sync");
+            let b = bar.group(ui, 74., "Live Sync");
             if command(
                 ui,
-                area(b, 0., 0., 86., 56.),
+                area(b, 0., 0., 74., 56.),
                 Icon::Redo,
                 "Live Reload",
                 "Auto-reload open file when modified externally (AI / MCP)",
