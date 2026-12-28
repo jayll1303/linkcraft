@@ -180,6 +180,25 @@ fn exercise_drawio(xml: &str) {
     }
 }
 
+const D2_SEEDS: &[&str] = &[
+    include_str!("../fuzz/seeds/d2_decode/architecture.d2"),
+    include_str!("../fuzz/seeds/d2_decode/tables.d2"),
+    include_str!("../fuzz/seeds/d2_decode/classes.d2"),
+];
+
+/// Whatever is read can be saved, exported and opened again.
+fn exercise_d2(src: &str) {
+    if let Ok(read) = linkcraft::d2::decode(src) {
+        let sheet = read.sheet;
+        assert!(sheet.nodes.iter().all(|n| n.rect.is_finite()), "{src:?}");
+        let xml = drawio::encode(std::slice::from_ref(&sheet));
+        let back = drawio::decode(&xml).unwrap_or_else(|e| panic!("{e}\n{src:?}"));
+        assert_eq!(back.pages[0].nodes.len(), sheet.nodes.len(), "{src:?}");
+        let text = mermaid::encode(&sheet);
+        assert!(mermaid::decode(&text).is_ok(), "{src:?}\n{text}");
+    }
+}
+
 fn exercise_mcp(line: &str) {
     if let Some(resp) = mcp::handle_line(line) {
         assert!(mcp::parse_json(&resp).is_ok(), "invalid JSON reply: {resp}");
@@ -197,6 +216,16 @@ proptest! {
     #[test]
     fn mermaid_decode_never_panics_on_near_valid_text(s in near(MERMAID_SEEDS)) {
         exercise_mermaid(&s);
+    }
+
+    #[test]
+    fn d2_decode_never_panics_on_any_text(s in "\\PC{0,400}") {
+        exercise_d2(&s);
+    }
+
+    #[test]
+    fn d2_decode_never_panics_on_near_valid_text(s in near(D2_SEEDS)) {
+        exercise_d2(&s);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod cloud;
 pub mod connector;
+pub mod d2;
 pub mod diff;
 pub mod drawio;
 pub mod export;
@@ -10,5 +11,6 @@ pub mod model;
 pub mod sandbox;
 pub mod sequence;
 pub mod templates;
+pub mod text_import;
 pub mod vsdx;
 mod xml;

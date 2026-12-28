@@ -52,3 +52,10 @@ path = "fuzz_targets/mcp_request.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "d2_decode"
+path = "fuzz_targets/d2_decode.rs"
+test = false
+doc = false
+bench = false

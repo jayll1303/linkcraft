@@ -633,7 +633,7 @@ fn fit_containers(sheet: &mut Sheet, restored: &HashSet<Id>) {
 }
 
 /// Append member lines to a class / entity box and size it to fit them.
-fn class_box(n: &mut Node, members: &[String]) {
+pub(crate) fn class_box(n: &mut Node, members: &[String]) {
     for m in members {
         n.text.push('\n');
         n.text.push_str(m);
@@ -1190,7 +1190,7 @@ fn upsert_node(
     id
 }
 
-fn default_color_for_kind(kind: Kind) -> usize {
+pub(crate) fn default_color_for_kind(kind: Kind) -> usize {
     match kind {
         Kind::Terminal => 6,
         Kind::Decision => 5,

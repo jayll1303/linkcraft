@@ -1,0 +1,48 @@
+# A web shop
+vars: {
+  d2-config: {
+    theme-id: 3
+    layout-engine: elk
+  }
+}
+direction: right
+
+classes: {
+  service: {
+    style: {
+      fill: "#e1edff"
+      stroke: royalblue
+      border-radius: 8
+    }
+  }
+  slow.style.stroke-dash: 4
+}
+
+title: |md
+  # Web shop
+| {near: top-center}
+
+customer: Customer {shape: person}
+shop: Web shop {
+  web: Storefront {class: service}
+  api: Order API {class: service; tooltip: "REST, v2"}
+  web -> api: HTTPS
+  api -> _.data.orders: writes {
+    style.stroke: "#c00"
+    style.stroke-width: 3
+  }
+}
+data: {
+  label: Data tier
+  orders: Orders {shape: cylinder}
+  queue: Jobs {
+    shape: queue
+    style.shadow: true
+  }
+}
+
+customer -> shop.web -> data.queue: visits
+shop.api <-> data.queue: jobs {class: slow}
+(shop.web -> data.queue)[0].label: enqueues
+stock?: In stock\n(per item) {shape: diamond}
+data.orders -- stock?

@@ -1,0 +1,16 @@
+Animal: {
+  shape: class
+  +name: string
+  -age: int
+  eat(food Food): bool
+}
+Duck: {
+  shape: class
+  \#quack(): void
+}
+Pond: {shape: class}
+Duck -> Animal: is a {target-arrowhead: {shape: triangle; style.filled: false}}
+Pond <-> Duck: {
+  source-arrowhead: 1 {shape: diamond; style.filled: true}
+  target-arrowhead: "*" {shape: none}
+}

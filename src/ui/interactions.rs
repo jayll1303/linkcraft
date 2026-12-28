@@ -5,6 +5,8 @@ mod compare_versions;
 mod mermaid_selection;
 mod mermaid_text;
 
+mod import_text;
+
 #[test]
 fn search_includes_flowchart_aliases() {
     assert_eq!(panels::matching_shapes("diamond"), [Kind::Decision]);

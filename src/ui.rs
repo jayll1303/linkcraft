@@ -4,7 +4,7 @@ use linkcraft::{
     model::{Id as Item, Link, *},
     sequence,
     templates::TemplateKind,
-    vsdx,
+    text_import, vsdx,
 };
 use std::path::{Path, PathBuf};
 
@@ -186,6 +186,21 @@ struct Editor {
 fn message(title: &str, body: impl AsRef<str>) {
     platform::alert(title, body.as_ref());
 }
+/// What to tell about a file in a language LinkCraft only reads.
+fn imported_text(notes: &[String]) -> String {
+    let mut out = "The shapes are arranged automatically and are editable. Save your work under a new name; the original file is not changed.".to_string();
+    if !notes.is_empty() {
+        out.push_str("\n\nSome parts of the file are not shown:");
+        for note in notes.iter().take(8) {
+            out.push('\n');
+            out.push_str(note);
+        }
+        if notes.len() > 8 {
+            out.push_str(&format!("\nand {} more.", notes.len() - 8));
+        }
+    }
+    out
+}
 fn mermaid_document(
     text: String,
     prior: Option<&Sheet>,
@@ -195,6 +210,7 @@ fn mermaid_document(
         imported: true,
         skipped: 0,
         unread: vec![],
+        notes: None,
     };
     Ok((doc, Some(text)))
 }
@@ -836,8 +852,8 @@ impl Editor {
         {
             if let Some(p) = rfd::FileDialog::new()
                 .add_filter(
-                    "Diagrams (draw.io, Visio, Mermaid)",
-                    &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid"],
+                    "Diagrams (draw.io, Visio, Mermaid, D2)",
+                    &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid", "d2"],
                 )
                 .pick_file()
             {
@@ -877,7 +893,11 @@ impl Editor {
             } else {
                 format!("\n{} unsupported objects were skipped.", doc.skipped)
             };
-            message("Import as a copy", format!("Basic shapes, labels and attached arrows are editable. Some shapes and styles may be simplified. Groups, images and manual routing are not preserved.{extra}\nSave your work under a new name to keep the original intact."));
+            if let Some(notes) = &doc.notes {
+                message("Import as a copy", imported_text(notes));
+            } else {
+                message("Import as a copy", format!("Basic shapes, labels and attached arrows are editable. Some shapes and styles may be simplified. Groups, images and manual routing are not preserved.{extra}\nSave your work under a new name to keep the original intact."));
+            }
             name.push_str(" - copy");
         }
         self.replace(doc.pages, &name, (!doc.imported).then_some(file).flatten());
@@ -909,6 +929,9 @@ impl Editor {
             "mmd" | "mermaid" => {
                 let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
                 return mermaid_document(text, prior);
+            }
+            ext if text_import::reads(ext) => {
+                text_import::decode(ext, &std::fs::read(p).map_err(|e| e.to_string())?)?
             }
             _ => drawio::load(p)?,
         };
@@ -1013,6 +1036,7 @@ impl Editor {
             "mmd" | "mermaid" => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 in Mermaid file: {e}"))
                 .and_then(|s| mermaid_document(s.to_owned(), None)),
+            ext if text_import::reads(ext) => text_import::decode(ext, bytes).map(|d| (d, None)),
             _ => std::str::from_utf8(bytes)
                 .map_err(|e| format!("Invalid UTF-8 XML: {e}"))
                 .and_then(drawio::decode)

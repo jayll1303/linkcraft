@@ -539,7 +539,7 @@ pub fn to_json(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Json {
     ])
 }
 
-fn md_escape(s: &str) -> String {
+pub(crate) fn md_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(

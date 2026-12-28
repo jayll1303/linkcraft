@@ -789,6 +789,8 @@ pub struct Loaded {
     /// Per page, the cells that are hidden or cannot be shown, for
     /// [`encode_with`].
     pub unread: Vec<Vec<Unread>>,
+    /// For a file in a language of [`crate::text_import`]: what is left out.
+    pub notes: Option<Vec<String>>,
 }
 /// Placement of a cell inside its parent. A relative one is measured in
 /// fractions of the parent's size, plus an offset.
@@ -1316,6 +1318,7 @@ pub fn decode(xml: &str) -> Result<Loaded, String> {
         imported: root.attribute("host") != Some("LinkCraft"),
         skipped: 0,
         unread: vec![],
+        notes: None,
     };
     let mut remaining = LIMIT;
     if root.has_tag_name("mxGraphModel") {
