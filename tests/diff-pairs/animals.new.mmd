@@ -1,0 +1,20 @@
+classDiagram
+    class Animal {
+        +int age
+        +eat()
+        +sleep()
+    }
+    class Duck {
+        +quack()
+    }
+    class Zebra {
+        +run()
+    }
+    Animal <|-- Duck
+    Animal <|-- Zebra
+
+%% linkcraft layout: restores manual positions on import; safe to delete
+%% @type class
+%% @pos Animal 300 60 180 120
+%% @pos Duck 460 340 160 90
+%% @pos Zebra 700 300 160 90

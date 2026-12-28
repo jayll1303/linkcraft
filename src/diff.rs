@@ -10,9 +10,9 @@
 use crate::{
     export::{self, Decor},
     mcp::Json,
-    model::{Id, Link, Node, Sheet},
+    model::{End, Id, Link, Node, Sheet},
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 pub const ADDED: u32 = 0x1A7F37;
 pub const CHANGED: u32 = 0xBF8700;
@@ -114,23 +114,43 @@ pub fn diff(old: &Sheet, new: &Sheet) -> SheetDiff {
         }
     }
 
-    // Links: group new links by endpoints, then pair old links in order.
-    let mut new_by_ends: HashMap<(Id, Id), Vec<&Link>> = HashMap::new();
+    // Links: group new links by endpoints, then pair old links in order. Links with
+    // a loose end first look for one that has it at the same place, since many of
+    // them share the same endpoints.
+    let mut new_by_ends: HashMap<(Id, Id), VecDeque<&Link>> = HashMap::new();
+    let mut new_by_place: HashMap<_, VecDeque<&Link>> = HashMap::new();
     for l in &new.links {
-        new_by_ends.entry((l.from, l.to)).or_default().push(l);
+        let ends = (l.from, l.to);
+        new_by_ends.entry(ends).or_default().push_back(l);
+        if let Some(place) = loose_ends(l) {
+            let same = new_by_place.entry((ends, place, l.text.as_str()));
+            same.or_default().push_back(l);
+        }
     }
+    // Both ends of an old link on the new sheet; a loose end is attached to 0.
+    let on_new = |l: &Link| {
+        let end = |i: usize, id: Id| match l.ends[i] {
+            End::Free(_) => Some(0),
+            _ => old_to_new.get(&id).copied(),
+        };
+        end(0, l.from).zip(end(1, l.to))
+    };
     let mut taken: HashSet<Id> = HashSet::new();
+    let mut paired: HashMap<Id, &Link> = HashMap::new();
     for l in &old.links {
-        let ends = old_to_new
-            .get(&l.from)
-            .zip(old_to_new.get(&l.to))
-            .map(|(&a, &b)| (a, b));
-        let hit = ends.and_then(|e| new_by_ends.get_mut(&e)).and_then(|v| {
-            if v.is_empty() {
-                None
-            } else {
-                Some(v.remove(0))
-            }
+        let Some((ends, place)) = on_new(l).zip(loose_ends(l)) else {
+            continue;
+        };
+        let same = new_by_place.get_mut(&(ends, place, l.text.as_str()));
+        if let Some(m) = same.and_then(VecDeque::pop_front) {
+            taken.insert(m.id);
+            paired.insert(l.id, m);
+        }
+    }
+    for l in &old.links {
+        let hit = paired.get(&l.id).copied().or_else(|| {
+            let left = new_by_ends.get_mut(&on_new(l)?)?;
+            std::iter::from_fn(|| left.pop_front()).find(|m| !taken.contains(&m.id))
         });
         match hit {
             Some(m) => {
@@ -270,14 +290,24 @@ fn node_fields(a: &Node, b: &Node, old_to_new: &HashMap<Id, Id>) -> Vec<&'static
     f
 }
 
+/// Where the ends of a link that are attached to nothing are, if it has any.
+fn loose_ends(l: &Link) -> Option<[Option<[i32; 2]>; 2]> {
+    let places = l.ends.map(|end| match end {
+        End::Free(p) => Some([p.x, p.y].map(|v| v.round() as i32)),
+        _ => None,
+    });
+    places.iter().any(Option::is_some).then_some(places)
+}
+
 fn link_fields(a: &Link, b: &Link) -> Vec<&'static str> {
     let mut f = Vec::new();
-    if a.text != b.text {
+    if a.text != b.text || a.end_labels != b.end_labels {
         f.push("relabelled");
     }
     if a.dashed != b.dashed
         || a.arrow != b.arrow
         || a.start_arrow != b.start_arrow
+        || a.heads != b.heads
         || a.elbow != b.elbow
         || a.color != b.color
         || a.width != b.width
@@ -289,15 +319,19 @@ fn link_fields(a: &Link, b: &Link) -> Vec<&'static str> {
             .iter()
             .zip(&b.waypoints)
             .all(|(p, q)| (*p - *q).length() <= MOVE_EPS);
-    if !same_route {
+    let same_ends = a.ends.iter().zip(&b.ends).all(|ends| match ends {
+        (End::Free(p), End::Free(q)) => (*p - *q).length() <= MOVE_EPS,
+        _ => true,
+    });
+    if !same_route || !same_ends {
         f.push("rerouted");
     }
     f
 }
 
-/// Draw the new sheet with added items outlined green, changed ones amber, and
-/// removed ones as dashed red ghosts at their old position, plus a legend.
-pub fn render_svg(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Result<String, String> {
+/// The marks that show `d` on the new sheet: added items green, changed ones amber,
+/// and removed ones as dashed red ghosts at their old position, plus a legend.
+pub fn decor(old: &Sheet, d: &SheetDiff) -> Decor {
     let mut decor = Decor::default();
     for &id in &d.added_nodes {
         decor.node_marks.insert(id, ("added", ADDED));
@@ -345,7 +379,12 @@ pub fn render_svg(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Result<String, Str
             ),
         ),
     ];
-    export::svg_decorated(new, &decor)
+    decor
+}
+
+/// Draw the new sheet with the marks of [`decor`].
+pub fn render_svg(old: &Sheet, new: &Sheet, d: &SheetDiff) -> Result<String, String> {
+    export::svg_decorated(new, &decor(old, d))
 }
 
 fn name_of(s: &Sheet, id: Id) -> String {
@@ -652,6 +691,71 @@ mod tests {
             l.id += 100;
         }
         assert!(diff(&base(), &s).is_empty());
+    }
+
+    #[test]
+    fn arrow_heads_and_labels_at_the_ends_are_compared() {
+        let sheet = |text: &str| crate::mermaid::decode(text).unwrap();
+        for (old, new, field) in [
+            (
+                "erDiagram\nA ||--o{ B : x",
+                "erDiagram\nA ||--|{ B : x",
+                "restyled",
+            ),
+            (
+                "classDiagram\nA <|-- B",
+                "classDiagram\nA *-- B",
+                "restyled",
+            ),
+            (
+                "classDiagram\nA \"1\" --> \"2\" B",
+                "classDiagram\nA \"99\" --> \"2\" B",
+                "relabelled",
+            ),
+        ] {
+            let d = diff(&sheet(old), &sheet(new));
+            assert_eq!(d.changed_links.len(), 1, "{new}");
+            assert_eq!(d.changed_links[0].fields, [field], "{new}");
+        }
+    }
+
+    #[test]
+    fn links_with_loose_ends_are_paired() {
+        let loose = |id: Id, x: f32| {
+            let mut l = Link::new(id, 0, 0);
+            l.ends = [End::Free(pos2(x, 0.)), End::Free(pos2(x, 50.))];
+            l
+        };
+        let mut old = base();
+        old.links
+            .extend([loose(20, 0.), loose(21, 100.), loose(22, 200.)]);
+        assert!(diff(&old, &old).is_empty());
+        // One is gone and one has moved; the ids are new.
+        let mut new = base();
+        new.links.extend([loose(30, 100.), loose(31, 230.)]);
+        let d = diff(&old, &new);
+        assert_eq!(d.unchanged_links.last(), Some(&(21, 30)));
+        assert_eq!(d.changed_links.len(), 1);
+        assert_eq!(d.changed_links[0].new, 31);
+        assert_eq!(d.changed_links[0].fields, ["rerouted"]);
+        assert_eq!((d.added_links.len(), d.removed_links.len()), (0, 1));
+    }
+
+    #[test]
+    fn a_file_has_no_differences_with_itself() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/drawio-files");
+        let mut seen = 0;
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_none_or(|e| e != "drawio") {
+                continue;
+            }
+            for page in crate::drawio::load(&path).unwrap().pages {
+                assert!(diff(&page, &page).is_empty(), "{path:?} {}", page.name);
+            }
+            seen += 1;
+        }
+        assert!(seen > 3);
     }
 
     #[test]
