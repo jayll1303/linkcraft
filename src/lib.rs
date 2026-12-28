@@ -8,6 +8,7 @@ pub mod layout;
 pub mod mcp;
 pub mod mermaid;
 pub mod model;
+pub mod plantuml;
 pub mod sandbox;
 pub mod sequence;
 pub mod templates;

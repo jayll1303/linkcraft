@@ -1,0 +1,37 @@
+@startuml
+' Classes
+left to right direction
+hide empty members
+package "Living things" as living #EEEEEE {
+  abstract class Animal<T> {
+    +name : String
+    -{static} count : int
+    __
+    #{abstract} eat(food : Food) : bool
+  }
+  interface Pet <<public>>
+  class Duck extends Animal implements Pet {
+    +quack()
+  }
+}
+enum Size {
+  SMALL
+  LARGE
+}
+class shop.stock.Item
+class "Pond in the park" as Pond #back:PaleGreen;line:Green
+Pond : +depth : int
+object lake {
+  depth = 12
+}
+
+Pond "1" *-- "0..*" living.Duck : has >
+Duck ..> Size
+Item::size --> Size
+Pond o-[#blue,dashed]left- lake
+Animal }o--|| Item
+note top of Pond : Closed in\nwinter
+note "Loose" as N1
+N1 .. Size
+Animal -- Animal
+@enduml

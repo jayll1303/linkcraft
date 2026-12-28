@@ -1,0 +1,38 @@
+@startuml
+actor :Main user: as User
+usecase (Read news) as Read
+cloud Internet
+node "Web server" as web {
+  [Front end] as front #Pink
+  component api [
+    Public
+    API
+  ]
+  package {
+    () HTTP
+  }
+}
+database "News" as news {
+  folder articles
+  file "a.txt"
+}
+together {
+  queue jobs
+  hexagon worker <<spot>>
+}
+User --> Read
+User -> Internet
+Internet -down-> front : "GET /"
+front --> HTTP
+HTTP -- api
+api ..> articles : reads
+api ~~> jobs
+jobs ==> worker
+worker -[hidden]- news
+usecase Print as "Print
+the page"
+User --> Print
+note left of worker
+  Runs on **Friday**
+end note
+@enduml

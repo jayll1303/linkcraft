@@ -954,9 +954,9 @@ fn tools_schema() -> Json {
         ),
         tool(
             "export_diagram",
-            "Export a .drawio, .vsdx, .vdx, .mmd, or .d2 diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
+            "Export a .drawio, .vsdx, .vdx, .mmd, .d2, or .puml diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
             obj([
-                ("input", str_prop("Input .drawio, .vsdx, .vdx, .mmd, or .d2 file path")),
+                ("input", str_prop("Input .drawio, .vsdx, .vdx, .mmd, .d2, or .puml file path")),
                 ("output", str_prop("Output .svg, .png, .pdf, .mmd, or .drawio file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
             ]),
@@ -975,7 +975,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, .vdx, or .d2 diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
+            "Serialize a .drawio, .vsdx, .vdx, .d2, or .puml diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
@@ -997,7 +997,7 @@ fn tools_schema() -> Json {
             "diff_diagrams",
             "Compare two versions of a diagram (e.g. before and after your edit) and return which nodes and links were added, removed or changed (moved, resized, relabelled, restyled, reparented). Use it to check that an edit changed only what you intended.",
             obj([
-                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, .mmd, or .d2 file")),
+                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, .mmd, .d2, or .puml file")),
                 ("new_path", str_prop("Path to the later file")),
                 ("page", str_prop("Optional page name or 0-based index (default 0)")),
             ]),
@@ -1529,7 +1529,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             println!(
                 "LinkCraft {} — Native diagram & flowchart editor\n\n\
                  USAGE:\n  \
-                   linkcraft [file.drawio|vsdx|vdx|mmd|d2]           Open desktop editor\n  \
+                   linkcraft [file.drawio|vsdx|vdx|mmd|d2|puml]      Open desktop editor\n  \
                    linkcraft mcp [--root <dir>]...                   Start MCP JSON-RPC server on stdio\n  \
                                                                      (--root confines tool file access)\n  \
                    linkcraft inspect <file>                          Print diagram structure as JSON\n  \

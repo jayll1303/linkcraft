@@ -110,8 +110,9 @@ and a Process shape here.
 - `note on link`
 - In sequence diagrams: `autonumber`, `box`, `create` (the life line starts at
   the top), `newpage`, spaces such as `|||`, `...` without a text, the circle in
-  `->o`, half arrow heads such as `-\` (drawn whole), a `deactivate` without an
-  `activate`, and `&` in front of a line
+  `->o`, half arrow heads such as `-\` (drawn whole), the slope in `->(10)`, the cross
+  where `destroy` ends a life line, a `deactivate` without an `activate`, and `&`
+  in front of a line
 - A connection from a shape to itself, outside of sequence diagrams
 
 ## Refused
@@ -125,6 +126,7 @@ and a Process shape here.
 - Interfaces on a connection such as `-(0-` and `()--`
 - Messages from or to the edge of the page such as `[-> A` and `A ->]`, and
   messages to several participants with `&`
+- `newpage` outside of sequence diagrams
 - `else` in `opt`, `loop`, `break` and `group`
 - A line this page does not name
 - More than 3,000 shapes and connections, or containers and blocks nested more

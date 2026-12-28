@@ -23,7 +23,7 @@ unsafe_code = "forbid"
 id = "com.artcraft.linkcraft"
 name = "LinkCraft"
 category = "Diagrams"
-extensions = ["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid", "d2"]
+extensions = ["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid", "d2", "puml", "plantuml", "pu", "iuml", "wsd"]
 mime_types = ["application/vnd.jgraph.mxfile", "application/vnd.visio"]
 mcp_command = ["linkcraft", "mcp"]
 

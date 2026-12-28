@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [mermaid_decode, drawio_decode, vsdx_decode, vdx_decode, mcp_request, d2_decode]
+        target: [mermaid_decode, drawio_decode, vsdx_decode, vdx_decode, mcp_request, d2_decode, plantuml_decode]
     steps:
       - uses: actions/checkout@v4
 
