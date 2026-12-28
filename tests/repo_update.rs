@@ -754,7 +754,16 @@ proptest! {
                 let lost = alive(&before, l.from) != alive(&after, now.from) || alive(&before, l.to) != alive(&after, now.to);
                 if lost {
                     let (was, is) = (l.path(&before), now.path(&after));
-                    prop_assert!(is_same_path(&was, &is), "{}: {:?} {:?}", l.text, was, is);
+                    let place = |s: &Sheet, id: Id| s.node(id).map(|n| n.rect);
+                    // An end follows its box when that goes to another group.
+                    let moved = |then: Id, now: Id| alive(&after, now) && place(&before, then) != place(&after, now);
+                    let (start, end) = (moved(l.from, now.from), moved(l.to, now.to));
+                    if start || end {
+                        let (a, b) = if start { (was.last(), is.last()) } else { (was.first(), is.first()) };
+                        prop_assert!(a.unwrap().distance(*b.unwrap()) < 1.5, "{}: {:?} {:?}", l.text, was, is);
+                    } else {
+                        prop_assert!(is_same_path(&was, &is), "{}: {:?} {:?}", l.text, was, is);
+                    }
                 }
             }
             // What is generated is what the code says.
