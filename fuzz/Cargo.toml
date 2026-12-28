@@ -59,3 +59,10 @@ path = "fuzz_targets/d2_decode.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "plantuml_decode"
+path = "fuzz_targets/plantuml_decode.rs"
+test = false
+doc = false
+bench = false

@@ -177,7 +177,7 @@ pub fn trigger_web_file_open(inbox: WebFileInbox, ctx: eframe::egui::Context) {
         return;
     };
     input.set_type("file");
-    input.set_accept(".drawio,.xml,.vsdx,.vdx,.mmd,.mermaid,.d2");
+    input.set_accept(".drawio,.xml,.vsdx,.vdx,.mmd,.mermaid,.d2,.puml,.plantuml,.pu,.iuml,.wsd");
     let _ = input.set_attribute("style", "display:none");
 
     let input_for_change = input.clone();

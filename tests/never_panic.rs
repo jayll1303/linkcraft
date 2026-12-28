@@ -186,9 +186,22 @@ const D2_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/d2_decode/classes.d2"),
 ];
 
-/// Whatever is read can be saved, exported and opened again.
+const PLANTUML_SEEDS: &[&str] = &[
+    include_str!("../fuzz/seeds/plantuml_decode/checkout.puml"),
+    include_str!("../fuzz/seeds/plantuml_decode/zoo.plantuml"),
+    include_str!("../fuzz/seeds/plantuml_decode/deployment.pu"),
+];
+
 fn exercise_d2(src: &str) {
-    if let Ok(read) = linkcraft::d2::decode(src) {
+    exercise_import(src, linkcraft::d2::decode(src));
+}
+fn exercise_plantuml(src: &str) {
+    exercise_import(src, linkcraft::plantuml::decode(src));
+}
+
+/// Whatever is read can be saved, exported and opened again.
+fn exercise_import(src: &str, read: Result<linkcraft::text_import::Import, String>) {
+    if let Ok(read) = read {
         let sheet = read.sheet;
         assert!(sheet.nodes.iter().all(|n| n.rect.is_finite()), "{src:?}");
         let xml = drawio::encode(std::slice::from_ref(&sheet));
@@ -226,6 +239,16 @@ proptest! {
     #[test]
     fn d2_decode_never_panics_on_near_valid_text(s in near(D2_SEEDS)) {
         exercise_d2(&s);
+    }
+
+    #[test]
+    fn plantuml_decode_never_panics_on_any_text(s in "\\PC{0,400}") {
+        exercise_plantuml(&s);
+    }
+
+    #[test]
+    fn plantuml_decode_never_panics_on_near_valid_text(s in near(PLANTUML_SEEDS)) {
+        exercise_plantuml(&s);
     }
 
     #[test]

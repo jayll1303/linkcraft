@@ -852,8 +852,11 @@ impl Editor {
         {
             if let Some(p) = rfd::FileDialog::new()
                 .add_filter(
-                    "Diagrams (draw.io, Visio, Mermaid, D2)",
-                    &["drawio", "xml", "vsdx", "vdx", "mmd", "mermaid", "d2"],
+                    "Diagrams (draw.io, Visio, Mermaid, D2, PlantUML)",
+                    &[
+                        "drawio", "xml", "vsdx", "vdx", "mmd", "mermaid", "d2", "puml", "plantuml",
+                        "pu", "iuml", "wsd",
+                    ],
                 )
                 .pick_file()
             {

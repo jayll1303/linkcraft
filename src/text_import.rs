@@ -8,12 +8,13 @@ use crate::{
     layout::{self, Direction},
     mermaid::default_color_for_kind,
     model::{Kind, Node, Sheet},
+    plantuml,
 };
 use eframe::egui::{vec2, Rect};
 use std::collections::BTreeMap;
 
 /// File extensions of these languages.
-pub const EXTENSIONS: [&str; 1] = ["d2"];
+pub const EXTENSIONS: [&str; 6] = ["d2", "puml", "plantuml", "pu", "iuml", "wsd"];
 /// Shapes and connections one file can have.
 pub(crate) const MAX_ITEMS: usize = 3000;
 /// Bytes of names and labels one file can turn into. The path to a shape repeats the
@@ -36,6 +37,7 @@ pub fn decode(extension: &str, bytes: &[u8]) -> Result<Loaded, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| format!("The file is not UTF-8: {e}"))?;
     let read = match extension {
         "d2" => d2::decode(text)?,
+        "puml" | "plantuml" | "pu" | "iuml" | "wsd" => plantuml::decode(text)?,
         other => return Err(format!("Cannot read .{other} files")),
     };
     Ok(Loaded {
@@ -48,7 +50,7 @@ pub fn decode(extension: &str, bytes: &[u8]) -> Result<Loaded, String> {
 }
 
 /// Lines that are left out, by reason.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Notes(BTreeMap<String, Vec<usize>>);
 
 impl Notes {
@@ -56,6 +58,14 @@ impl Notes {
         let lines = self.0.entry(what.into()).or_default();
         if lines.last() != Some(&line) {
             lines.push(line);
+        }
+    }
+    /// Add the lines of `other`, which come after those here.
+    pub fn join(&mut self, other: Self) {
+        for (what, lines) in other.0 {
+            for line in lines {
+                self.add(line, what.clone());
+            }
         }
     }
     /// One sentence per reason, in the order of the text.
