@@ -268,7 +268,8 @@ fn a_deployment_file_keeps_its_shapes_containers_and_connections() {
 
 #[test]
 fn every_shape_of_the_documentation_is_read() {
-    let doc = include_str!("../docs/plantuml-import.md");
+    // A checkout on Windows has other line ends.
+    let doc = include_str!("../docs/plantuml-import.md").replace("\r\n", "\n");
     let section = |title: &str| {
         let text = doc.split(&format!("## Drawn in {title}\n")).nth(1).unwrap();
         let text = text.split("\n## ").next().unwrap();
