@@ -25,6 +25,8 @@ pub struct Key {
 pub enum KeyKind {
     /// Rust package.
     Cargo,
+    /// JavaScript or TypeScript package.
+    Npm,
     /// All packages below a folder, as one box.
     Area,
     /// Group around the packages in a folder.
@@ -41,8 +43,9 @@ pub enum KeyKind {
     Store,
 }
 
-const KINDS: [(KeyKind, &str); 8] = [
+const KINDS: [(KeyKind, &str); 9] = [
     (KeyKind::Cargo, "cargo"),
+    (KeyKind::Npm, "npm"),
     (KeyKind::Area, "area"),
     (KeyKind::Folder, "folder"),
     (KeyKind::Module, "rust"),
@@ -58,7 +61,7 @@ impl KeyKind {
     }
     /// Something the code of the repository has, not a way to show it.
     pub fn is_code(self) -> bool {
-        matches!(self, Self::Cargo | Self::Area | Self::Module)
+        matches!(self, Self::Cargo | Self::Npm | Self::Area | Self::Module)
     }
     pub fn what(self) -> &'static str {
         if self.is_group() {
@@ -238,6 +241,8 @@ pub(super) struct Found {
     pub libraries: BTreeSet<String>,
     /// The name Rust code uses for the package in a folder.
     pub crate_names: BTreeMap<String, String>,
+    /// Kind and folder of what was read and is left out on purpose.
+    pub not_drawn: BTreeSet<(KeyKind, String)>,
     pub notes: Vec<String>,
 }
 

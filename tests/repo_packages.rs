@@ -273,3 +273,121 @@ fn links_are_not_followed() {
     );
     assert!(scan(dir.path(), &Options::default()).is_err());
 }
+
+#[test]
+fn a_javascript_workspace() {
+    let dir = repo(&[
+        (
+            "package.json",
+            r#"{"name": "root", "private": true, "workspaces": ["packages/*", "./web", "!packages/off"], "devDependencies": {"turbo": "2"}}"#,
+        ),
+        (
+            "web/package.json",
+            r#"{"name": "web", "dependencies": {
+                "@me/core": "workspace:*", "ui": "^1.0.0", "react": "19", "pg": "8",
+                "forked": "github:somebody/forked#main", "near": "file:../../near"}}"#,
+        ),
+        (
+            "packages/core/package.json",
+            r#"{"name": "@me/core", "dependencies": {"cache": "npm:ioredis@5"}, "devDependencies": {"ui": "*"}}"#,
+        ),
+        // A peer is used, but the database behind it is the choice of others.
+        (
+            "packages/ui/package.json",
+            r#"{"name": "ui", "peerDependencies": {"@me/core": "*", "mongodb": "*"}}"#,
+        ),
+        ("packages/ui/esm/package.json", r#"{"type": "module"}"#),
+        // It has no name, so its folder gives one.
+        (
+            "other/nested/package.json",
+            r#"{"scripts": {}, "dependencies": {}}"#,
+        ),
+        ("packages/ui/node_modules/x/package.json", "broken"),
+        ("tests/x/package.json", "broken"),
+        (
+            "tool/Cargo.toml",
+            &package("tool", "[dependencies]\nredis = \"1\""),
+        ),
+    ]);
+    let g = read(&dir);
+    assert_eq!(
+        boxes(&g),
+        [
+            "cargo:tool#tool",
+            "npm:other/nested#nested",
+            "npm:packages/core#@me/core",
+            "npm:packages/ui#ui",
+            "npm:web#web",
+            "folder:packages#packages",
+            "git:somebody/forked#forked",
+            "outside:.#near",
+            "store:postgresql#PostgreSQL",
+            "store:redis#Redis",
+        ]
+    );
+    assert_eq!(
+        arrows(&g),
+        [
+            "tool > Redis",
+            "@me/core > Redis",
+            "ui > @me/core",
+            "web > @me/core",
+            "web > ui",
+            "web > forked (somebody/forked)",
+            "web > near",
+            "web > PostgreSQL",
+        ]
+    );
+    let left_out = "JavaScript packages in folders for tests and examples were left out: 1.";
+    assert!(g.notes.contains(&left_out.to_string()), "{:?}", g.notes);
+
+    // The workspace is known when only a part is drawn.
+    let part = Part {
+        only: vec!["packages".into()],
+        exclude: vec![],
+    };
+    let options = Options {
+        part: Some(part),
+        detail: None,
+    };
+    let g = scan(dir.path(), &options).unwrap();
+    assert_eq!(arrows(&g), ["@me/core > Redis", "ui > @me/core"]);
+}
+
+#[test]
+fn names_are_only_shared_in_a_workspace() {
+    let app = r#"{"name": "app", "dependencies": {"ui": "1"}}"#;
+    let files = [
+        ("app/package.json", app),
+        ("ui/package.json", r#"{"name": "ui"}"#),
+    ];
+    let dir = repo(&files);
+    assert!(arrows(&read(&dir)).is_empty());
+    write(dir.path(), "pnpm-workspace.yaml", "packages: [app, ui]");
+    assert_eq!(arrows(&read(&dir)), ["app > ui"]);
+}
+
+#[test]
+fn package_json_that_cannot_be_read_is_an_error_without_its_text() {
+    let bad = [
+        (
+            "{\"token\": \"s3cret\", }",
+            "'a/package.json' is not valid JSON",
+        ),
+        ("[\"s3cret\"]", "'a/package.json' is not valid JSON"),
+        (
+            r#"{"name": "a", "dependencies": {"b": "file:../b"}}"#,
+            "'a/package.json' depends on 'b'",
+        ),
+        (
+            r#"{"workspaces": ["gone"]}"#,
+            "'a/package.json' lists the package 'a/gone'",
+        ),
+    ];
+    for (text, part) in bad {
+        let dir = repo(&[("a/package.json", text)]);
+        let e = scan(dir.path(), &Options::default()).unwrap_err();
+        assert!(e.contains(part) && e.contains("Nothing was written"), "{e}");
+        assert!(!e.contains("s3cret"), "{e}");
+    }
+}

@@ -1,10 +1,9 @@
 //! Rust packages, read from `Cargo.toml` files without running Cargo.
 
 use super::{
-    glob,
     graph::{Found, Key, KeyKind},
     services,
-    tree::{file_in, is_in, join, parent, shown, Tree},
+    tree::{file_in, join, parent, shown, Tree},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -42,10 +41,7 @@ pub(super) fn read(tree: &Tree, known: &[String], found: &mut Found) -> Result<(
         tree,
         manifests: HashMap::new(),
     };
-    let all: Vec<&str> = (tree.manifests.iter())
-        .filter(|(_, name)| name == FILE)
-        .map(|(folder, _)| &folder[..])
-        .collect();
+    let all = tree.folders_with(FILE);
     let mut todo: Vec<String> = Vec::new();
     let mut samples = BTreeSet::new();
     for folder in &all {
@@ -69,7 +65,7 @@ pub(super) fn read(tree: &Tree, known: &[String], found: &mut Found) -> Result<(
         }
         let manifest = cargo.manifest(&folder)?;
         if let Some(w) = manifest.workspace.clone() {
-            todo.extend(members(tree, &folder, &w, &all)?);
+            todo.extend(tree.members(FILE, &folder, &w.members, &w.exclude)?);
         }
         let manifest = cargo.manifest(&folder)?;
         let Some(name) = manifest.name.clone() else {
@@ -137,34 +133,6 @@ pub(super) fn read(tree: &Tree, known: &[String], found: &mut Found) -> Result<(
     }
     found.packages.extend(packages.into_values());
     Ok(())
-}
-
-/// Folders of the packages that belong to the workspace in `folder`.
-fn members(tree: &Tree, folder: &str, w: &Workspace, all: &[&str]) -> Result<Vec<String>, String> {
-    let mut out = vec![];
-    let excluded = |at: &str| {
-        let mut all = w.exclude.iter().filter_map(|e| join(folder, e));
-        all.any(|e| is_in(at, &e))
-    };
-    for member in &w.members {
-        let Some(pattern) = join(folder, member) else {
-            continue;
-        };
-        if pattern.contains(['*', '?', '[']) {
-            let hits = all.iter().filter(|at| glob::matches(&pattern, at));
-            out.extend(hits.filter(|at| !excluded(at)).map(|at| at.to_string()));
-        } else if tree.part.contains(&pattern) && !excluded(&pattern) {
-            if !tree.is_real(&file_in(&pattern, FILE), false) {
-                return Err(format!(
-                    "'{}' lists the package '{pattern}', where no Cargo.toml can be read. \
-                     Nothing was written.",
-                    file_in(folder, FILE)
-                ));
-            }
-            out.push(pattern);
-        }
-    }
-    Ok(out)
 }
 
 struct Reader<'a> {

@@ -16,8 +16,15 @@ const MAX_DEPTH: usize = 32;
 /// Folders of tools and of code that belongs to others.
 const SKIPPED: [&str; 4] = ["target", "node_modules", "vendor", "dist"];
 /// Packages in these are only drawn when others belong together with them.
-const SAMPLES: [&str; 6] = [
-    "tests", "test", "testdata", "fixtures", "examples", "benches",
+const SAMPLES: [&str; 8] = [
+    "tests",
+    "test",
+    "testdata",
+    "fixtures",
+    "examples",
+    "benches",
+    "__tests__",
+    "__fixtures__",
 ];
 const NOTHING_WRITTEN: &str = "Nothing was written.";
 
@@ -213,6 +220,45 @@ impl Tree {
             format!("'{folder}'")
         };
         format!("{name} {what}. Use --only or --exclude to choose a part. {NOTHING_WRITTEN}")
+    }
+
+    /// Folders with a manifest called `name`.
+    pub fn folders_with(&self, name: &str) -> Vec<&str> {
+        let all = self.manifests.iter().filter(|(_, n)| n == name);
+        all.map(|(folder, _)| &folder[..]).collect()
+    }
+
+    /// Folders of the packages that the workspace in `folder` names in its `file`.
+    pub fn members(
+        &self,
+        file: &str,
+        folder: &str,
+        members: &[String],
+        exclude: &[String],
+    ) -> Result<Vec<String>, String> {
+        let mut out = vec![];
+        let exclude: Vec<String> = exclude.iter().filter_map(|e| join(folder, e)).collect();
+        let excluded = |at: &str| {
+            let mut all = exclude.iter();
+            all.any(|e| is_in(at, e) || glob::matches(e, at))
+        };
+        for pattern in members.iter().filter_map(|m| join(folder, m)) {
+            if pattern.contains(['*', '?', '[', '{', '(']) {
+                let all = self.folders_with(file).into_iter();
+                let hits = all.filter(|at| glob::matches(&pattern, at) && !excluded(at));
+                out.extend(hits.map(String::from));
+            } else if self.part.contains(&pattern) && !excluded(&pattern) {
+                if !self.is_real(&file_in(&pattern, file), false) {
+                    return Err(format!(
+                        "'{}' lists the package '{pattern}', where no {file} can be read. \
+                         {NOTHING_WRITTEN}",
+                        file_in(folder, file)
+                    ));
+                }
+                out.push(pattern);
+            }
+        }
+        Ok(out)
     }
 
     /// Is `folder` made for tests or examples, and not chosen with `--only`?

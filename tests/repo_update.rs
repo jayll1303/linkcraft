@@ -685,6 +685,101 @@ fn hidden_shapes_keep_what_they_are_attached_to() {
     }
 }
 
+#[test]
+fn javascript_packages_follow_the_same_rules() {
+    for format in FORMATS {
+        let draw = || {
+            let case = Case::new(format, &[]);
+            case.write("package.json", r#"{"workspaces": ["packages/*"]}"#);
+            case.write(
+                "packages/app/package.json",
+                r#"{"name": "app", "dependencies": {"core": "*", "old": "*"}}"#,
+            );
+            case.write("packages/core/package.json", r#"{"name": "core"}"#);
+            case.write("packages/old/package.json", r#"{"name": "old"}"#);
+            case.update();
+            case
+        };
+        let case = draw();
+        assert_eq!(arrows(&case.sheet()), ["app>core", "app>old"]);
+        assert!(!case.update().changes);
+        case.edit(|s| {
+            find_mut(s, "core").rect = rect(1200., 900., 200., 80.);
+            let old = find(s, "old").id;
+            let note = draw_note(s);
+            join(s, note, old, "mine");
+        });
+
+        // One is renamed, one is gone.
+        case.write("packages/core/package.json", r#"{"name": "@me/core"}"#);
+        case.write(
+            "packages/app/package.json",
+            r#"{"name": "app", "dependencies": {"@me/core": "*"}}"#,
+        );
+        case.delete("packages/old");
+        let plan = case.update();
+        assert_eq!(
+            plan.report.removed,
+            [
+                "box old (packages/old)",
+                "arrow app (packages/app) -> old (packages/old)"
+            ]
+        );
+        assert_eq!(plan.report.detached, ["arrow \"note\" -> \"old\""]);
+        let s = case.sheet();
+        assert_eq!(
+            find(&s, "@me/core").rect.size(),
+            rect(1200., 900., 200., 80.).size()
+        );
+        find(&s, "note");
+        assert!(s.links.iter().any(|l| l.text == "mine"));
+
+        // What cannot be read is not gone.
+        type Break<'a> = &'a dyn Fn(&Case);
+        let breaks: [Break; 4] = [
+            &|c| c.write("packages/old/package.json", "{"),
+            &|c| {
+                c.write("packages/old/index.js", "");
+                fs::remove_file(c.root().join("packages/old/package.json")).unwrap();
+            },
+            &|c| {
+                let big = " ".repeat(1024 * 1024 + 1);
+                c.write("packages/old/package.json", &big)
+            },
+            &|c| {
+                c.delete("packages/old");
+                c.write("package.json", r#"{"workspaces": ["packages/old"]}"#)
+            },
+        ];
+        for damage in breaks {
+            let case = draw();
+            let before = case.bytes();
+            damage(&case);
+            let e = Plan::new(case.request()).err().unwrap();
+            assert!(e.contains("Nothing was written"), "{e}");
+            assert_eq!(case.bytes(), before);
+        }
+        // A package that became the root of a workspace was read.
+        let case = draw();
+        case.write("packages/old/package.json", r#"{"workspaces": []}"#);
+        assert_eq!(case.plan().report.removed[0], "box old (packages/old)");
+        // Outside of the chosen part nothing is said about it.
+        let case = draw();
+        case.delete("packages/old");
+        let mut request = case.request();
+        request.options.part = Some(Part {
+            only: vec![],
+            exclude: vec!["packages/old".into()],
+        });
+        let plan = Plan::new(request).unwrap();
+        assert!(plan.report.removed.is_empty(), "{:?}", plan.report);
+    }
+}
+
+fn draw_note(s: &mut Sheet) -> Id {
+    draw(s, "note", rect(1500., 100., 80., 40.), None)
+}
+
 /// A package of six modules, drawn as modules.
 fn modules(format: &str) -> Case {
     let case = Case::new(format, &[]);

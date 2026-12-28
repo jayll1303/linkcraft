@@ -44,7 +44,7 @@ pub(crate) struct Context<'a> {
     /// Are cells attached to this shape that the page does not show?
     pub holds_hidden: &'a dyn Fn(Id) -> bool,
     /// Does the folder of a package still have files in it?
-    pub has_files: &'a dyn Fn(&str) -> bool,
+    pub has_files: &'a dyn Fn(&Key) -> bool,
     /// Can a connector end at nothing? Mermaid needs a node there.
     pub loose_ends: bool,
 }
@@ -312,7 +312,7 @@ impl<'a> Merge<'a> {
                 self.gone.insert(key);
                 continue;
             };
-            if key.kind.is_code() && (self.ctx.has_files)(&key.place) {
+            if key.kind.is_code() && (self.ctx.has_files)(&key) {
                 return Err(format!(
                     "{} is in the diagram, but it cannot be read from the repository although \
                      '{}' still has files in it. Restore what is missing; if it is meant to be \
