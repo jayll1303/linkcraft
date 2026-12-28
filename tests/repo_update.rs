@@ -1013,3 +1013,73 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_preview_names_what_the_update_does_and_hand_written_text_stays() {
+    for format in FORMATS {
+        let case = Case::drawn(format, &APP);
+        case.edit(|s| {
+            let mine = draw(s, "Mine: 50%% off", rect(1500., 100., 160., 60.), None);
+            let core = find(s, "core").id;
+            join(s, mine, core, "by hand");
+        });
+        let by_hand =
+            "accDescr {\n    app --> nothing\n}\nextra e1@--> extra2\ne1@{ animate: true }\n";
+        if format == "mmd" {
+            let text = fs::read_to_string(&case.file).unwrap() + by_hand;
+            fs::write(&case.file, text).unwrap();
+        }
+        let before = case.sheet();
+        case.delete("libs/old");
+        case.package("libs/new", "new", &["libs/core"]);
+
+        let plan = case.plan();
+        let bytes = case.bytes();
+        assert!(plan.describe(false).ends_with("Nothing was written.\n"));
+        assert_eq!(case.bytes(), bytes);
+        plan.write().unwrap();
+        let after = case.sheet();
+        let done = linkcraft::diff::diff(&before, &after);
+        let names = |s: &Sheet, ids: &[Id]| -> Vec<String> {
+            ids.iter()
+                .map(|id| s.node(*id).unwrap().text.clone())
+                .collect()
+        };
+        assert_eq!(names(&after, &done.added_nodes), ["new"]);
+        assert_eq!(names(&before, &done.removed_nodes), ["old"]);
+        assert_eq!((done.added_links.len(), done.removed_links.len()), (1, 1));
+        let r = &plan.report;
+        assert_eq!(
+            (&r.added[..], &r.removed[..]),
+            (
+                &[
+                    "box new (libs/new)".to_string(),
+                    "arrow new (libs/new) -> core (libs/core)".to_string()
+                ][..],
+                &[
+                    "box old (libs/old)".to_string(),
+                    "arrow old (libs/old) -> core (libs/core)".to_string()
+                ][..]
+            )
+        );
+        assert_eq!(
+            find(&after, "Mine: 50%% off").rect,
+            find(&before, "Mine: 50%% off").rect
+        );
+        assert!(arrows(&after).contains(&"Mine: 50%% off>core".into()));
+        if format == "mmd" {
+            let text = fs::read_to_string(&case.file).unwrap();
+            assert!(
+                by_hand.lines().all(|l| text.lines().any(|t| t == l)),
+                "{text}"
+            );
+            assert!(arrows(&after).contains(&"extra>extra2".into()));
+        }
+        assert!(!case.update().changes);
+    }
+}
+
+#[test]
+fn who_saved_a_file_is_not_asked_of_endless_xml() {
+    assert!(!drawio::saved_elsewhere(&"<a>".repeat(200_000)));
+}

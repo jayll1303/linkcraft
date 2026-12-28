@@ -8,7 +8,9 @@ use linkcraft::{
     drawio, mermaid,
     model::Sheet,
     repo::{Plan, Request},
+    routing::routes,
     templates::TEMPLATES,
+    text_import,
 };
 use proptest::{prelude::*, test_runner::RngSeed};
 use std::path::Path;
@@ -308,5 +310,31 @@ fn report() {
         for s in t.build() {
             show(format!("template {}", s.name), &s);
         }
+    }
+}
+
+#[test]
+fn imported_languages_are_drawn_the_same_way_and_survive_saving() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "d2-files/architecture.d2",
+        "d2-files/classes.d2",
+        "d2-files/tables.d2",
+        "plantuml-files/checkout.puml",
+        "plantuml-files/deployment.pu",
+        "plantuml-files/zoo.plantuml",
+    ] {
+        let path = root.join("tests").join(file);
+        let extension = path.extension().unwrap().to_str().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let pages = text_import::decode(extension, &bytes).unwrap().pages;
+        assert_clear(&pages[0], file);
+
+        let saved = dir.path().join("copy.drawio");
+        std::fs::write(&saved, drawio::encode(&pages)).unwrap();
+        let again = load(&saved);
+        assert_eq!(again, pages, "{file}");
+        assert_eq!(routes(&again[0]), routes(&pages[0]), "{file}");
     }
 }

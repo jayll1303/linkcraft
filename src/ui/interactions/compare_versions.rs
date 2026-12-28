@@ -1,7 +1,7 @@
 //! The marks on the canvas against the file `linkcraft diff --svg` writes, for the
 //! pairs in `tests/diff-pairs/`.
 use super::*;
-use linkcraft::{diff, mcp};
+use linkcraft::{diff, mcp, routing};
 
 fn pair(name: &str, ext: &str) -> [PathBuf; 2] {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/diff-pairs");
@@ -274,4 +274,83 @@ fn render_compared_versions() {
             .write_image_data(&bytes)
             .unwrap();
     }
+}
+
+/// One box with arrows to three others, which share the side they start at.
+fn fan() -> Sheet {
+    let mut s = Sheet::blank("Fan");
+    for (text, at) in [
+        ("top", pos2(400., 100.)),
+        ("left", pos2(100., 400.)),
+        ("middle", pos2(401., 400.)),
+        ("right", pos2(700., 400.)),
+    ] {
+        let mut n = Node::new(s.next(), Kind::Process, at, 1);
+        n.text = text.into();
+        s.nodes.push(n);
+    }
+    for to in 1..4 {
+        let l = Link::new(s.next(), s.nodes[0].id, s.nodes[to].id);
+        s.links.push(l);
+    }
+    s
+}
+
+#[test]
+fn arrows_that_only_run_differently_are_no_difference() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old.drawio");
+    std::fs::write(&old, drawio::encode(&[fan()])).unwrap();
+    let mut w = Window::new(1310., 752.);
+    open(&mut w, &old);
+    let ctx = w.ctx.clone();
+    w.e.compare_file(&ctx, &old);
+    w.frame(vec![]);
+    assert_eq!(canvas_marks(&mut w), (vec![], Rect::NOTHING));
+
+    // The box goes to the other side, so all arrows change places.
+    let before = routing::routes(w.e.sheet());
+    let left = w.e.sheet().nodes[1].id;
+    w.e.sheet_mut().nodes[1].rect = Rect::from_center_size(pos2(1000., 400.), vec2(120., 60.));
+    w.frame(vec![]);
+    let after = routing::routes(w.e.sheet());
+    assert!(
+        (0..3).all(|i| before[i] != after[i]),
+        "{before:?} {after:?}"
+    );
+    let marks = w.e.compare.as_ref().unwrap().marks().unwrap();
+    assert_eq!(marks.node_marks.keys().collect::<Vec<_>>(), [&left]);
+    assert!(marks.link_marks.is_empty() && marks.ghost_links.is_empty());
+}
+
+#[test]
+fn marked_arrows_follow_the_line_that_is_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let [old, new] = ["old", "new"].map(|n| dir.path().join(format!("{n}.drawio")));
+    let first = fan();
+    std::fs::write(&old, drawio::encode(std::slice::from_ref(&first))).unwrap();
+    // One arrow is changed, one is removed and one is new.
+    let mut s = first.clone();
+    s.links[0].width = 4.;
+    s.links.remove(1);
+    s.links
+        .push(Link::new(s.next(), s.nodes[1].id, s.nodes[3].id));
+    std::fs::write(&new, drawio::encode(std::slice::from_ref(&s))).unwrap();
+
+    let mut w = Window::new(1310., 752.);
+    open(&mut w, &new);
+    let ctx = w.ctx.clone();
+    w.e.compare_file(&ctx, &old);
+    w.frame(vec![]);
+    let paths = routing::routes(w.e.sheet());
+    let mut want = vec![
+        (diff::CHANGED, round(paths[0].iter().copied())),
+        (diff::ADDED, round(paths[2].iter().copied())),
+    ];
+    want.sort();
+    assert_eq!(canvas_marks(&mut w).0, want);
+    let marks = w.e.compare.as_ref().unwrap().marks().unwrap();
+    assert_eq!(marks.ghost_links, [routing::routes(&first)[1].clone()]);
+    // The command draws the same lines.
+    assert_same(&mut w, &[old, new], 0);
 }

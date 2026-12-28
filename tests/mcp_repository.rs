@@ -153,3 +153,17 @@ fn the_bundle_names_every_tool() {
         names(field(&bundle, "tools"))
     );
 }
+
+#[test]
+fn a_file_that_can_only_be_read_is_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    package(dir.path(), "app", "");
+    for name in ["a.d2", "a.puml", "a.vsdx"] {
+        let file = dir.path().join(name);
+        fs::write(&file, "a -> b").unwrap();
+        let args = format!(r#""repo":".","path":"{name}","write":true"#);
+        let e = call(dir.path(), &args).unwrap_err();
+        assert!(e.contains("must be a .drawio or .mmd"), "{e}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a -> b");
+    }
+}
