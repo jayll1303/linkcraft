@@ -24,7 +24,8 @@ Every line falls in one of three groups:
 
 PlantUML has no line that names the type, so LinkCraft decides as PlantUML does:
 a text that reads as a sequence diagram is one, and anything else is made of
-classes or components. `A -> B` alone is a sequence diagram.
+classes or components. `A -> B` alone is a sequence diagram. In a class diagram
+`Title --> A` and `Title : text` are about a class with that name, as in PlantUML.
 
 `@startuml` and `@enduml` may be missing. Text outside of them is ignored.
 
@@ -65,7 +66,7 @@ classes or components. `A -> B` alone is a sequence diagram.
 | Members in `{ }` and as `A : member` | `{field}`, `{method}`, `{static}` and `{abstract}` are taken off. |
 | `package`, `namespace`, nested `{ }`, and names such as `shop.web.Cart` | Containers. As in PlantUML, a class declared in two packages is two classes. |
 | `set separator none`, `set separator ::` | |
-| `A "1" *-- "many" B : has >` | |
+| `A "1" *-- "many" B : has >`, `A [key] --> B` | |
 
 ## Drawn in component, deployment and use case diagrams
 
@@ -108,6 +109,7 @@ and a Process shape here.
 - Ends such as `+--`, `#--`, `}--` and `0--` (drawn without a mark)
 - Lines between the members of a class such as `--` and `==`
 - `note on link`
+- The member in `A::id --> B::id`
 - In sequence diagrams: `autonumber`, `box`, `create` (the life line starts at
   the top), `newpage`, spaces such as `|||`, `...` without a text, the circle in
   `->o`, half arrow heads such as `-\` (drawn whole), the slope in `->(10)`, the cross
@@ -130,4 +132,4 @@ and a Process shape here.
 - `else` in `opt`, `loop`, `break` and `group`
 - A line this page does not name
 - More than 3,000 shapes and connections, or containers and blocks nested more
-  than 64 deep
+  than 64 deep, or names that add up to more than 4 MB with those of their packages

@@ -147,10 +147,11 @@ impl Source {
         Ok(out)
     }
 
-    /// The next line that is not about the look of the page.
-    pub fn next(&mut self) -> Res<Option<(usize, String)>> {
+    /// The next line that is not about the look of the page. `own` lines belong to the
+    /// diagram even when they start like a command, such as `Title --> A`.
+    pub fn next(&mut self, own: impl Fn(&str) -> bool) -> Res<Option<(usize, String)>> {
         while let Some((line, text)) = self.raw() {
-            if !self.common(line, &text)? {
+            if own(&text) || !self.common(line, &text)? {
                 return Ok(Some((line, text)));
             }
         }
@@ -484,30 +485,39 @@ pub(super) struct LineStyle {
 }
 
 impl LineStyle {
-    /// Read the style at the start of `text`, if there is one.
-    pub fn take<'a>(&mut self, text: &'a str, line: usize, notes: &mut Notes) -> Option<&'a str> {
-        let Some(inside) = text.strip_prefix('[') else {
-            return Some(text);
+    /// Read the style at the start of `text`, if there is one. In `A <-[Web]` the
+    /// brackets are a component.
+    pub fn take<'a>(&mut self, text: &'a str, line: usize, notes: &mut Notes) -> &'a str {
+        let found = text.strip_prefix('[').and_then(|t| t.split_once(']'));
+        let Some((all, rest)) = found else {
+            return text;
         };
-        let (all, rest) = inside.split_once(']')?;
-        for part in all.split([',', ';']) {
-            let part = part.trim();
+        let parts = || all.split([',', ';']).map(str::trim);
+        let thickness = |part: &str| part.strip_prefix("thickness=")?.parse::<u32>().ok();
+        let is_style = |part: &str| {
+            let words = [
+                "dashed", "dotted", "bold", "hidden", "plain", "norank", "single", "node", "nonode",
+            ];
+            words.contains(&part) || part.starts_with('#') || thickness(part).is_some()
+        };
+        if !parts().all(is_style) {
+            return text;
+        }
+        for part in parts() {
             match part {
                 "dashed" | "dotted" => self.dashed = true,
                 "bold" => self.width = Some(3.),
                 "hidden" => self.hidden = true,
-                "plain" | "norank" | "single" | "node" | "nonode" => {}
                 _ => {
                     if let Some(name) = part.strip_prefix('#') {
                         self.color = paint(name, line, notes).or(self.color);
-                    } else {
-                        let n = part.strip_prefix("thickness=")?.parse::<u32>().ok()?;
+                    } else if let Some(n) = thickness(part) {
                         self.width = Some(n.clamp(1, 15) as f32);
                     }
                 }
             }
         }
-        Some(rest)
+        rest
     }
 }
 

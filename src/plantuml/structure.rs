@@ -6,7 +6,7 @@ use crate::{
     layout::Direction,
     mermaid::class_box,
     model::{Head, Kind, Link, Sheet, COLORS},
-    text_import::{fit, shape, Import, MAX_ITEMS},
+    text_import::{fit, shape, Import, MAX_ITEMS, MAX_TEXT},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +51,8 @@ struct Item {
     name: String,
     parent: usize,
     depth: usize,
+    /// Length of the names from the outermost package on.
+    path: usize,
     kind: Option<Kind>,
     text: String,
     /// `<<interface>>` lines above the name of a class.
@@ -95,6 +97,8 @@ struct Doc {
     /// What a `note left` without a name is about.
     last: Option<usize>,
     dir: Direction,
+    /// Bytes of the paths so far.
+    paths: usize,
 }
 
 pub(super) fn read(src: Source, classes: bool) -> Res<Import> {
@@ -109,8 +113,9 @@ pub(super) fn read(src: Source, classes: bool) -> Res<Import> {
         open: vec![],
         last: None,
         dir: Direction::TopDown,
+        paths: 0,
     };
-    while let Some((line, text)) = d.src.next()? {
+    while let Some((line, text)) = d.src.next(|text| classes && is_class_line(text))? {
         d.statement(line, &text)?;
         if d.items.len() + d.wires.len() > MAX_ITEMS {
             return super::too_many(line);
@@ -194,11 +199,20 @@ impl Doc {
         if self.items.len() > MAX_ITEMS {
             return super::too_many(line);
         }
+        let path = match self.classes {
+            true => self.items[parent].path + name.len() + 1,
+            false => name.len(),
+        };
+        self.paths += path;
+        if self.paths > MAX_TEXT {
+            return refuse(line, "the names are too long");
+        }
         let id = self.items.len();
         self.items.push(Item {
             name: name.to_string(),
             parent,
             depth,
+            path,
             text: plain(name),
             ..Default::default()
         });
@@ -590,7 +604,7 @@ impl Doc {
                 return unknown(line, text);
             };
             let target = self.find(&target, false, line)?;
-            rest = skip_member(more);
+            rest = self.skip_member(more, line);
             Some(target)
         } else if self.last.is_some() {
             self.last
@@ -645,6 +659,15 @@ impl Doc {
         Ok(id)
     }
 
+    fn skip_member<'a>(&mut self, text: &'a str, line: usize) -> &'a str {
+        let rest = skip_member(text);
+        if rest.len() < text.len() {
+            let what = "the member at the end of a connection is left out";
+            self.src.notes.add(line, what);
+        }
+        rest
+    }
+
     /// A connection, a shape in brackets, or `Class : member`.
     fn connect(&mut self, line: usize, text: &str) -> Res<()> {
         if self.classes && text.starts_with('(') && !text.starts_with("()") {
@@ -657,13 +680,13 @@ impl Doc {
             return unknown(line, text);
         };
         // `Class::member`
-        let mut rest = skip_member(after_first);
+        let mut rest = self.skip_member(after_first, line);
         let mut end_labels: [String; 2] = Default::default();
         if self.classes {
             rest = qualifier(rest, &mut end_labels[0]);
         }
         if let Some((label, after)) = quoted(rest) {
-            end_labels[0] = plain(label);
+            add_label(&mut end_labels[0], label);
             rest = after;
         }
         let Some((link, target)) = arrow(rest, line, &mut self.src.notes) else {
@@ -701,14 +724,15 @@ impl Doc {
         // In `A -- "1" B` the text is a label, in `A -- "B"` the name.
         let label = quoted(rest).filter(|(_, r)| self.term(r, name).is_some() && !is_label(r));
         if let Some((label, after)) = label {
-            end_labels[1] = plain(label);
+            add_label(&mut end_labels[1], label);
             rest = after;
         }
         let Some((second, rest)) = self.term(rest, name) else {
             return unknown(line, text);
         };
         let mut marks = Marks::default();
-        let rest = marks.take(skip_member(rest), line, &mut self.src.notes);
+        let rest = self.skip_member(rest, line);
+        let rest = marks.take(rest, line, &mut self.src.notes);
         if !rest.is_empty() && !rest.starts_with(':') {
             return unknown(line, text);
         }
@@ -835,11 +859,42 @@ fn skip_member(text: &str) -> &str {
         None => first_word(member).1,
     }
 }
+/// Put how many there are behind the `[id]` of an end.
+fn add_label(label: &mut String, text: &str) {
+    *label = format!("{label} {}", plain(text)).trim_start().to_string();
+}
+
+/// Is this a connection or a `Class : member`? In a class diagram these come before
+/// commands such as `title`, so that a class can have the name of one.
+fn is_class_line(text: &str) -> bool {
+    let whole = || {
+        let (_, rest) = name(text)?;
+        if rest.starts_with(':') && !rest.starts_with("::") {
+            return Some(());
+        }
+        let mut label = String::new();
+        let mut notes = Default::default();
+        let rest = qualifier(skip_member(rest), &mut label);
+        let rest = quoted(rest).map_or(rest, |(_, rest)| rest);
+        let (_, rest) = arrow(rest, 0, &mut notes)?;
+        let rest = qualifier(rest, &mut label);
+        let (_, after) = name(rest)?;
+        // The first text in quotes is a label when a name follows.
+        let after = match rest.starts_with('"') {
+            true => name(after).map_or(after, |(_, rest)| rest),
+            false => after,
+        };
+        let rest = Marks::default().take(skip_member(after), 0, &mut notes);
+        (rest.is_empty() || rest.starts_with(':')).then_some(())
+    };
+    whole().is_some()
+}
+
 /// `[id]` between a class and its connection.
 fn qualifier<'a>(text: &'a str, label: &mut String) -> &'a str {
     match text.strip_prefix('[').and_then(|t| t.split_once(']')) {
         Some((inside, rest)) => {
-            *label = plain(inside);
+            *label = format!("[{}]", plain(inside));
             rest.trim_start()
         }
         None => text,
@@ -930,7 +985,7 @@ fn arrow<'a>(
     let (one, mut rest) = body(&text[mark.len()..]);
     let mut style = LineStyle::default();
     let mut said = crate::text_import::Notes::default();
-    rest = style.take(rest, line, &mut said)?;
+    rest = style.take(rest, line, &mut said);
     let goes_on = |r: &str| r.starts_with(|c| is_body(c) || c == '[' || c == '(' || c == '0');
     let directions = [
         "left", "right", "up", "down", "le", "ri", "do", "l", "r", "u", "d",
@@ -952,7 +1007,7 @@ fn arrow<'a>(
         }
     }
     if rest.starts_with('[') {
-        rest = style.take(rest, line, &mut said)?;
+        rest = style.take(rest, line, &mut said);
     }
     let (two, rest) = body(rest);
     let (mark, end) = ENDS.iter().find(|(mark, _)| {

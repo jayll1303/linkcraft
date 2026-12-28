@@ -313,6 +313,74 @@ fn every_shape_of_the_documentation_is_read() {
 }
 
 #[test]
+fn a_class_can_have_the_name_of_a_command() {
+    for word in [
+        "Title", "Header", "Show", "Scale", "Legend", "Hide", "Caption",
+    ] {
+        let s = read(&format!("class A\n{word} --> A : uses\n{word} : +text"));
+        assert_eq!(links(&s), [format!("{word} > A: uses")]);
+        assert_eq!(node(&s, word).text, format!("{word}\n+text"));
+        assert_eq!(s.name, "PlantUML Diagram");
+        let s = read(&format!(
+            "class A\nA \"1\" --> \"2\" {word}\n{word} \"3\" -- A"
+        ));
+        assert_eq!(s.links.len(), 2, "{word}");
+        assert_eq!(s.links[1].end_labels[0], "3");
+    }
+    // These stay commands.
+    for title in [
+        "title My classes",
+        "title A --> the rest of it",
+        "title -- Shop --",
+    ] {
+        let s = read(&format!("class A\n{title}"));
+        assert_eq!((s.nodes.len(), s.links.len()), (1, 0), "{title}");
+        assert_eq!(s.name, title[6..]);
+    }
+    let s = read("class A\nlegend\nTitle --> A\nend legend\nscale 1.5\nhide A");
+    assert_eq!((s.nodes.len(), s.links.len()), (1, 0));
+    // In the other diagrams the command comes first.
+    assert_eq!(read("Title -> B\nA -> B").name, "-> B");
+}
+
+#[test]
+fn components_can_follow_people_and_queues() {
+    for (source, want) in [
+        ("actor User\nUser --> [Web]", "User > Web: "),
+        ("database DB\nDB <-- [Web]", "DB > Web: "),
+        ("queue Q\nQ -> [Worker] : job", "Q > Worker: job"),
+        ("actor User\n[Web] --> User", "Web > User: "),
+        ("actor User\nUser --> [Web] #red", "User > Web: "),
+        ("actor User\nUser <-[Web]", "User > Web: "),
+    ] {
+        assert_eq!(links(&read(source)), [want], "{source}");
+    }
+    let edge = "a message from or to the edge of the page is not supported";
+    for line in [
+        "A ->]",
+        "A ->] : x",
+        "A -->]++ : x",
+        "A ->] ++ #red",
+        "A ->?",
+        "A <-[ : x",
+        "[-> A",
+        "[-> A : x",
+        "[<- A ++",
+        "?-> A : x",
+    ] {
+        let e = error(&format!("participant A\n{line}"));
+        assert_eq!(e, format!("Line 2: {edge}."), "{line}");
+    }
+}
+
+#[test]
+fn both_labels_of_an_end_are_kept() {
+    let s = read("HashMap [id: Long] \"1\" --> \"0..*\" Customer\nA [k] -- [l] B");
+    assert_eq!(s.links[0].end_labels, ["[id: Long] 1", "0..*"]);
+    assert_eq!(s.links[1].end_labels, ["[k]", "[l]"]);
+}
+
+#[test]
 fn the_type_of_diagram_follows_from_the_lines() {
     let kinds = |source: &str| -> Vec<Kind> { read(source).nodes.iter().map(|n| n.kind).collect() };
     assert_eq!(kinds("A -> B"), [Kind::Lifeline; 2]);
@@ -379,6 +447,10 @@ fn what_is_left_out_is_told() {
         (
             "class A {\none\n--\ntwo\n}",
             "Line 3: a line between members is left out.",
+        ),
+        (
+            "class Order\nOrder::customerId --> Customer::id",
+            "Line 2: the member at the end of a connection is left out.",
         ),
         ("A +-- B", "the mark at the end of a line is left out."),
         (
@@ -509,6 +581,10 @@ fn large_and_deep_files_are_refused_quickly() {
     assert!(error(&"loop\n".repeat(70)).contains("64 deep"));
     let dotted = format!("class {}x", "a.".repeat(70));
     assert!(error(&dotted).contains("64 deep"));
+    let long = "x".repeat(100_000);
+    let inside: String = (0..1_000).map(|i| format!("class n{i}\n")).collect();
+    let e = error(&format!("package {long} {{\n{inside}}}"));
+    assert!(e.contains("the names are too long"), "{e}");
     for flood in [
         "[", "(", ":", "\"", "'", "/'", "/'x'/", "<", "<<", "[[", "**", "-", ".", "a.", "#", "$",
         "\\", "\\\n", "{", "{\n", "<b>", "A -> B ", "=", "|", "note ", "}\n", "\"a\" ",

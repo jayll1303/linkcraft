@@ -69,7 +69,7 @@ pub(super) fn read(src: Source) -> Res<Import> {
         blocks: vec![],
         auto: false,
     };
-    while let Some((line, text)) = p.src.next()? {
+    while let Some((line, text)) = p.src.next(|_| false)? {
         p.statement(line, &text)?;
         if p.sheet.nodes.len() + p.sheet.links.len() > MAX_ITEMS {
             return super::too_many(line);
@@ -208,8 +208,15 @@ impl Parser {
     fn message(&mut self, line: usize, text: &str) -> Res<()> {
         let edge = |c: char| matches!(c, '[' | ']' | '?');
         let to_edge = "a message from or to the edge of the page is not supported";
+        // After the edge there is only a label: `[Web]` is a component.
+        let ends_there = |rest: &str| {
+            let rest = rest.trim_start_matches(['+', '-', '*', '!']).trim_start();
+            let rest = rest.strip_prefix('#').map_or(rest, |r| first_word(r).1);
+            rest.is_empty() || rest.starts_with(':')
+        };
         if let Some(rest) = text.strip_prefix(edge) {
-            if self.arrow(line, rest).is_some() {
+            let target = self.arrow(line, rest).and_then(|(_, target)| name(target));
+            if target.is_some_and(|(_, rest)| ends_there(rest)) {
                 return refuse(line, to_edge);
             }
         }
@@ -221,8 +228,11 @@ impl Parser {
         let Some((arrow, target)) = ends.and_then(|rest| self.arrow(line, rest)) else {
             return unknown(line, text);
         };
-        if target.starts_with(edge) {
-            return refuse(line, to_edge);
+        if let Some(rest) = target.strip_prefix(edge) {
+            return match ends_there(rest.trim_start()) {
+                true => refuse(line, to_edge),
+                false => unknown(line, text),
+            };
         }
         if name(target).is_none() {
             return unknown(line, text);
@@ -312,7 +322,7 @@ impl Parser {
         let mut style = LineStyle::default();
         // Notes about the style only count when the line is a message.
         let mut notes = crate::text_import::Notes::default();
-        rest = style.take(rest, line, &mut notes)?;
+        rest = style.take(rest, line, &mut notes);
         dashes += rest.len();
         rest = rest.trim_start_matches('-');
         dashes -= rest.len();
