@@ -8,7 +8,9 @@ Usage: linkcraft repo <folder> [--output <file.drawio|mmd>] [--write] [options]
 Without --output, lists what a diagram of the repository contains.
 Without --write, shows what would change in the file.
 
-  --detail packages|folders   What a new diagram has a box for
+  --detail packages|folders|modules
+                              What a new diagram has a box for. modules are those
+                              of one Rust package
   --only <folder>             Draw only this folder (repeatable; . for everything)
   --exclude <folder>          Leave this folder out (repeatable)
   --rename <old>=<new>        Keep the box of a package that was moved and renamed

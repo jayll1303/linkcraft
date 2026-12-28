@@ -11,6 +11,7 @@ use std::{
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_MANIFESTS: usize = 2_000;
 const MAX_ENTRIES: usize = 200_000;
+const MAX_SOURCES: usize = 5_000;
 const MAX_DEPTH: usize = 32;
 /// Folders of tools and of code that belongs to others.
 const SKIPPED: [&str; 4] = ["target", "node_modules", "vendor", "dist"];
@@ -235,9 +236,57 @@ impl Tree {
         last.map_or(folder, |m| if folder { m.is_dir() } else { m.is_file() })
     }
 
-    /// Does `folder` still have files that are not leftovers of tools? A folder that
-    /// cannot be looked at counts as one that has.
+    /// Every Rust file below `folder`, and how many links were passed over.
+    pub fn sources(&self, folder: &str) -> Result<(Vec<String>, usize), String> {
+        let (mut files, mut links) = (vec![], 0);
+        if !self.is_real(folder, true) {
+            return Ok((files, links));
+        }
+        let mut todo = vec![(folder.to_string(), 0)];
+        while let Some((at, depth)) = todo.pop() {
+            if depth > MAX_DEPTH {
+                return Err(format!(
+                    "'{at}' is more than 32 folders deep. {NOTHING_WRITTEN}"
+                ));
+            }
+            let failed =
+                |e: std::io::Error| format!("'{at}' cannot be read: {e}. {NOTHING_WRITTEN}");
+            for entry in fs::read_dir(self.root.join(&at)).map_err(failed)? {
+                let entry = entry.map_err(failed)?;
+                let kind = entry.file_type().map_err(failed)?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let path = file_in(&at, name);
+                if kind.is_symlink() {
+                    links += 1;
+                } else if kind.is_dir() {
+                    todo.push((path, depth + 1));
+                } else if name.ends_with(".rs") {
+                    files.push(path);
+                }
+            }
+            if files.len() + todo.len() > MAX_SOURCES {
+                return Err(format!(
+                    "'{folder}' has more than 5,000 Rust files. {NOTHING_WRITTEN}"
+                ));
+            }
+        }
+        files.sort();
+        Ok((files, links))
+    }
+
+    /// Does `folder` still have files that are not leftovers of tools, or is there a
+    /// Rust file with its name? What cannot be looked at counts as a file.
     pub fn has_files(&self, folder: &str) -> bool {
+        let beside = fs::symlink_metadata(self.root.join(format!("{folder}.rs")));
+        if !folder.is_empty() && beside.is_ok_and(|m| !m.is_dir()) {
+            return true;
+        }
+        // A link is not followed, so what it leads to is not known.
+        let itself = fs::symlink_metadata(self.root.join(folder));
+        if itself.is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
         let mut todo = vec![self.root.join(folder)];
         while let Some(at) = todo.pop() {
             let entries = match fs::read_dir(&at) {

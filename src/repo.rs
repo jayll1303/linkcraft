@@ -8,6 +8,7 @@ mod cli;
 mod glob;
 mod graph;
 pub(crate) mod merge;
+mod modules;
 mod place;
 mod services;
 mod tree;
@@ -19,7 +20,7 @@ pub use merge::Report;
 pub use tree::Part;
 
 use crate::repo_marks::Record;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 use tree::Tree;
 
 /// What to draw.
@@ -34,6 +35,8 @@ pub struct Options {
 pub(crate) struct Repository {
     pub graph: Graph,
     tree: Tree,
+    /// Modules that are there and are left out on purpose.
+    not_drawn: BTreeSet<String>,
 }
 
 impl Repository {
@@ -72,15 +75,59 @@ impl Repository {
                     .into(),
             );
         }
+        let wanted = saved.as_ref().map(View::detail).or(options.detail);
+        if wanted == Some(Detail::Modules) {
+            return Self::modules(tree, &found, saved, part);
+        }
         found.notes.append(&mut tree.notes);
         Ok(Self {
             graph: found.graph(options.detail, saved, part),
             tree,
+            not_drawn: BTreeSet::new(),
+        })
+    }
+
+    fn modules(
+        tree: Tree,
+        found: &graph::Found,
+        saved: Option<View>,
+        part: Part,
+    ) -> Result<Self, String> {
+        let package = modules::choose(found, saved.as_ref(), &part)?;
+        let library = &found.crate_names[&package.place];
+        let read = modules::read(&tree, &package.place, library)?;
+        let (items, arrows) = modules::condense(&read.modules, &read.arrows);
+        let mut notes = vec![format!(
+            "{} uses between modules are drawn as {} arrows. The others follow from these or are \
+             inside a group. They come from the text of the code, so uses through macros and \
+             re-exports can be missing.",
+            read.arrows.len(),
+            arrows.len()
+        )];
+        if read.links > 0 {
+            notes.push(format!(
+                "Links to other places were not followed: {}.",
+                read.links
+            ));
+        }
+        Ok(Self {
+            graph: Graph {
+                view: View::Modules {
+                    folder: package.place,
+                    name: package.name,
+                },
+                part,
+                items,
+                arrows,
+                notes,
+            },
+            tree,
+            not_drawn: read.tests,
         })
     }
 
     pub fn has_files(&self, folder: &str) -> bool {
-        self.tree.has_files(folder)
+        !self.not_drawn.contains(folder) && self.tree.has_files(folder)
     }
 }
 
