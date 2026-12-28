@@ -2,7 +2,7 @@
 //! there moves; groups only grow.
 
 use crate::{
-    layout::{self, Direction},
+    layout,
     model::{Id, Sheet},
 };
 use eframe::egui::{pos2, vec2, Pos2, Rect, Vec2};
@@ -17,7 +17,7 @@ const PAD: (Vec2, Vec2) = (vec2(28., 52.), vec2(28., 26.));
 /// Give the shapes in `todo` a place. The others of `added` have one.
 pub(super) fn all(sheet: &mut Sheet, todo: &[Id], added: &HashSet<Id>) {
     if sheet.nodes.iter().all(|n| added.contains(&n.id)) {
-        return layout::apply(sheet, Direction::TopDown);
+        return layout::apply_with_room(sheet);
     }
     let mut open: HashSet<Id> = todo.iter().copied().collect();
     let fresh: HashSet<Id> = open.intersection(added).copied().collect();
@@ -104,7 +104,7 @@ fn arrange(sheet: &mut Sheet, ids: &[Id]) {
     if let Some(root) = part.nodes.iter_mut().find(|n| n.id == ids[0]) {
         root.parent = None;
     }
-    layout::apply(&mut part, Direction::TopDown);
+    layout::apply_with_room(&mut part);
     for new in part.nodes {
         let Some(n) = sheet.nodes.iter_mut().find(|n| n.id == new.id) else {
             continue;

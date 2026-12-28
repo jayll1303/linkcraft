@@ -1,139 +1,56 @@
 use eframe::egui::{Pos2, Rect};
 use linkcraft::{
     export,
-    model::{End, Id as Item, Kind, Link, Look, Node, Sheet},
+    model::{Id as Item, Kind, Link, Look, Node, Sheet},
+    routing::Routes,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) struct CachedRoute {
-    from: Item,
-    to: Item,
-    elbow: bool,
-    waypoints: Vec<Pos2>,
-    ends: [End; 2],
     pub(super) pts: Vec<Pos2>,
     pub(super) bounds: Rect,
 }
 
+/// Paths of the page on the canvas. They depend on each other, so they are kept in
+/// line with the whole page at once.
 #[derive(Default)]
 pub(super) struct RouteCache {
     page: usize,
-    initialized: bool,
-    node_geo: HashMap<Item, (Rect, Kind, Option<Item>)>,
+    routes: Routes,
     entries: HashMap<Item, CachedRoute>,
-    #[cfg(test)]
-    hits: u64,
-    #[cfg(test)]
-    misses: u64,
 }
 
 impl RouteCache {
     pub(super) fn sync(&mut self, page: usize, sheet: &Sheet) {
-        if !self.initialized || self.page != page {
-            self.page = page;
-            self.initialized = true;
-            self.node_geo.clear();
-            self.entries.clear();
-            for n in &sheet.nodes {
-                self.node_geo.insert(n.id, (n.rect, n.kind, n.parent));
-            }
+        if self.page != page {
+            *self = Self {
+                page,
+                ..Self::default()
+            };
+        }
+        if !self.routes.update(sheet) {
             return;
         }
-
-        let mut dirty_ids: HashSet<Item> = HashSet::new();
-        let mut dirty_rects: Vec<Rect> = Vec::new();
-        let mut seen: HashSet<Item> = HashSet::with_capacity(sheet.nodes.len());
-
-        for n in &sheet.nodes {
-            seen.insert(n.id);
-            let geo = (n.rect, n.kind, n.parent);
-            match self.node_geo.get(&n.id) {
-                Some(&prev) if prev == geo => {}
-                Some(&(old_rect, _, _)) => {
-                    dirty_ids.insert(n.id);
-                    dirty_rects.push(old_rect.expand(36.));
-                    dirty_rects.push(n.rect.expand(36.));
-                    self.node_geo.insert(n.id, geo);
-                }
-                None => {
-                    dirty_ids.insert(n.id);
-                    dirty_rects.push(n.rect.expand(36.));
-                    self.node_geo.insert(n.id, geo);
-                }
-            }
-        }
-
-        if seen.len() < self.node_geo.len() {
-            self.node_geo.retain(|id, (old_rect, _, _)| {
-                if seen.contains(id) {
-                    true
-                } else {
-                    dirty_ids.insert(*id);
-                    dirty_rects.push(old_rect.expand(36.));
-                    false
-                }
-            });
-        }
-
-        if !dirty_ids.is_empty() {
-            self.entries.retain(|_, cached| {
-                if dirty_ids.contains(&cached.from) || dirty_ids.contains(&cached.to) {
-                    return false;
-                }
-                let expanded = cached.bounds.expand(24.);
-                !dirty_rects.iter().any(|dr| dr.intersects(expanded))
-            });
-        }
-
-        if self.entries.len() > sheet.links.len() {
-            let live_links: HashSet<Item> = sheet.links.iter().map(|l| l.id).collect();
-            self.entries.retain(|id, _| live_links.contains(id));
-        }
+        self.entries = (sheet.links.iter().zip(self.routes.paths()))
+            .map(|(link, pts)| {
+                let bounds = pts.iter().fold(Rect::NOTHING, |b, &p| {
+                    b.union(Rect::from_center_size(p, eframe::egui::Vec2::ZERO))
+                });
+                let pts = pts.clone();
+                (link.id, CachedRoute { pts, bounds })
+            })
+            .collect();
     }
 
-    pub(super) fn path_for(&mut self, link: &Link, sheet: &Sheet) -> &CachedRoute {
-        let hit = self.entries.get(&link.id).is_some_and(|c| {
-            c.from == link.from
-                && c.to == link.to
-                && c.elbow == link.elbow
-                && c.waypoints == link.waypoints
-                && c.ends == link.ends
-        });
-        if hit {
-            #[cfg(test)]
-            {
-                self.hits += 1;
-            }
-            return self.entries.get(&link.id).unwrap();
-        }
-        #[cfg(test)]
-        {
-            self.misses += 1;
-        }
-        let pts = link.path(sheet);
-        let bounds = pts.iter().fold(Rect::NOTHING, |b, &p| {
-            b.union(Rect::from_center_size(p, eframe::egui::Vec2::ZERO))
-        });
-        self.entries.insert(
-            link.id,
-            CachedRoute {
-                from: link.from,
-                to: link.to,
-                elbow: link.elbow,
-                waypoints: link.waypoints.clone(),
-                ends: link.ends,
-                pts,
-                bounds,
-            },
-        );
-        self.entries.get(&link.id).unwrap()
+    /// The path of a connector of the page given to `sync`.
+    pub(super) fn get(&self, id: Item) -> Option<&CachedRoute> {
+        self.entries.get(&id)
     }
 
-    pub(super) fn hit_test(&mut self, link: &Link, sheet: &Sheet, p: Pos2, radius: f32) -> bool {
-        let cached = self.path_for(link, sheet);
-        if cached.pts.len() < 2 {
+    pub(super) fn hit_test(&self, link: &Link, p: Pos2, radius: f32) -> bool {
+        let Some(cached) = self.get(link.id).filter(|c| c.pts.len() > 1) else {
             return false;
-        }
+        };
         let margin = if link.text.is_empty() {
             radius
         } else {
@@ -150,8 +67,8 @@ impl RouteCache {
     }
 
     #[cfg(test)]
-    pub(super) fn stats(&self) -> (u64, u64) {
-        (self.hits, self.misses)
+    pub(super) fn searched(&self) -> u64 {
+        self.routes.searched()
     }
 }
 

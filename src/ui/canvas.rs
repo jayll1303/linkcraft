@@ -422,7 +422,7 @@ impl Editor {
                 return Some((link.id, i, false));
             }
         }
-        let path = link.path(self.sheet());
+        let path = &self.route_cache.get(link.id)?.pts;
         for (i, seg) in path.windows(2).enumerate() {
             if seg[0].distance(seg[1]) * self.zoom < 24. {
                 continue;
@@ -555,13 +555,12 @@ impl Editor {
             self.gesture = Gesture::Size(id, r, i);
             return;
         }
+        self.sync_routes();
         if let Some((link_id, idx, is_new)) = self.waypoint_handle(mouse) {
             self.begin();
             let insert_at = if is_new {
-                let path = self
-                    .sheet()
-                    .link(link_id)
-                    .map(|l| l.path(self.sheet()))
+                let path = (self.route_cache.get(link_id))
+                    .map(|c| c.pts.clone())
                     .unwrap_or_default();
                 let mid = path
                     .get(idx)
@@ -620,14 +619,17 @@ impl Editor {
             self.gesture = Gesture::Box(at, self.selected.clone());
         }
     }
-    fn link_at(&mut self, world: Pos2, radius: f32) -> Option<Item> {
+    fn sync_routes(&mut self) {
         let active = self.book.active;
-        let sh = &self.book.pages[active];
-        self.route_cache.sync(active, sh);
-        sh.links
+        self.route_cache.sync(active, &self.book.pages[active]);
+    }
+    fn link_at(&mut self, world: Pos2, radius: f32) -> Option<Item> {
+        self.sync_routes();
+        self.sheet()
+            .links
             .iter()
             .rev()
-            .find(|e| self.route_cache.hit_test(e, sh, world, radius))
+            .find(|e| self.route_cache.hit_test(e, world, radius))
             .map(|e| e.id)
     }
     fn drag(&mut self, mouse: Pos2, delta: Vec2, release: bool, unsnap: bool) {
@@ -1103,10 +1105,9 @@ impl Editor {
             }
         }
         for edge in &sh.links {
-            let cached = self.route_cache.path_for(edge, sh);
-            if cached.pts.len() < 2 {
+            let Some(cached) = self.route_cache.get(edge.id).filter(|c| c.pts.len() > 1) else {
                 continue;
-            }
+            };
             let is_selected = selected.contains(&edge.id);
             let screen_bounds =
                 Rect::from_min_max(to_screen(cached.bounds.min), to_screen(cached.bounds.max));

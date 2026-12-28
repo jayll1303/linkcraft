@@ -10,6 +10,7 @@ pub mod model;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod repo;
 pub mod repo_marks;
+pub mod routing;
 pub mod sandbox;
 pub mod sequence;
 pub mod templates;
