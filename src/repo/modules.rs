@@ -273,10 +273,29 @@ fn close(tokens: &[Token], at: usize) -> usize {
     tokens.len()
 }
 
-/// `#[cfg(test)]`, also together with other conditions.
+/// `#[cfg(test)]`, also when more must be true: `all(test, not(windows))`.
 fn is_for_tests(attribute: &[Token]) -> bool {
-    let has = |w: &str| attribute.contains(&Word(w));
-    attribute.get(2) == Some(&Word("cfg")) && has("test") && !has("not") && !has("any")
+    if attribute.get(2) != Some(&Word("cfg")) {
+        return false;
+    }
+    // What the open brackets belong to.
+    let mut around: Vec<Token> = vec![];
+    for pair in attribute[2..].windows(2) {
+        match pair[1] {
+            Sign('(') => around.push(pair[0]),
+            Sign(')') => {
+                around.pop();
+            }
+            Word("test") => {
+                let needed = |t: &Token| [Word("cfg"), Word("all")].contains(t);
+                if around.iter().all(needed) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Index after the item that starts at `at`.
@@ -438,11 +457,17 @@ mod tests { use crate::k; fn x() {} }
 mod in_a_file;
 #[cfg(test)]
 fn helper() -> [u8; 2] { crate::l() }
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn helper() { crate::n() }
 #[cfg(not(test))]
 fn real() { crate::m() }
+#[cfg(any(test, unix))]
+fn real() { crate::o() }
+#[cfg(all(unix, not(any(test, windows))))]
+fn real() { crate::p() }
 "###;
         let found = scan(text, "my_app");
-        assert_eq!(found.names.into_iter().collect::<Vec<_>>(), ["m"]);
+        assert_eq!(found.names.into_iter().collect::<Vec<_>>(), ["m", "o", "p"]);
         assert_eq!(found.tests.into_iter().collect::<Vec<_>>(), ["in_a_file"]);
     }
 
