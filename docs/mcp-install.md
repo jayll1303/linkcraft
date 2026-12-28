@@ -73,12 +73,13 @@ args = ["mcp", "--root", "/path/to/project"]
 
 ## A first prompt
 
-> Draw the architecture of this repository with `from_mermaid` into
-> `docs/architecture.drawio`, then run `validate_diagram` and fix any overlaps
-> with `auto_layout`.
+> Draw the architecture of this repository with `diagram_repository` into
+> `docs/architecture.drawio`.
 
-`from_mermaid` lays the diagram out for the agent, so it never has to guess
-coordinates; open the `.drawio` in LinkCraft and it live-reloads as the agent
+`diagram_repository` reads the package manifests, shows what it would draw and
+saves it after a second call; [more about it](repository-diagram.md). For any
+other diagram the agent writes Mermaid text for `from_mermaid`. Both lay the
+diagram out, so the agent never has to guess coordinates; open the `.drawio` in LinkCraft and it live-reloads as the agent
 keeps editing.
 
 ## MCP Bundle (`.mcpb`)
