@@ -3,7 +3,7 @@
   "name": "io.github.jayll1303/linkcraft",
   "title": "LinkCraft",
   "description": "Create, lay out, validate and export .drawio, Mermaid and Visio diagrams.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "websiteUrl": "https://github.com/jayll1303/linkcraft",
   "repository": {
     "url": "https://github.com/jayll1303/linkcraft",
@@ -12,8 +12,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-linux-x86_64.mcpb",
-      "version": "0.5.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.6.0/linkcraft-linux-x86_64.mcpb",
+      "version": "0.6.0",
       "fileSha256": "25e4b7833782510e4e3253a0cabc7f853c8b473f7fa95b2cf8e10d107b11b333",
       "transport": {
         "type": "stdio"
@@ -21,8 +21,8 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-macos-aarch64.mcpb",
-      "version": "0.5.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.6.0/linkcraft-macos-aarch64.mcpb",
+      "version": "0.6.0",
       "fileSha256": "293db5faae561ca769ac6d292a1a9c4f2568c11ac669d3f51d8cb857fda3a5ed",
       "transport": {
         "type": "stdio"
@@ -30,8 +30,8 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-macos-x86_64.mcpb",
-      "version": "0.5.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.6.0/linkcraft-macos-x86_64.mcpb",
+      "version": "0.6.0",
       "fileSha256": "42403914e1f9870cfe64cfdea87c5c8eed066ded646e970e8aabb8b7f636da1f",
       "transport": {
         "type": "stdio"
@@ -39,8 +39,8 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.5.0/linkcraft-windows-x64.mcpb",
-      "version": "0.5.0",
+      "identifier": "https://github.com/jayll1303/linkcraft/releases/download/v0.6.0/linkcraft-windows-x64.mcpb",
+      "version": "0.6.0",
       "fileSha256": "039de8bdff425afe1e7998b71818c69a5a9162829a37af360a43f10b7e30ccab",
       "transport": {
         "type": "stdio"
