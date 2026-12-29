@@ -68,6 +68,8 @@ pub enum StmtKind {
     Member { node: Id, text: Range<usize> },
     /// `style`, `class`, `click`, `note for`, ... : names the nodes it applies to.
     Refs(Vec<Range<usize>>),
+    /// `e1@{ animate: true }`: the name of an edge, and the links it draws.
+    EdgeRefs { name: Range<usize>, links: Vec<Id> },
     /// `linkStyle 0,1 ...`: the index list.
     LinkRefs(Range<usize>),
     /// `direction LR`.
@@ -260,10 +262,12 @@ impl SourceMap {
 }
 
 /// The name in `NAME["Label"]:::css` as it is written, and its `["Label"]`. A
-/// quoted name can hold anything.
+/// name in quotes or backticks can hold anything.
 pub(super) fn split_name(expr: &str) -> (&str, Option<&str>) {
     let expr = expr.trim();
-    let quoted = expr.strip_prefix('"').and_then(|r| r.find('"'));
+    let quoted = ['"', '`']
+        .iter()
+        .find_map(|q| expr.strip_prefix(*q)?.find(*q));
     let from = quoted.map_or(0, |end| end + 2);
     let core = match expr[from..].find(":::") {
         Some(at) => expr[..from + at].trim(),
@@ -279,12 +283,23 @@ pub(super) fn split_name(expr: &str) -> (&str, Option<&str>) {
 /// `click A ...`, `note for A ...`, `linkStyle 0 ...`), or `None` for others.
 pub(super) fn reference_kind(map: &SourceMap, stmt: &str) -> Option<StmtKind> {
     let mut words = stmt.split_whitespace();
-    let word = words.next()?.to_ascii_lowercase();
+    let first = words.next()?;
+    let word = first.to_ascii_lowercase();
+    // The first word of `rest`, or a name in backticks.
+    let name = |rest: &'_ str| -> usize {
+        let quoted = rest.strip_prefix('`').and_then(|r| r.find('`'));
+        quoted.map_or_else(
+            || rest.find(char::is_whitespace).unwrap_or(rest.len()),
+            |end| end + 2,
+        )
+    };
+    let after = stmt[first.len()..].trim_start();
     let names = match word.as_str() {
-        "style" | "class" | "click" | "callback" | "link" => words.next()?,
+        "style" | "class" | "click" | "callback" | "link" => &after[..name(after)],
         "cssclass" => words.next()?.trim_matches('"'),
         "note" if words.next()?.eq_ignore_ascii_case("for") => {
-            words.next()?.split('"').next().unwrap_or("")
+            let after = after[3..].trim_start();
+            after[..name(after)].split('"').next().unwrap_or("")
         }
         "linkstyle" => {
             let list = words.next()?;
@@ -317,8 +332,12 @@ impl SourceMap {
     /// Everything in `source` that stands for something in `sheet`, both read from
     /// it by [`super::locate`]. Within a statement nodes come before connectors.
     pub fn marks(&self, source: &str, sheet: &Sheet) -> Vec<Mark> {
-        let by_key: HashMap<&str, Id> =
+        let mut by_key: HashMap<&str, Id> =
             sheet.nodes.iter().map(|n| (n.key.as_str(), n.id)).collect();
+        // A name in quotes is not its key.
+        for m in self.stmts.iter().flat_map(Stmt::mentions) {
+            by_key.entry(&source[m.key.clone()]).or_insert(m.node);
+        }
         let links: Vec<&HopLink> = self.links().collect();
         let mut out = vec![];
         for s in &self.stmts {
@@ -350,6 +369,11 @@ impl SourceMap {
                         if let Some(id) = by_key.get(&source[r.clone()]) {
                             add(*id, r);
                         }
+                    }
+                }
+                StmtKind::EdgeRefs { name, links } => {
+                    for id in links {
+                        add(*id, name);
                     }
                 }
                 StmtKind::LinkRefs(list) => {

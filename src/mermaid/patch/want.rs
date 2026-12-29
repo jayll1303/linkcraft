@@ -31,7 +31,7 @@ pub(super) struct View {
     pub ids: HashMap<String, Id>,
     /// Nodes and links as an encode/decode trip would give them back.
     pub canon: Option<Sheet>,
-    /// Entity names that need quotes, by label.
+    /// Entity names in quotes and class names in backticks, by label.
     pub quoted: HashMap<String, String>,
 }
 
@@ -53,10 +53,15 @@ impl View {
         let ids = labels.iter().map(|(id, l)| (l.clone(), *id)).collect();
         let canon = canonical(&parsed.sheet, parsed.flavor);
         let mut quoted = HashMap::new();
-        if parsed.flavor == Flavor::Er {
+        let quote = match parsed.flavor {
+            Flavor::Er => Some('"'),
+            Flavor::Class => Some('`'),
+            _ => None,
+        };
+        if let Some(quote) = quote {
             for m in parsed.map.stmts.iter().flat_map(Stmt::mentions) {
                 let name = &text[m.key.clone()];
-                let label = labels.get(&m.node).filter(|_| name.starts_with('"'));
+                let label = labels.get(&m.node).filter(|_| name.starts_with(quote));
                 if let Some(label) = label.filter(|l| *l != name) {
                     quoted.entry(label.clone()).or_insert(name.to_string());
                 }
@@ -90,6 +95,13 @@ impl View {
 
     pub fn label(&self, id: Id) -> &str {
         self.labels.get(&id).map_or("", String::as_str)
+    }
+
+    /// The node a statement names, in quotes or not.
+    pub fn named(&self, written: &str) -> Option<Id> {
+        let quoted = || self.quoted.iter().find(|(_, name)| *name == written);
+        let id = self.ids.get(written);
+        id.or_else(|| self.ids.get(quoted()?.0)).copied()
     }
 
     pub fn pair(&self, l: &Link) -> Pair {
@@ -441,7 +453,7 @@ impl Want {
         match self.flavor {
             Flavor::Flowchart => vec![format_node(&n.key, &n.node)],
             Flavor::Er => er::entity_lines(&n.node, self.written(&n.key)),
-            Flavor::Class => class::class_lines(&n.node, &n.key),
+            Flavor::Class => class::class_lines(&n.node, self.written(&n.key)),
             Flavor::Sequence => vec![],
         }
     }
@@ -469,7 +481,9 @@ impl Want {
         match self.flavor {
             Flavor::Flowchart => format_link(&l.link, &l.from, &l.to),
             Flavor::Er => er::format_link(&l.link, self.written(&l.from), self.written(&l.to)),
-            Flavor::Class => class::format_link(&l.link, &l.from, &l.to),
+            Flavor::Class => {
+                class::format_link(&l.link, self.written(&l.from), self.written(&l.to))
+            }
             Flavor::Sequence => String::new(),
         }
     }

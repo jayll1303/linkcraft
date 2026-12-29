@@ -1,0 +1,15 @@
+customers: {
+  shape: sql_table
+  id: int {constraint: primary_key}
+  email: varchar(255) {constraint: unique}
+}
+orders: {
+  shape: sql_table
+  id: int {constraint: primary_key}
+  customer_id: int {constraint: [foreign_key; unique]}
+  "total": decimal
+}
+orders.customer_id -> customers.id: placed by {
+  source-arrowhead: {shape: cf-many}
+  target-arrowhead: 1 {shape: cf-one-required}
+}

@@ -31,12 +31,14 @@ fn entry(line: &str) -> Option<Entry> {
 }
 
 pub(super) fn is_layout(line: &str) -> bool {
-    entry(line).is_some() || line.contains("@type ") || line.trim() == LAYOUT_NOTE
+    entry(line).is_some()
+        || super::repo_lines::is_repo(line)
+        || line.contains("@type ")
+        || line.trim() == LAYOUT_NOTE
 }
 
 pub(super) fn has_positions(text: &str) -> bool {
-    text.lines()
-        .any(|l| matches!(entry(l), Some(Entry::Pos(_))))
+    (Lines::new(text).lines.iter()).any(|l| matches!(entry(&l.text), Some(Entry::Pos(_))))
 }
 
 /// Same rectangle once written with one decimal.

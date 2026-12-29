@@ -1,4 +1,6 @@
 mod document;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod repository;
 
 use crate::{cloud, diff, drawio, export, layout, mermaid, model::*, sandbox::Sandbox, sequence};
 use document::{is_mermaid, Document, Saved};
@@ -24,13 +26,13 @@ pub enum Json {
 }
 
 impl Json {
-    fn get(&self, key: &str) -> Option<&Json> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Obj(m) => m.get(key),
             _ => None,
         }
     }
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Json::Str(s) => Some(s.as_str()),
             _ => None,
@@ -53,7 +55,7 @@ impl Json {
             _ => None,
         }
     }
-    fn as_arr(&self) -> Option<&[Json]> {
+    pub(crate) fn as_arr(&self) -> Option<&[Json]> {
         match self {
             Json::Arr(a) => Some(a.as_slice()),
             _ => None,
@@ -429,11 +431,11 @@ fn resolve_page_index(pages: &[Sheet], page_arg: Option<&Json>) -> Result<usize,
 
 /// One page of a diagram for `diff`. `/dev/null` (git's name for a missing side)
 /// and a page the file does not have both give an empty sheet.
-fn load_diff_page(path: &Path, page: Option<&str>) -> Result<Sheet, String> {
+fn load_diff_page(path: &Path, page: Option<&str>) -> Result<(Sheet, Vec<String>), String> {
     if path == Path::new("/dev/null") {
-        return Ok(Sheet::blank("Page 1"));
+        return Ok((Sheet::blank("Page 1"), vec![]));
     }
-    let pages = load_any(path)?;
+    let Document { pages, notes, .. } = Document::open(path)?;
     let idx = match page {
         None => Some(0),
         Some(p) => match p.parse::<usize>() {
@@ -441,21 +443,31 @@ fn load_diff_page(path: &Path, page: Option<&str>) -> Result<Sheet, String> {
             Err(_) => pages.iter().position(|s| s.name.eq_ignore_ascii_case(p)),
         },
     };
-    Ok(idx
-        .and_then(|i| pages.get(i).cloned())
-        .unwrap_or_else(|| Sheet::blank("Page 1")))
+    let sheet = idx.and_then(|i| pages.get(i).cloned());
+    Ok((sheet.unwrap_or_else(|| Sheet::blank("Page 1")), notes))
 }
 
 /// Load both sides of a diff and compare them.
-pub fn diff_files(
+pub fn diff_files(old: &Path, new: &Path, page: Option<&str>) -> Result<Compared, String> {
+    compare_files(old, new, page).map(|c| c.0)
+}
+
+type Compared = (Sheet, Sheet, diff::SheetDiff);
+
+/// The same, with what the pages do not show of the files.
+fn compare_files(
     old: &Path,
     new: &Path,
     page: Option<&str>,
-) -> Result<(Sheet, Sheet, diff::SheetDiff), String> {
-    let a = load_diff_page(old, page)?;
-    let b = load_diff_page(new, page)?;
+) -> Result<(Compared, Vec<String>), String> {
+    let (a, old_notes) = load_diff_page(old, page)?;
+    let (b, new_notes) = load_diff_page(new, page)?;
     let d = diff::diff(&a, &b);
-    Ok((a, b, d))
+    let named = |side: &'static str, notes: Vec<String>| {
+        notes.into_iter().map(move |n| format!("{side} file: {n}"))
+    };
+    let notes = named("Old", old_notes).chain(named("New", new_notes));
+    Ok(((a, b, d), notes.collect()))
 }
 
 fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
@@ -518,22 +530,57 @@ fn sheet_to_json(sheet: &Sheet, index: usize) -> Json {
     ])
 }
 
+/// `text`, followed by what the pages do not show of the file they came from.
+fn with_notes(mut text: String, notes: &[String]) -> String {
+    if !notes.is_empty() {
+        text.push_str("\nNot shown:");
+        for note in notes {
+            text.push_str("\n  ");
+            text.push_str(note);
+        }
+    }
+    text
+}
+
+fn notes_markdown(notes: &[String]) -> String {
+    let items = notes.iter().map(|n| format!("- {}\n", diff::md_escape(n)));
+    match notes.is_empty() {
+        true => String::new(),
+        false => format!("\n**Not shown:**\n\n{}", items.collect::<String>()),
+    }
+}
+
+fn add_notes(out: &mut Json, notes: &[String]) {
+    if let (Json::Obj(map), false) = (out, notes.is_empty()) {
+        let list = notes.iter().cloned().map(Json::Str).collect();
+        map.insert("not_shown".into(), Json::Arr(list));
+    }
+}
+
 pub fn inspect_file(path: &Path) -> Result<Json, String> {
-    let pages = load_any(path)?;
+    let doc = Document::open(path)?;
+    let pages = &doc.pages;
     let arr = pages
         .iter()
         .enumerate()
         .map(|(i, s)| sheet_to_json(s, i))
         .collect();
-    Ok(obj([
+    let mut out = obj([
         ("file", Json::Str(path.display().to_string())),
         ("page_count", Json::Num(pages.len() as f64)),
         ("pages", Json::Arr(arr)),
-    ]))
+    ]);
+    add_notes(&mut out, &doc.notes);
+    Ok(out)
 }
 
 pub fn export_file(input: &Path, output: &Path, page: Option<&str>) -> Result<String, String> {
     let doc = Document::open(input)?;
+    let done = export_document(&doc, output, page)?;
+    Ok(with_notes(done, &doc.notes))
+}
+
+fn export_document(doc: &Document, output: &Path, page: Option<&str>) -> Result<String, String> {
     let pages = &doc.pages;
     let ext = output
         .extension()
@@ -600,8 +647,20 @@ pub fn layout_file(
     direction: layout::Direction,
     page: Option<&str>,
 ) -> Result<String, String> {
-    let mut doc = Document::open(input)?;
+    let doc = Document::open(input)?;
+    let notes = doc.notes.clone();
+    let done = layout_document(doc, output, direction, page)?;
+    Ok(with_notes(done, &notes))
+}
+
+fn layout_document(
+    mut doc: Document,
+    output: &Path,
+    direction: layout::Direction,
+    page: Option<&str>,
+) -> Result<String, String> {
     let pages = &mut doc.pages;
+    let count = pages.len();
     let page_idx = match page {
         None => 0,
         Some(p) => {
@@ -621,12 +680,19 @@ pub fn layout_file(
     };
     layout::apply(&mut pages[page_idx], direction);
     doc.save(output, page_idx)?;
-    Ok(format!(
-        "Applied {} auto-layout to '{}' and saved to {}",
+    let name = &doc.pages[page_idx].name;
+    let mut done = format!(
+        "Applied {} auto-layout to '{name}' and saved to {}",
         direction.as_str(),
-        doc.pages[page_idx].name,
         output.display()
-    ))
+    );
+    if is_mermaid(output) && count > 1 {
+        done += &format!(
+            "\nWarning: a Mermaid file holds one page. Only '{name}' of {count} pages was written; \
+             use --page to choose another, or a .drawio file for all of them."
+        );
+    }
+    Ok(done)
 }
 
 fn validation_to_json(report: &layout::ValidationReport) -> Json {
@@ -828,6 +894,12 @@ fn tools_schema() -> Json {
             ("description", Json::Str(desc.into())),
         ])
     };
+    let bool_prop = |desc: &'static str| {
+        obj([
+            ("type", Json::Str("boolean".into())),
+            ("description", Json::Str(desc.into())),
+        ])
+    };
     let arr_prop = |desc: &'static str| {
         obj([
             ("type", Json::Str("array".into())),
@@ -838,8 +910,8 @@ fn tools_schema() -> Json {
     Json::Arr(vec![
         tool(
             "inspect_diagram",
-            "Read a .drawio or .vsdx diagram file and return its pages, shapes, containers, and connectors as JSON.",
-            obj([("path", str_prop("Path to .drawio, .xml, or .vsdx file"))]),
+            "Read a .drawio, .vsdx, .vdx or Mermaid (.mmd) diagram file and return its pages, shapes, containers, and connectors as JSON.",
+            obj([("path", str_prop("Path to .drawio, .xml, .vsdx, .vdx or .mmd file"))]),
             &["path"],
         ),
         tool(
@@ -916,9 +988,9 @@ fn tools_schema() -> Json {
         ),
         tool(
             "export_diagram",
-            "Export a .drawio, .vsdx, .vdx, or .mmd diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
+            "Export a .drawio, .vsdx, .vdx, .mmd, .d2, or .puml diagram page to .svg, .png, .pdf, .mmd, or .drawio.",
             obj([
-                ("input", str_prop("Input .drawio, .vsdx, .vdx, or .mmd file path")),
+                ("input", str_prop("Input .drawio, .vsdx, .vdx, .mmd, .d2, or .puml file path")),
                 ("output", str_prop("Output .svg, .png, .pdf, .mmd, or .drawio file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
             ]),
@@ -937,7 +1009,7 @@ fn tools_schema() -> Json {
         ),
         tool(
             "to_mermaid",
-            "Serialize a .drawio, .vsdx, or .vdx diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
+            "Serialize a .drawio, .vsdx, .vdx, .d2, or .puml diagram page into Mermaid. Pages with crow's-foot ends or entity attributes become erDiagram, pages of class boxes become classDiagram, pages of life lines become sequenceDiagram, everything else a flowchart; pass `flavor` to choose. Trailing `%% @pos`/`%% @route` comment lines record the manual layout and `%% @icon` lines the cloud services; keep them when editing so from_mermaid can restore them.",
             obj([
                 ("path", str_prop("Input diagram file path")),
                 ("page", str_prop("Optional page name or 0-based index")),
@@ -959,11 +1031,28 @@ fn tools_schema() -> Json {
             "diff_diagrams",
             "Compare two versions of a diagram (e.g. before and after your edit) and return which nodes and links were added, removed or changed (moved, resized, relabelled, restyled, reparented). Use it to check that an edit changed only what you intended.",
             obj([
-                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, or .mmd file")),
+                ("old_path", str_prop("Path to the earlier .drawio, .vsdx, .vdx, .mmd, .d2, or .puml file")),
                 ("new_path", str_prop("Path to the later file")),
                 ("page", str_prop("Optional page name or 0-based index (default 0)")),
             ]),
             &["old_path", "new_path"],
+        ),
+        tool(
+            "diagram_repository",
+            "Draw the architecture of a code repository into a .drawio or .mmd file, or bring that file up to date after the code changed. Boxes and arrows come from the package manifests, not from guessing. Without `write` nothing is saved: the answer lists by name what would be added, removed and changed, with a preview_id. Show this to the user, above all `removed`, then call again with the same arguments plus write: true and that preview_id. Only generated boxes and arrows are ever removed; hand-made ones, positions, texts and colours stay.",
+            obj([
+                ("repo", str_prop("Folder of the repository")),
+                ("path", str_prop("The .drawio or .mmd file to create or update, such as docs/architecture.drawio")),
+                ("detail", str_prop("What a new diagram has a box for: packages, folders, or modules (those of one Rust package). Default: packages, or folders when there are more than 40. An existing diagram keeps its own")),
+                ("only", arr_prop("Folders to draw, from the root of the repository; the rest is left alone. [\".\"] is everything. Default: what the diagram remembers")),
+                ("exclude", arr_prop("Folders to leave out")),
+                ("rename", arr_prop("\"old=new\" texts, each a folder or name of a package that was moved and renamed at once, to keep its box. `hints` in the answer suggests them")),
+                ("adopt", bool_prop("Take up a diagram that lost its marks, by the names of its boxes")),
+                ("allow_loss", bool_prop("Write a file last saved by draw.io although its rich text, pictures and custom shape data get lost. Ask the user first")),
+                ("write", bool_prop("Save the change. Needs preview_id")),
+                ("preview_id", str_prop("From the preview of exactly this change. When the code or the file changed since, nothing is saved and a new preview is returned")),
+            ]),
+            &["repo", "path"],
         ),
         tool(
             "validate_diagram",
@@ -975,6 +1064,25 @@ fn tools_schema() -> Json {
             &["path"],
         ),
     ])
+}
+
+/// Why a node in a Mermaid file does not have the shape or service it was given.
+fn not_kept(node: &Node, saved: &Saved, kind: bool, icon: bool) -> Option<String> {
+    let now = saved.written(node)?;
+    let is = kind_to_key(now.kind);
+    if icon && now.icon != node.icon {
+        return Some(format!(
+            "This Mermaid diagram cannot keep the icon; the node is saved as '{is}'. \
+             Use a .drawio file to keep it"
+        ));
+    }
+    (kind && !icon && now.kind != node.kind).then(|| {
+        format!(
+            "This Mermaid diagram has no shape '{}'; the node is saved as '{is}'. \
+             Use a .drawio file to keep it",
+            kind_to_key(node.kind)
+        )
+    })
 }
 
 fn ids_to_json(ids: &[Id], saved: &Saved) -> Json {
@@ -1115,7 +1223,13 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 sheet.set_parent(id, pid);
             }
             let saved = doc.save(Path::new(path), pi)?;
-            Ok(obj([("updated", Json::Num(saved.id(id) as f64))]))
+            let mut out = vec![("updated", Json::Num(saved.id(id) as f64))];
+            if let Some(node) = doc.pages[pi].node(id) {
+                let asked = |name: &str| args.get(name).and_then(Json::as_str).is_some();
+                let lost = not_kept(node, &saved, asked("kind"), asked("icon"));
+                out.extend(lost.map(|w| ("warning", Json::Str(w))));
+            }
+            Ok(obj(out))
         }
         "group_nodes" => {
             let path = args
@@ -1260,10 +1374,12 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
             } else {
                 mermaid::encode_as(sheet, flavor)
             };
-            Ok(obj([
+            let mut out = obj([
                 ("mermaid", Json::Str(text)),
                 ("flavor", Json::Str(flavor.as_str().into())),
-            ]))
+            ]);
+            add_notes(&mut out, &doc.notes);
+            Ok(out)
         }
         "auto_layout" => {
             let path = args
@@ -1322,9 +1438,13 @@ fn call_tool(name: &str, args: &Json, sb: &Sandbox) -> Result<Json, String> {
                 }
             };
             let (old, new) = (confine(old)?, confine(new)?);
-            let (a, b, d) = diff_files(&old, &new, page.as_deref())?;
-            Ok(diff::to_json(&a, &b, &d))
+            let ((a, b, d), notes) = compare_files(&old, &new, page.as_deref())?;
+            let mut out = diff::to_json(&a, &b, &d);
+            add_notes(&mut out, &notes);
+            Ok(out)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        "diagram_repository" => repository::call(args, sb),
         _ => Err(format!("Unknown tool '{name}'")),
     }
 }
@@ -1489,14 +1609,17 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             println!(
                 "LinkCraft {} — Native diagram & flowchart editor\n\n\
                  USAGE:\n  \
-                   linkcraft [file.drawio|vsdx|vdx|mmd]              Open desktop editor\n  \
+                   linkcraft [file.drawio|vsdx|vdx|mmd|d2|puml]      Open desktop editor\n  \
                    linkcraft mcp [--root <dir>]...                   Start MCP JSON-RPC server on stdio\n  \
                                                                      (--root confines tool file access)\n  \
                    linkcraft inspect <file>                          Print diagram structure as JSON\n  \
                    linkcraft export <in> <out> [--page <p>]          Export to .svg, .png, .pdf, .mmd, or .drawio\n  \
                    linkcraft layout <in> <out> [--direction td|lr]   Apply hierarchical auto-layout\n  \
                    linkcraft diff <old> <new> [--page <p>] [--svg <out.svg>] [--png <out.png>] [--json] [--markdown]\n  \
-                                                                     Report added/removed/changed nodes and links\n",
+                                                                     Report added/removed/changed nodes and links\n  \
+                   linkcraft repo <folder> [--output <file.drawio|mmd>] [--write]\n  \
+                                                                     Draw the architecture of a repository, or update its\n  \
+                                                                     diagram; shows what would change without --write\n",
                 env!("CARGO_PKG_VERSION")
             );
             Some(0)
@@ -1587,6 +1710,8 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             }
         }
         "diff" => Some(run_diff(&args[1..])),
+        #[cfg(not(target_arch = "wasm32"))]
+        "repo" => Some(crate::repo::run(&args[1..])),
         _ => None,
     }
 }
@@ -1624,7 +1749,8 @@ fn run_diff(args: &[String]) -> i32 {
         eprintln!("{usage}");
         return 2;
     };
-    let (a, b, d) = match diff_files(Path::new(old), Path::new(new), page.as_deref()) {
+    let compared = compare_files(Path::new(old), Path::new(new), page.as_deref());
+    let ((a, b, d), notes) = match compared {
         Ok(v) => v,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -1652,10 +1778,16 @@ fn run_diff(args: &[String]) -> i32 {
         }
     }
     if json {
-        println!("{}", diff::to_json(&a, &b, &d).stringify());
+        let mut out = diff::to_json(&a, &b, &d);
+        add_notes(&mut out, &notes);
+        println!("{}", out.stringify());
     }
     if markdown || !json {
-        print!("{}", diff::to_markdown(&a, &b, &d));
+        print!(
+            "{}{}",
+            diff::to_markdown(&a, &b, &d),
+            notes_markdown(&notes)
+        );
     }
     0
 }
@@ -2099,6 +2231,30 @@ mod tests {
             ]),
             Some(1)
         );
+    }
+
+    #[test]
+    fn a_diff_tells_what_the_files_do_not_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).display().to_string();
+        std::fs::write(path("a.d2"), "a -> b").unwrap();
+        std::fs::write(path("b.d2"), "a -> b\na.icon: x").unwrap();
+        let args = [
+            ("old_path", Json::Str(path("a.d2"))),
+            ("new_path", Json::Str(path("b.d2"))),
+        ];
+        let res = call_tool("diff_diagrams", &obj(args), &Sandbox::open()).unwrap();
+        let text = res.stringify();
+        assert!(
+            text.contains("New file: Line 2: `icon` is left out."),
+            "{text}"
+        );
+        let notes = ["New file: Line 2: `icon` is left out.".to_string()];
+        assert_eq!(
+            notes_markdown(&notes),
+            "\n**Not shown:**\n\n- New file: Line 2: \\`icon\\` is left out.\n"
+        );
+        assert_eq!(notes_markdown(&[]), "");
     }
 
     #[test]

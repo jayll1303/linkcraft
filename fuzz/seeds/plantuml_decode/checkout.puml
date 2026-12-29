@@ -1,0 +1,41 @@
+@startuml checkout
+title Checkout
+!theme plain
+skinparam {
+  shadowing false
+}
+autonumber
+actor Customer as C #LightBlue
+participant "Web shop" as Web
+control Pay order 30
+database "Orders\nDB" as DB <<store>>
+box "Backend" #EEE
+end box
+
+C -> Web ++ : **Check out**
+note right: The cart is\nnot empty
+Web -[#red]> Pay ++ : Charge card
+alt#Gold #LightYellow Card is valid
+  Pay -> Pay : Verify
+  Pay --> Web -- : OK
+else Card is refused
+  Pay -->x Web : Error
+end
+== After payment ==
+Web ->> DB : Save order
+activate DB
+DB -->> Web : id
+deactivate DB
+...5 minutes later...
+group Mail [optional]
+  loop 3 times
+    Web -\ C : Mail
+  end
+end
+note over Web, DB #LightGreen
+  Saved for
+  ten years
+end note
+ref over C, Web : Delivery
+return Thanks
+@enduml

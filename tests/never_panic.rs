@@ -14,6 +14,8 @@ const MERMAID_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/mermaid_decode/template0.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/sequence_checkout.mmd"),
     include_str!("../fuzz/seeds/mermaid_decode/cloud_services.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/multi_line.mmd"),
+    include_str!("../fuzz/seeds/mermaid_decode/class_bodies.mmd"),
 ];
 const DRAWIO_SEEDS: &[&str] = &[
     include_str!("../fuzz/seeds/drawio_decode/template0.drawio"),
@@ -178,6 +180,38 @@ fn exercise_drawio(xml: &str) {
     }
 }
 
+const D2_SEEDS: &[&str] = &[
+    include_str!("../fuzz/seeds/d2_decode/architecture.d2"),
+    include_str!("../fuzz/seeds/d2_decode/tables.d2"),
+    include_str!("../fuzz/seeds/d2_decode/classes.d2"),
+];
+
+const PLANTUML_SEEDS: &[&str] = &[
+    include_str!("../fuzz/seeds/plantuml_decode/checkout.puml"),
+    include_str!("../fuzz/seeds/plantuml_decode/zoo.plantuml"),
+    include_str!("../fuzz/seeds/plantuml_decode/deployment.pu"),
+];
+
+fn exercise_d2(src: &str) {
+    exercise_import(src, linkcraft::d2::decode(src));
+}
+fn exercise_plantuml(src: &str) {
+    exercise_import(src, linkcraft::plantuml::decode(src));
+}
+
+/// Whatever is read can be saved, exported and opened again.
+fn exercise_import(src: &str, read: Result<linkcraft::text_import::Import, String>) {
+    if let Ok(read) = read {
+        let sheet = read.sheet;
+        assert!(sheet.nodes.iter().all(|n| n.rect.is_finite()), "{src:?}");
+        let xml = drawio::encode(std::slice::from_ref(&sheet));
+        let back = drawio::decode(&xml).unwrap_or_else(|e| panic!("{e}\n{src:?}"));
+        assert_eq!(back.pages[0].nodes.len(), sheet.nodes.len(), "{src:?}");
+        let text = mermaid::encode(&sheet);
+        assert!(mermaid::decode(&text).is_ok(), "{src:?}\n{text}");
+    }
+}
+
 fn exercise_mcp(line: &str) {
     if let Some(resp) = mcp::handle_line(line) {
         assert!(mcp::parse_json(&resp).is_ok(), "invalid JSON reply: {resp}");
@@ -195,6 +229,26 @@ proptest! {
     #[test]
     fn mermaid_decode_never_panics_on_near_valid_text(s in near(MERMAID_SEEDS)) {
         exercise_mermaid(&s);
+    }
+
+    #[test]
+    fn d2_decode_never_panics_on_any_text(s in "\\PC{0,400}") {
+        exercise_d2(&s);
+    }
+
+    #[test]
+    fn d2_decode_never_panics_on_near_valid_text(s in near(D2_SEEDS)) {
+        exercise_d2(&s);
+    }
+
+    #[test]
+    fn plantuml_decode_never_panics_on_any_text(s in "\\PC{0,400}") {
+        exercise_plantuml(&s);
+    }
+
+    #[test]
+    fn plantuml_decode_never_panics_on_near_valid_text(s in near(PLANTUML_SEEDS)) {
+        exercise_plantuml(&s);
     }
 
     #[test]

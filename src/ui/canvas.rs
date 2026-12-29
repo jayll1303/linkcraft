@@ -422,7 +422,7 @@ impl Editor {
                 return Some((link.id, i, false));
             }
         }
-        let path = link.path(self.sheet());
+        let path = &self.route_cache.get(link.id)?.pts;
         for (i, seg) in path.windows(2).enumerate() {
             if seg[0].distance(seg[1]) * self.zoom < 24. {
                 continue;
@@ -555,13 +555,12 @@ impl Editor {
             self.gesture = Gesture::Size(id, r, i);
             return;
         }
+        self.sync_routes();
         if let Some((link_id, idx, is_new)) = self.waypoint_handle(mouse) {
             self.begin();
             let insert_at = if is_new {
-                let path = self
-                    .sheet()
-                    .link(link_id)
-                    .map(|l| l.path(self.sheet()))
+                let path = (self.route_cache.get(link_id))
+                    .map(|c| c.pts.clone())
                     .unwrap_or_default();
                 let mid = path
                     .get(idx)
@@ -620,14 +619,17 @@ impl Editor {
             self.gesture = Gesture::Box(at, self.selected.clone());
         }
     }
-    fn link_at(&mut self, world: Pos2, radius: f32) -> Option<Item> {
+    fn sync_routes(&mut self) {
         let active = self.book.active;
-        let sh = &self.book.pages[active];
-        self.route_cache.sync(active, sh);
-        sh.links
+        self.route_cache.sync(active, &self.book.pages[active]);
+    }
+    fn link_at(&mut self, world: Pos2, radius: f32) -> Option<Item> {
+        self.sync_routes();
+        self.sheet()
+            .links
             .iter()
             .rev()
-            .find(|e| self.route_cache.hit_test(e, sh, world, radius))
+            .find(|e| self.route_cache.hit_test(e, world, radius))
             .map(|e| e.id)
     }
     fn drag(&mut self, mouse: Pos2, delta: Vec2, release: bool, unsnap: bool) {
@@ -801,7 +803,15 @@ impl Editor {
         }
     }
     pub(super) fn canvas(&mut self, ui: &mut Ui) {
-        let (outer, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let (whole, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let bar = if self.compare.is_some() {
+            compare::BAR
+        } else {
+            0.
+        };
+        let (bar, outer) = whole.split_top_bottom_at_y(whole.top() + bar);
+        // Removed shapes take part in fitting the page to the window.
+        self.sync_compare();
         let r = self.viewport(outer);
         let painter = ui.painter_at(r);
         let ctx = ui.ctx();
@@ -950,10 +960,12 @@ impl Editor {
         let view_center = self.last_view.center();
         let to_screen = |pt: Pos2| view_center + pan + pt.to_vec2() * z;
         let hot = hover.and_then(|q| self.node_at(self.world(q)).or_else(|| self.hot_port(q)));
+        self.sync_compare();
+        let marks = self.compare.as_ref().and_then(|c| c.marks());
         let active = self.book.active;
         let sh = &self.book.pages[active];
         self.route_cache.sync(active, sh);
-        if sh.nodes.is_empty() && matches!(self.gesture, Gesture::Idle) {
+        if sh.nodes.is_empty() && marks.is_none() && matches!(self.gesture, Gesture::Idle) {
             painter.text(
                 r.center() - vec2(0., 14.),
                 Align2::CENTER_CENTER,
@@ -1025,39 +1037,7 @@ impl Editor {
                 draw_badge(&painter, n, rect.center(), z);
             }
             if let (Some(cl), true) = (&class, edit_id != Some(n.id)) {
-                painter.text(
-                    pos2(rect.center().x, rect.min.y + cl.header_h * 0.5 * z),
-                    Align2::CENTER_CENTER,
-                    cl.title.join("\n"),
-                    font(n.size * z, true),
-                    rgb(n.ink),
-                );
-                let x = rect.min.x + 10. * z;
-                let member = font(n.size * 0.9 * z, false);
-                let mut y = rect.min.y + (cl.header_h + 4.) * z;
-                for line in &cl.attrs {
-                    painter.text(
-                        pos2(x, y),
-                        Align2::LEFT_TOP,
-                        line,
-                        member.clone(),
-                        rgb(n.ink),
-                    );
-                    y += cl.line_h * z;
-                }
-                if let Some(d) = cl.dividers.get(1) {
-                    y = to_screen(pos2(0., *d)).y + 4. * z;
-                }
-                for line in &cl.methods {
-                    painter.text(
-                        pos2(x, y),
-                        Align2::LEFT_TOP,
-                        line,
-                        member.clone(),
-                        rgb(n.ink),
-                    );
-                    y += cl.line_h * z;
-                }
+                draw_class_text(&painter, n, cl, rect, z);
             } else if edit_id != Some(n.id) {
                 let text = text_cache.formatted_for(n);
                 draw_label(&painter, n, text, to_screen(n.label_spot().at), z);
@@ -1103,10 +1083,9 @@ impl Editor {
             }
         }
         for edge in &sh.links {
-            let cached = self.route_cache.path_for(edge, sh);
-            if cached.pts.len() < 2 {
+            let Some(cached) = self.route_cache.get(edge.id).filter(|c| c.pts.len() > 1) else {
                 continue;
-            }
+            };
             let is_selected = selected.contains(&edge.id);
             let screen_bounds =
                 Rect::from_min_max(to_screen(cached.bounds.min), to_screen(cached.bounds.max));
@@ -1120,12 +1099,14 @@ impl Editor {
             }
             let path = &cached.pts;
             let pts: Vec<_> = path.iter().map(|p| to_screen(*p)).collect();
-            let c = if is_selected {
-                rgb(VISIO_GREEN)
-            } else {
-                rgb(edge.color)
+            let mark = marks.and_then(|m| m.link_marks.get(&edge.id));
+            let c = match mark {
+                Some((_, color)) => rgb(*color),
+                None if is_selected => rgb(VISIO_GREEN),
+                None => rgb(edge.color),
             };
-            let stroke = Stroke::new((edge.width * z).max(1.), c);
+            let width = edge.width + if mark.is_some() { 1.2 } else { 0. };
+            let stroke = Stroke::new((width * z).max(1.), c);
             if is_selected {
                 painter.add(Shape::line(
                     pts.clone(),
@@ -1216,6 +1197,10 @@ impl Editor {
         }
         for n in sh.nodes.iter().filter(|n| n.kind.layer() == 2) {
             draw_canvas_node(n);
+        }
+        if let (Some(c), Some(marks)) = (&self.compare, marks) {
+            compare::draw(&painter, sh, marks, to_screen, z);
+            compare::legend(&ui.painter_at(bar), bar, &c.name, marks);
         }
         // Signature MS Visio Dynamic Grid alignment & equal-spacing guides (Visio Green)
         let guide_color = rgb(VISIO_GREEN);

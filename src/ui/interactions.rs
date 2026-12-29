@@ -1,8 +1,12 @@
 use super::*;
 
 mod agent_demo;
+mod compare_versions;
 mod mermaid_selection;
 mod mermaid_text;
+mod repository;
+
+mod import_text;
 
 #[test]
 fn search_includes_flowchart_aliases() {
@@ -479,28 +483,24 @@ fn route_cache_reuses_paths_and_only_reroutes_affected_edges() {
     w.e.connect(a, b, None);
     w.e.connect(c, d, None);
 
-    // First frame populates cache for the 2 new edges (2 new misses).
-    let (_, base_misses) = w.e.route_cache.stats();
+    // The first frame looks for a path for both new edges.
+    let base = w.e.route_cache.searched();
     w.frame(vec![]);
-    let (hits0, misses0) = w.e.route_cache.stats();
-    assert_eq!(misses0 - base_misses, 2);
+    let first = w.e.route_cache.searched();
+    assert_eq!(first - base, 2);
 
-    // Re-rendering without geometry changes should hit cache 100% (0 new misses).
     w.frame(vec![]);
-    let (hits1, misses1) = w.e.route_cache.stats();
-    assert_eq!(misses1, misses0, "idle frame must not re-route edges");
-    assert!(hits1 >= hits0 + 2);
+    let idle = w.e.route_cache.searched();
+    assert_eq!(idle, first, "idle frame must not re-route edges");
 
-    // Moving node A far from C-D should only re-route edge A->B (1 miss), keeping C->D cached.
+    // Moving node A far from C-D should only re-route edge A->B.
     w.e.sheet_mut().nodes[0].rect = w.e.sheet().nodes[0].rect.translate(vec2(10., 20.));
     w.frame(vec![]);
-    let (hits2, misses2) = w.e.route_cache.stats();
     assert_eq!(
-        misses2,
-        misses1 + 1,
+        w.e.route_cache.searched(),
+        idle + 1,
         "moving A should only invalidate edge A->B, not distant edge C->D"
     );
-    assert!(hits2 > hits1);
 }
 
 #[test]
@@ -869,4 +869,75 @@ fn a_broad_service_search_stays_drawable() {
     w.frame(vec![]);
     assert!(cloud::search("azure").len() > 600);
     w.frame(vec![]);
+}
+
+/// 500 boxes in groups of 20 and 800 arrows, most of them to a box close by.
+fn large_sheet() -> Sheet {
+    let mut s = Sheet::blank("Large");
+    let mut seed = 7_u32;
+    let mut random = move |below: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as usize % below
+    };
+    let mut boxes = vec![];
+    for group in 0..25 {
+        let at = pos2(
+            100. + (group % 5) as f32 * 1200.,
+            100. + (group / 5) as f32 * 700.,
+        );
+        let id = s.next();
+        let mut n = Node::new(id, Kind::Container, at, 1);
+        n.rect = Rect::from_min_size(at, vec2(1100., 600.));
+        n.text = format!("group {group}");
+        s.nodes.push(n);
+        for i in 0..19 {
+            let mut n = Node::new(s.next(), Kind::Process, at, 1);
+            let corner = at + vec2(40. + (i % 5) as f32 * 210., 70. + (i / 5) as f32 * 130.);
+            n.rect = Rect::from_min_size(corner, vec2(150., 60.));
+            n.parent = Some(id);
+            boxes.push(n.id);
+            s.nodes.push(n);
+        }
+    }
+    while s.links.len() < 800 {
+        let from = random(boxes.len());
+        let to = match random(10) {
+            0 => random(boxes.len()),
+            _ => (from / 19) * 19 + random(19),
+        };
+        if from != to {
+            s.links.push(Link::new(s.next(), boxes[from], boxes[to]));
+        }
+    }
+    s
+}
+
+#[test]
+#[ignore = "measures time"]
+fn time_to_drag_a_box_in_a_large_diagram() {
+    let mut w = Window::new(1200., 750.);
+    w.e.replace(vec![large_sheet()], "Large", None);
+    let start = std::time::Instant::now();
+    w.frame(vec![]);
+    println!("first frame {:?}", start.elapsed());
+    w.e.fit = false;
+    let id = w.e.sheet().nodes[30].id;
+    let mut times = vec![];
+    for i in 0..60 {
+        let by = vec2(if i % 20 < 10 { 6. } else { -6. }, 3.);
+        w.e.sheet_mut()
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .unwrap()
+            .rect = {
+            let r = w.e.sheet().node(id).unwrap().rect;
+            r.translate(by)
+        };
+        let start = std::time::Instant::now();
+        w.frame(vec![]);
+        times.push(start.elapsed());
+    }
+    times.sort();
+    println!("dragging: middle {:?}, slowest {:?}", times[30], times[59]);
 }

@@ -180,6 +180,28 @@ pub fn draw_service(p: &Painter, s: &cloud::Service, r: Rect) {
     draw_node_shape(p, &n, |at| at, Stroke::NONE);
     draw_badge(p, &n, r.center(), 1.);
 }
+/// The name and members of a class box filling `rect` on screen.
+pub fn draw_class_text(p: &Painter, n: &Node, cl: &ClassLayout, rect: Rect, z: f32) {
+    p.text(
+        pos2(rect.center().x, rect.min.y + cl.header_h * 0.5 * z),
+        Align2::CENTER_CENTER,
+        cl.title.join("\n"),
+        font(n.size * z, true),
+        rgb(n.ink),
+    );
+    let member = font(n.size * 0.9 * z, false);
+    let column = |lines: &[String], mut y: f32| {
+        for line in lines {
+            let at = pos2(rect.min.x + 10. * z, y);
+            p.text(at, Align2::LEFT_TOP, line, member.clone(), rgb(n.ink));
+            y += cl.line_h * z;
+        }
+        y
+    };
+    let below = column(&cl.attrs, rect.min.y + (cl.header_h + 4.) * z);
+    let methods = (cl.dividers.get(1)).map_or(below, |d| rect.min.y + (d - n.rect.min.y + 4.) * z);
+    column(&cl.methods, methods);
+}
 /// Draw a label at `at`, the screen position of its anchor.
 pub fn draw_label(p: &Painter, n: &Node, text: &str, at: Pos2, zoom: f32) {
     let spot = n.label_spot();

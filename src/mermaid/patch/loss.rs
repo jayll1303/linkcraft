@@ -252,7 +252,7 @@ impl Loss<'_> {
                     let what = says(self.old, s, &span);
                     let mut list = (list.iter())
                         .map(|n| self.old.at(n))
-                        .filter(|n| self.old.ids.get(*n).is_none_or(|id| self.alive(*id)));
+                        .filter(|n| self.old.named(n).is_none_or(|id| self.alive(id)));
                     list.all(|n| {
                         what.iter()
                             .all(|w| names.contains(&(n.to_string(), w.clone())))

@@ -1,0 +1,17 @@
+flowchart LR
+    web[Web shop] --> api[Order service]
+    api -->|writes| db[(Orders)]
+    api --> queue[Queue]
+    subgraph ops[Operations]
+        jobs[Nightly jobs]
+    end
+    jobs --> db
+
+%% linkcraft layout: restores manual positions on import; safe to delete
+%% @type flowchart LR
+%% @pos web 60 60 160 64
+%% @pos api 300 60 160 64
+%% @pos db 540 60 120 90
+%% @pos queue 760 200 160 64
+%% @pos ops 280 300 220 160
+%% @pos jobs 310 360 160 64

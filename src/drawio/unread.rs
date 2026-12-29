@@ -23,6 +23,13 @@ pub struct Unread {
     cells: Vec<String>,
 }
 
+impl Unread {
+    /// Is it inside or attached to this shape or connector?
+    pub fn is_at(&self, id: Id) -> bool {
+        self.items.contains(&id)
+    }
+}
+
 /// Those of `list` that still have everything they are attached to.
 pub(super) fn still_attached<'a>(list: &'a [Unread], page: &Sheet) -> Vec<&'a Unread> {
     let nodes = page.nodes.iter().map(|n| n.id);
