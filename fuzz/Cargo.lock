@@ -1584,6 +1584,7 @@ dependencies = [
  "rfd",
  "roxmltree",
  "tempfile",
+ "toml_edit",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
